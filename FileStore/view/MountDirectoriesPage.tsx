@@ -47,6 +47,9 @@ import { showToast } from "../manager/ToastManager";
 import { ToastOverlay } from "./ToastOverlay";
 import { DROP_ACCEPTED_TYPES, handleDropToDirectory } from "../manager/dropHandler";
 import { GridFileName } from "./GridFileName";
+import { getSftpMounts, removeSftpMount, type SftpMount } from "../manager/SftpMounts";
+import { SftpMountPage } from "./SftpMountPage";
+import { SftpDirectoryView } from "./SftpDirectoryView";
 
 interface MountDirectoriesPageProps {
   bookmarks: Bookmark[];
@@ -556,6 +559,27 @@ export function MountDirectoriesPage({ bookmarks, showFolderItemCounts, onRefres
   };
 
   const query = searchQuery.trim().toLowerCase();
+  const sftpMounts = getSftpMounts();
+  const visibleSftpMounts = sftpMounts.filter(mount => !query || `${mount.name} ${mount.host} ${mount.root}`.toLowerCase().includes(query));
+  const openSftpMount = (mount: SftpMount) => navPath.setValue([...navPath.value, "sftp:" + mount.id]);
+  const editSftpMount = (mount?: SftpMount) => Navigation.present({
+    element: <SftpMountPage mount={mount} onSaved={onRefresh} />,
+    modalPresentationStyle: "pageSheet",
+  });
+  const unmountSftp = async (mount: SftpMount) => {
+    if (!await Dialog.confirm({
+      title: "取消挂载",
+      message: `移除「${mount.name}」的挂载记录？远端文件会保留。`,
+      confirmLabel: "取消挂载",
+      cancelLabel: "返回",
+    })) return;
+    try {
+      removeSftpMount(mount.id);
+      onRefresh();
+    } catch {
+      showToast("取消挂载失败");
+    }
+  };
   const filteredSystemDirs = query
     ? systemDirs.filter((d) => (d.displayName || d.name).toLowerCase().includes(query))
     : systemDirs;
@@ -591,6 +615,7 @@ export function MountDirectoriesPage({ bookmarks, showFolderItemCounts, onRefres
         )}
         <Divider />
         <Button title="添加目录" systemImage="folder.badge.plus" action={handleAdd} />
+        <Button title="添加 SFTP 目录" systemImage="network" action={() => editSftpMount()} />
         <Menu title="挂载内置目录" systemImage="internaldrive">
           {getBuiltinDirectories().map((dir) => (
             <Button
@@ -642,6 +667,12 @@ export function MountDirectoriesPage({ bookmarks, showFolderItemCounts, onRefres
     navigationDestination: (
       <NavigationDestination>
         {(page) => {
+          if (page.startsWith("sftp:")) {
+            const mount = sftpMounts.find(item => item.id === page.slice(5));
+            return mount ? (
+              <SftpDirectoryView key={mount.connectionRevision ?? mount.id} target={mount} mount={mount} grid={layoutMode === "grid"} marqueeEnabled={settings?.gridFileNameMarquee} isFocused={isFocused} />
+            ) : <Text>此目录已取消挂载</Text>;
+          }
           if (page.startsWith("browser:")) {
             let dirPath = page.slice(8);
             let highlightFile: string | undefined;
@@ -807,7 +838,22 @@ export function MountDirectoriesPage({ bookmarks, showFolderItemCounts, onRefres
                 </VStack>
               ) : null}
 
-              {filteredSystemDirs.length === 0 && displayBookmarks.length === 0 ? (
+              {visibleSftpMounts.length > 0 ? (
+                <VStack alignment="leading" spacing={8}>
+                  <Text font="subheadline" foregroundStyle="secondaryLabel">SFTP 目录</Text>
+                  <LazyVGrid columns={[{ size: { type: "adaptive", min: 80, max: 110 } }]} spacing={12}>
+                    {visibleSftpMounts.map(mount => (
+                      <DirectoryGridCard key={mount.id} name={mount.name} icon="network" iconColor="systemBlue" subtitle={mount.host}
+                        onTap={() => openSftpMount(mount)} marqueeEnabled={settings?.gridFileNameMarquee} isFocused={isFocused}
+                        contextMenuItems={[
+                          { title: "编辑", systemImage: "pencil", action: () => editSftpMount(mount) },
+                          { title: "取消挂载", systemImage: "trash", role: "destructive", action: () => unmountSftp(mount) },
+                        ]} />
+                    ))}
+                  </LazyVGrid>
+                </VStack>
+              ) : null}
+              {filteredSystemDirs.length === 0 && displayBookmarks.length === 0 && visibleSftpMounts.length === 0 ? (
                 <VStack alignment="center" spacing={12} padding={{ top: 60 }} frame={{ maxWidth: "infinity" }}>
                   <Image systemName="magnifyingglass" font="largeTitle" foregroundStyle="secondaryLabel" />
                   <Text font="callout" foregroundStyle="secondaryLabel">
@@ -943,6 +989,29 @@ export function MountDirectoriesPage({ bookmarks, showFolderItemCounts, onRefres
                   }}
                   editActions={query ? undefined : "move"}
                 />
+              </Section>
+            ) : null}
+            {visibleSftpMounts.length > 0 ? (
+              <Section title="SFTP 目录">
+                {visibleSftpMounts.map(mount => (
+                  <Button key={mount.id} action={() => openSftpMount(mount)} buttonStyle="plain" trailingSwipeActions={{
+                    allowsFullSwipe: false,
+                    actions: [
+                      <Button title="取消挂载" systemImage="trash" role="destructive" action={() => unmountSftp(mount)} />,
+                      <Button title="编辑" systemImage="pencil" tint="accentColor" action={() => editSftpMount(mount)} />,
+                    ],
+                  }}>
+                    <HStack spacing={12} frame={{ maxWidth: "infinity" }} contentShape="rect">
+                      <Image systemName="network" foregroundStyle="systemBlue" frame={{ width: 28, height: 28 }} />
+                      <VStack alignment="leading" spacing={2}>
+                        <Text foregroundStyle="label" lineLimit={1}>{mount.name}</Text>
+                        <Text font="caption2" foregroundStyle="secondaryLabel" lineLimit={1}>{mount.host}</Text>
+                      </VStack>
+                      <Spacer />
+                      <Image systemName="chevron.right" font="caption" foregroundStyle="tertiaryLabel" />
+                    </HStack>
+                  </Button>
+                ))}
               </Section>
             ) : null}
           </List>

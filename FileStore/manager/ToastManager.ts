@@ -18,8 +18,9 @@ export function setToastListener(fn: ToastListener) {
 
 // ── 全局调用入口 ──
 export function showToast(msg: string) {
-  const listener = listeners[listeners.length - 1];
-  listener?.(msg);
+  Thread.runInMain(() => {
+    listeners[listeners.length - 1]?.(msg);
+  });
 }
 
 // ── 软件更新后书签失效的统一提醒 ──

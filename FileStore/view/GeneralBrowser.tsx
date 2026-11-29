@@ -30,6 +30,7 @@ import {
   NavigationDestination,
   EmptyView,
   LazyVGrid,
+  type VirtualNode,
 } from "scripting";
 import {
   fmtSize,
@@ -74,7 +75,8 @@ import { SettingsPage } from "./SettingsPage";
 import { MountDirectoriesPage } from "./MountDirectoriesPage";
 import { Bookmark, getAllBookmarks, addDirectoryBookmark, resolveBookmarkPath, onBookmarksChanged } from "../manager/BookmarkManager";
 import { ensureDir, importSinglePhotoResult } from "../manager/importHelpers";
-import { DROP_ACCEPTED_TYPES, handleDropToDirectory } from "../manager/dropHandler";
+import { DROP_ACCEPTED_TYPES, handleDropToDirectory, handleItemProvidersToDirectory, receiveSftpPaneDrop } from "../manager/dropHandler";
+import { restoreLocalRoutes, type LocalPaneLocation } from "../manager/DualBrowserLocation";
 import { makeDragConfig } from "./FileListItem";
 import { showToast, showRemountWarning } from "../manager/ToastManager";
 import { startLocalHttpServer, getActiveServers, stopServer, subscribe } from "../manager/LocalHttpServer";
@@ -148,6 +150,8 @@ function FileRowLink({
   onCopyToDir,
   dirPath,
   onDropCompleted,
+  sftpDropTarget,
+  createTransferItem,
   onFolderCountChanged,
   isGrid,
   marqueeEnabled,
@@ -168,6 +172,8 @@ function FileRowLink({
   onCopyToDir?: (path: string) => void;
   dirPath?: string;
   onDropCompleted?: () => void;
+  sftpDropTarget?: object;
+  createTransferItem?: (file: FileInfo) => ItemProvider;
   onFolderCountChanged?: (folderPath: string, count: number) => void;
   isGrid?: boolean;
   marqueeEnabled?: boolean;
@@ -329,6 +335,28 @@ function FileRowLink({
   // （拖到普通文件上实际落入当前目录，不高亮，避免误导）
   const [isDropTargeted, setIsDropTargeted] = useState(false);
   const folderDropActive = isDropTargeted && file.isDirectory;
+  const handleRowDrop = (providers: ItemProvider[]) => {
+    setIsDropTargeted(false);
+    const destDir = file.isDirectory ? file.path : dirPath;
+    if (!destDir || providers.length === 0) return false;
+    if (file.isDirectory) invalidateDirectoryCache(destDir);
+    handleItemProvidersToDirectory(providers, destDir, () => { })
+      .then(async (createdPaths) => {
+        if (file.isDirectory) {
+          if (createdPaths.length > 0) showToast(`已添加 ${createdPaths.length} 项到「${file.name}」`);
+          try {
+            const children = await countDirectoryItems(destDir);
+            onFolderCountChanged?.(destDir, children);
+          } catch { }
+        }
+      })
+      .catch(() => showToast("复制失败（可能含未下载的 iCloud 文件或目标不可写）"))
+      .finally(async () => {
+        try { await onRefresh(); } catch { }
+        onDropCompleted?.();
+      });
+    return true;
+  };
 
   return (
     <VStack
@@ -421,48 +449,28 @@ function FileRowLink({
           </>
         ),
       }}
-      onDrag={makeDragConfig(file.path, file.isDirectory)}
+      onDrag={makeDragConfig(file.path, file.isDirectory, createTransferItem ? () => createTransferItem(file) : undefined)}
       onDrop={{
         types: DROP_ACCEPTED_TYPES,
-        validateDrop: (info) => {
-          const ok = info.hasItemsConforming(DROP_ACCEPTED_TYPES);
-          return ok;
-        },
+        validateDrop: sftpDropTarget ? undefined : info => info.hasItemsConforming(DROP_ACCEPTED_TYPES),
+        dropUpdated: sftpDropTarget ? () => "copy" : undefined,
         dropEntered: () => {
+          if (sftpDropTarget) console.log("[FileStore SFTP drop] entered local row");
           if (file.isDirectory) setIsDropTargeted(true);
         },
         dropExited: () => {
           setIsDropTargeted(false);
         },
-        performDrop: (info) => {
-          setIsDropTargeted(false);
-          const destDir = file.isDirectory ? file.path : dirPath;
-          if (!destDir) return false;
-          if (file.isDirectory) invalidateDirectoryCache(destDir);
-          handleDropToDirectory(info, destDir, () => { })
-            .then(async (createdPaths) => {
-              if (file.isDirectory && createdPaths.length > 0) {
-                showToast(`已添加 ${createdPaths.length} 项到「${file.name}」`);
-              }
-              if (file.isDirectory) {
-                try {
-                  const children = await countDirectoryItems(destDir);
-                  onFolderCountChanged?.(destDir, children);
-                } catch { }
-              }
-              try {
-                await onRefresh();
-              } catch { }
-              onDropCompleted?.();
-            })
-            .catch(async () => {
-              showToast("复制失败（可能含未下载的 iCloud 文件或目标不可写）");
-              try {
-                await onRefresh();
-              } catch { }
-              onDropCompleted?.();
-            });
-          return true;
+        performDrop: info => {
+          const destination = file.isDirectory ? file.path : dirPath;
+          if (sftpDropTarget && destination) {
+            console.log("[FileStore SFTP drop] local row");
+            if (receiveSftpPaneDrop(info, sftpDropTarget, destination)) {
+              setIsDropTargeted(false);
+              return true;
+            }
+          }
+          return handleRowDrop(info.itemProviders(DROP_ACCEPTED_TYPES));
         },
       }}
     >
@@ -509,11 +517,15 @@ function GeneralBrowser({
   settings,
   onSettingsChange,
   bookmarks,
+  remoteDirectoryMenu,
+  sftpDropTarget,
+  createTransferItem,
   externalCopiedPath,
   onExternalCopy,
   oppositeDirName,
   onCopyToOppositeDir,
   onDirChange,
+  initialLocation,
   initialLoadDelay,
   clipboardSyncTrigger,
   addFilesRef,
@@ -546,11 +558,15 @@ function GeneralBrowser({
   settings?: AppSettings;
   onSettingsChange?: (settings: AppSettings) => void;
   bookmarks?: Bookmark[];
+  remoteDirectoryMenu?: VirtualNode;
+  sftpDropTarget?: object;
+  createTransferItem?: (file: FileInfo) => ItemProvider;
   externalCopiedPath?: string | null;
   onExternalCopy?: (path: string) => void;
   oppositeDirName?: string;
   onCopyToOppositeDir?: (path: string) => void;
-  onDirChange?: (dir: string) => void;
+  onDirChange?: (location: LocalPaneLocation) => void;
+  initialLocation?: LocalPaneLocation;
   initialLoadDelay?: number;
   clipboardSyncTrigger?: number;
   addFilesRef?: { current?: (files: FileInfo[]) => void };
@@ -712,10 +728,22 @@ function GeneralBrowser({
 
   // ── 首页专用状态 ──
   const defaultDir = Path.join(FileManager.documentsDirectory, "File Store");
-  const [homeCurrentDir, setHomeCurrentDir] = useState(isHomePage ? settings?.homeCurrentPath || defaultDir : dirPath || "");
+  const resolveHomeDirectory = () => {
+    const bookmarkName = settings?.homeDirectoryBookmarkName;
+    return (bookmarkName ? resolveBookmarkPath(bookmarkName) : null) || settings?.homeCurrentPath || defaultDir;
+  };
+  const [homeCurrentDir, setHomeCurrentDir] = useState(() => isHomePage ? resolveHomeDirectory() : dirPath || "");
   const [navGen, setNavGen] = useState(0);
   const prevNavLenRef = useRef(0);
-  const homeNavPath = useObservable<string[]>([]);
+  const homeNavPath = useObservable<string[]>(() => {
+    if (!isHomePage || outerNavPath || !initialLocation || initialLocation.root !== homeCurrentDir) return [];
+    const routes = restoreLocalRoutes(homeCurrentDir, initialLocation.directory);
+    try {
+      return routes.length > 0 && FileManager.isDirectorySync(initialLocation.directory) ? routes : [];
+    } catch {
+      return [];
+    }
+  });
   const activeHomeNavPath = isHomePage && outerNavPath ? outerNavPath : homeNavPath;
   const homeNavLength = isHomePage ? activeHomeNavPath.value.length : 0;
 
@@ -743,26 +771,27 @@ function GeneralBrowser({
   }, [isHomePage, homeNavLength]);
 
   useEffect(() => {
-    if (isHomePage) {
-      let resolvedPath = settings?.homeCurrentPath;
-      if (settings?.homeDirectoryBookmarkName) {
-        try {
-          const bp = FileManager.bookmarkedPath(settings.homeDirectoryBookmarkName);
-          if (bp) resolvedPath = bp;
-        } catch (e) {
-          console.log("解析首页书签失败:", e);
-        }
-      }
-      setHomeCurrentDir(resolvedPath || defaultDir);
-    }
+    if (isHomePage) setHomeCurrentDir(resolveHomeDirectory());
   }, [settings?.homeCurrentPath, settings?.homeDirectoryBookmarkName]);
 
-  const currentDirInternal = activeDirPath || "";
+  // 取当前导航栈最上方的目录，返回上级时同步更新双栏操作的目标。
+  let effectiveDropDir = activeDirPath || "";
+  for (let i = homeNavLength - 1; i >= 0; i--) {
+    const page = activeHomeNavPath.value[i];
+    if (page.startsWith("browser:")) {
+      const route = page.slice(8);
+      const separator = route.indexOf("::");
+      effectiveDropDir = separator < 0 ? route : route.slice(0, separator);
+      break;
+    }
+  }
 
   // 向父级报告当前目录路径（双栏浏览需知道对方目录）
   useEffect(() => {
-    onDirChange?.(currentDirInternal);
-  }, [currentDirInternal]);
+    if (activeDirPath && effectiveDropDir) {
+      onDirChange?.({ root: activeDirPath, directory: effectiveDropDir, bookmarkName: settings?.homeDirectoryBookmarkName ?? null });
+    }
+  }, [effectiveDropDir, activeDirPath, settings?.homeDirectoryBookmarkName]);
 
   useEffect(() => {
     if (!items) {
@@ -1735,9 +1764,12 @@ function GeneralBrowser({
                 key={page + "@navGen" + navGen}
                 page={page}
                 navigationPath={activeNavPath}
-                onDirChange={onDirChange}
                 oppositeDirName={oppositeDirName}
                 onCopyToOppositeDir={onCopyToOppositeDir}
+                remoteDirectoryMenu={remoteDirectoryMenu}
+                sftpDropTarget={sftpDropTarget}
+                createTransferItem={createTransferItem}
+                toolbarLeadingItems={toolbarLeadingItems}
                 externalCopiedPath={externalCopiedPath}
                 onExternalCopy={onExternalCopy}
                 onDropCompleted={onDropCompleted}
@@ -1951,21 +1983,29 @@ function GeneralBrowser({
     onDropCompleted?.();
   };
 
-  const handleDropToCurrentDirectory = (info: DropInfo) => {
+  const handleDropToCurrentDirectory = (providers: ItemProvider[]) => {
     if (!effectiveDropDir) return false;
-    handleDropToDirectory(info, effectiveDropDir, () => { })
+    handleItemProvidersToDirectory(providers, effectiveDropDir, () => { })
       .then(finishDroppedPaths)
       .catch(() => {
         refreshDirectory();
         onDropCompleted?.();
       });
-    return true;
+    return providers.length > 0;
   };
 
   const currentDirectoryDrop = {
     types: DROP_ACCEPTED_TYPES,
-    validateDrop: (info: DropInfo) => info.hasItemsConforming(DROP_ACCEPTED_TYPES),
-    performDrop: handleDropToCurrentDirectory,
+    validateDrop: sftpDropTarget ? undefined : (info: DropInfo) => info.hasItemsConforming(DROP_ACCEPTED_TYPES),
+    dropUpdated: sftpDropTarget ? () => "copy" as const : undefined,
+    dropEntered: sftpDropTarget ? () => console.log("[FileStore SFTP drop] entered local directory") : undefined,
+    performDrop: (info: DropInfo) => {
+      if (sftpDropTarget && effectiveDropDir) {
+        console.log("[FileStore SFTP drop] local directory");
+        if (receiveSftpPaneDrop(info, sftpDropTarget, effectiveDropDir)) return true;
+      }
+      return handleDropToCurrentDirectory(info.itemProviders(DROP_ACCEPTED_TYPES));
+    },
   };
 
   const directoryBlankDropZone = (
@@ -2048,22 +2088,11 @@ function GeneralBrowser({
         ) : (
           <EmptyView />
         )}
+        {remoteDirectoryMenu}
       </Menu>
     ),
-    [displayPath, isDualMode, isFocused, systemDirEntries, allBookmarks],
+    [displayPath, isDualMode, isFocused, systemDirEntries, allBookmarks, remoteDirectoryMenu],
   );
-
-  // 计算当前目录路径（处理子文件夹导航：取导航栈中最新的 browser: 路径）
-  let effectiveDropDir = activeDirPath || "";
-  if (isHomePage && activeHomeNavPath.value.length > 0) {
-    for (let i = activeHomeNavPath.value.length - 1; i >= 0; i--) {
-      const p = activeHomeNavPath.value[i];
-      if (p.startsWith("browser:")) {
-        effectiveDropDir = p.slice(8);
-        break;
-      }
-    }
-  }
 
   const browserToolbar = (
     <Toolbar>
@@ -2303,6 +2332,7 @@ function GeneralBrowser({
     navigationTitle: titleDisplayPath,
     navigationBarTitleDisplayMode: "inline" as const,
     navigationDestination: isHomePage ? homeNavigationDest : navigationDestination,
+    contentShape: sftpDropTarget ? "rect" as const : undefined,
     onDrop: currentDirectoryDrop,
     refreshable: async () => {
       await refreshDirectory();
@@ -2336,7 +2366,8 @@ function GeneralBrowser({
   ) : null;
 
   const footerSummary = (
-    <HStack spacing={12} alignment="center" listRowBackground={<></>} listRowSeparator={{ visibility: "hidden", edges: "all" }} padding={{ top: 20, bottom: 20 }}>
+    <HStack spacing={12} alignment="center" listRowBackground={<></>} listRowSeparator={{ visibility: "hidden", edges: "all" }} padding={{ top: 20, bottom: 20 }}
+      contentShape={sftpDropTarget ? "rect" : undefined} onDrop={sftpDropTarget ? currentDirectoryDrop : undefined}>
       <Spacer />
       <Text foregroundStyle="tertiaryLabel" font={10} monospaced>
         文件夹 {folderCount} 文件 {fileCount} 大小 {fmtSize(totalSize)}
@@ -2346,7 +2377,10 @@ function GeneralBrowser({
   );
 
   const mainContent = (
-    <ZStack frame={{ maxWidth: "infinity", maxHeight: "infinity" }} onDrop={currentDirectoryDrop}>
+    <ZStack
+      frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
+      onDrop={sftpDropTarget ? undefined : currentDirectoryDrop}
+    >
       <VStack frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
         {layoutMode === "grid" ? (
           <ScrollView axes="vertical" {...sharedContainerProps}>
@@ -2384,6 +2418,8 @@ function GeneralBrowser({
                             onCopyToDir={onCopyToOppositeDir}
                             dirPath={effectiveDropDir}
                             onDropCompleted={onDropCompleted}
+                            sftpDropTarget={sftpDropTarget}
+                            createTransferItem={createTransferItem}
                             onFolderCountChanged={applyFolderCountUpdate}
                             isGrid={true}
                             marqueeEnabled={settings?.gridFileNameMarquee}
@@ -2438,6 +2474,8 @@ function GeneralBrowser({
                             onCopyToDir={onCopyToOppositeDir}
                             dirPath={effectiveDropDir}
                             onDropCompleted={onDropCompleted}
+                            sftpDropTarget={sftpDropTarget}
+                            createTransferItem={createTransferItem}
                             onFolderCountChanged={applyFolderCountUpdate}
                           />
                           {hasMore && fileIdx === Math.max(0, visibleFiles.length - 26) ? (
@@ -2482,7 +2520,7 @@ function GeneralBrowser({
     <ZStack frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
       <NavigationStack
         path={activeHomeNavPath}
-        onDrop={{
+        onDrop={sftpDropTarget ? undefined : {
           types: DROP_ACCEPTED_TYPES,
           validateDrop: (info) => {
             const ok = info.hasItemsConforming(DROP_ACCEPTED_TYPES);

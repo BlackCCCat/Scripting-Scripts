@@ -1,10 +1,15 @@
 // 双浏览器页面 - 左右两个文件浏览器并排显示，中间可拖拽调整比例
 
-import { HStack, VStack, ZStack, Image, Text, GeometryReader, useState, useEffect, useRef, useCallback, useMemo, Path, Button, ToolbarItem } from "scripting"
+import { HStack, VStack, ZStack, Image, Text, GeometryReader, useState, useEffect, useRef, useCallback, useMemo, Path, Button, ToolbarItem, Menu, NavigationStack, type VirtualNode } from "scripting"
 import { GeneralBrowser } from "./GeneralBrowser"
 import { AppSettings, readSettings, saveSettings } from "../manager/Settings"
 import { Bookmark } from "../manager/BookmarkManager"
 import { invalidateDirectoryCache, FileInfo, getFileCategory } from "../manager/utils"
+import { getSftpMounts, onSftpMountsChanged } from "../manager/SftpMounts"
+import { SftpDirectoryView, type SftpPaneHandle } from "./SftpDirectoryView"
+import { readPaneLocation, savePaneLocation, type LocalPaneLocation, type RemotePaneLocation } from "../manager/DualBrowserLocation"
+import { createSftpDragItem } from "../manager/dropHandler"
+import { showToast } from "../manager/ToastManager"
 
 interface DualBrowserPageProps {
   settings: AppSettings
@@ -12,6 +17,7 @@ interface DualBrowserPageProps {
   onSettingsChange?: (settings: AppSettings) => void
   bookmarks?: Bookmark[]
   secondaryToolbarLeadingItems?: any
+  initialLeftPath?: string
   // 保存到 File Store 后需要高亮的文件完整路径
   initialHighlightPath?: string
   // 是否处于焦点状态（TabView 当前 Tab）
@@ -24,6 +30,7 @@ export function DualBrowserPage({
   bookmarks,
   onSettingsChange,
   secondaryToolbarLeadingItems,
+  initialLeftPath,
   initialHighlightPath,
   isFocused = true,
 }: DualBrowserPageProps) {
@@ -34,17 +41,23 @@ export function DualBrowserPage({
   const rightFolderCountUpdateRef = useRef<(folderPath: string, count: number) => void>(() => { })
 
   // ── 左右各自独立的 settings（从专属持久键初始化，避免交叉覆盖） ──
-  const [leftSettings, setLeftSettings] = useState<AppSettings>(() => ({
-    ...settings,
-    homeCurrentPath: settings.dualLeftPath || settings.homeCurrentPath,
-    homeDirectoryBookmarkName: settings.dualLeftBookmarkName || settings.homeDirectoryBookmarkName,
-  }))
+  const [leftSettings, setLeftSettings] = useState<AppSettings>(() => {
+    const local = initialLeftPath ? undefined : readPaneLocation("left").local
+    return {
+      ...settings,
+      homeCurrentPath: local?.root ?? settings.dualLeftPath ?? settings.homeCurrentPath,
+      homeDirectoryBookmarkName: local ? local.bookmarkName : settings.dualLeftPath ? settings.dualLeftBookmarkName : settings.homeDirectoryBookmarkName,
+    }
+  })
 
-  const [rightSettings, setRightSettings] = useState<AppSettings>(() => ({
-    ...settings,
-    homeCurrentPath: settings.dualRightPath || settings.homeCurrentPath,
-    homeDirectoryBookmarkName: settings.dualRightBookmarkName || settings.homeDirectoryBookmarkName,
-  }))
+  const [rightSettings, setRightSettings] = useState<AppSettings>(() => {
+    const local = readPaneLocation("right").local
+    return {
+      ...settings,
+      homeCurrentPath: local?.root ?? settings.dualRightPath ?? settings.homeCurrentPath,
+      homeDirectoryBookmarkName: local ? local.bookmarkName : settings.dualRightPath ? settings.dualRightBookmarkName : settings.homeDirectoryBookmarkName,
+    }
+  })
 
   // 父级 settings 变化时同步全局字段（browserLayout、显示开关等）到两栏，
   // 仅保留两栏各自的导航状态（homeCurrentPath / homeDirectoryBookmarkName）
@@ -173,14 +186,53 @@ export function DualBrowserPage({
   // ── 左右各自当前目录（用于复制到对方） ──
   const [leftDir, setLeftDir] = useState<string>("")
   const [rightDir, setRightDir] = useState<string>("")
+  const [mounts, setMounts] = useState(getSftpMounts)
+  useEffect(() => onSftpMountsChanged(() => setMounts(getSftpMounts())), [])
+  const [leftRemote, setLeftRemote] = useState<RemotePaneLocation | null>(() => initialLeftPath ? null : readPaneLocation("left").remote ?? null)
+  const [rightRemote, setRightRemote] = useState<RemotePaneLocation | null>(() => readPaneLocation("right").remote ?? null)
+  const leftMount = mounts.find(mount => mount.id === leftRemote?.id)
+  const rightMount = mounts.find(mount => mount.id === rightRemote?.id)
+  const leftDropTarget = useRef({})
+  const rightDropTarget = useRef({})
+  const leftSftpPane = useRef<SftpPaneHandle | null>(null)
+  const rightSftpPane = useRef<SftpPaneHandle | null>(null)
 
-  const handleLeftDirChange = useCallback((dir: string) => {
-    setLeftDir(dir)
+  const remoteDirectoryMenu = (select: (location: RemotePaneLocation) => void, currentMountId?: string) => {
+    const choices = mounts.filter(mount => mount.id !== currentMountId)
+    return choices.length > 0 ? (
+      <Menu title="SFTP 目录" systemImage="network">
+        {choices.map(mount => <Button key={mount.id} title={mount.name} systemImage="folder" action={() => select({ id: mount.id, root: mount.root })} />)}
+      </Menu>
+    ) : undefined
+  }
+
+  const handleLeftDirChange = useCallback((location: LocalPaneLocation) => {
+    setLeftDir(location.directory)
+    savePaneLocation("left", { local: location })
   }, [])
 
-  const handleRightDirChange = useCallback((dir: string) => {
-    setRightDir(dir)
+  const handleRightDirChange = useCallback((location: LocalPaneLocation) => {
+    setRightDir(location.directory)
+    savePaneLocation("right", { local: location })
   }, [])
+
+  useEffect(() => {
+    if (initialLeftPath) savePaneLocation("left", { remote: null })
+  }, [])
+
+  useEffect(() => {
+    if (leftRemote && !leftMount) {
+      setLeftRemote(null)
+      savePaneLocation("left", { remote: null })
+    }
+  }, [leftRemote?.id, leftMount?.id])
+
+  useEffect(() => {
+    if (rightRemote && !rightMount) {
+      setRightRemote(null)
+      savePaneLocation("right", { remote: null })
+    }
+  }, [rightRemote?.id, rightMount?.id])
 
   // ── 布局相关状态（复制提示文案需要根据 layoutDir 区分左右/上下，须先于复制处理函数声明） ──
   // 左右比例 (0~1)，0.5 = 各占一半；从持久化设置恢复，退出后记住拖动条位置
@@ -361,8 +413,52 @@ export function DualBrowserPage({
 
   // 紧凑分栏判定：处于双栏模式且为横向左右分栏时，每栏宽度减半，工具栏与项目进入紧凑模式
   const isNarrowLayout = isDualMode && layoutDir === "horizontal"
+  const leftDestination = layoutDir === "horizontal" ? "左侧目录" : "上方目录"
+  const rightDestination = layoutDir === "horizontal" ? "右侧目录" : "下方目录"
 
-  const leftBrowser = useMemo(() => (
+  const transferDestination = (
+    dir: string,
+    target: object,
+    uploadTarget: object,
+    refresh: (update: (key: number) => number) => void,
+    highlight: (filename: string) => void,
+  ) => ({
+    target,
+    uploadTarget,
+    onSaved: (path: string) => {
+      const destination = Path.dirname(path)
+      invalidateDirectoryCache(destination)
+      if (destination === dir) highlight(Path.basename(path))
+      refresh(key => key + 1)
+    },
+  })
+
+  const createUploadItem = (
+    file: FileInfo,
+    target: object,
+    pane: { current: SftpPaneHandle | null },
+    mountId: string,
+  ) => createSftpDragItem(target, async directory => {
+    const current = pane.current
+    if (current?.mountId !== mountId) {
+      showToast("SFTP 目标已切换，请重新拖放")
+      return
+    }
+    await current.upload(file.path, directory)
+  })
+
+  const leftRemoteMenu = useMemo(() => remoteDirectoryMenu(remote => {
+    setLeftDir("")
+    setLeftRemote(remote)
+    savePaneLocation("left", { remote })
+  }, leftMount?.id), [mounts, leftMount?.id])
+  const rightRemoteMenu = useMemo(() => remoteDirectoryMenu(remote => {
+    setRightDir("")
+    setRightRemote(remote)
+    savePaneLocation("right", { remote })
+  }, rightMount?.id), [mounts, rightMount?.id])
+
+  const leftLocalBrowser = useMemo(() => (
     <GeneralBrowser
       key={isDualMode ? "dual-left" : "single-left"}
       isHomePage={true}
@@ -374,12 +470,16 @@ export function DualBrowserPage({
       externalCopiedPath={sharedCopiedPath}
       onExternalCopy={handleExternalCopy}
       onDirChange={handleLeftDirChange}
+      initialLocation={initialLeftPath && !leftDir ? undefined : readPaneLocation("left").local}
       toolbarLeadingItems={dualModeToolbarItem}
-      oppositeDirName={isDualMode && rightDir ? (layoutDir === "horizontal" ? "复制到右侧目录" : "复制到下方目录") : undefined}
-      onCopyToOppositeDir={isDualMode && rightDir ? handleCopyLeftToRight : undefined}
+      oppositeDirName={isDualMode && !rightMount && rightDir ? "复制到" + rightDestination : undefined}
+      onCopyToOppositeDir={isDualMode && !rightMount && rightDir ? handleCopyLeftToRight : undefined}
       addFilesRef={leftAddFilesRef}
       folderCountUpdateRef={leftFolderCountUpdateRef}
       bookmarks={bookmarks}
+      remoteDirectoryMenu={leftRemoteMenu}
+      sftpDropTarget={isDualMode && rightMount ? leftDropTarget.current : undefined}
+      createTransferItem={isDualMode && rightMount ? file => createUploadItem(file, rightDropTarget.current, rightSftpPane, rightMount.id) : undefined}
       isFocused={isFocused}
       isDualMode={isNarrowLayout}
       onFolderCountChanged={(folderPath, count) => rightFolderCountUpdateRef.current(folderPath, count)}
@@ -391,10 +491,10 @@ export function DualBrowserPage({
   ), [
     leftSettings, handleLeftSettingsChange, leftKey, settings.showFolderItemCounts,
     leftHighlightFile, sharedCopiedPath, handleExternalCopy, handleLeftDirChange, dualModeToolbarItem,
-    rightDir, layoutDir, handleCopyLeftToRight, bookmarks, isFocused, leftDir, isDualMode, isNarrowLayout,
+    rightDir, rightMount, rightDestination, handleCopyLeftToRight, bookmarks, isFocused, leftDir, isDualMode, isNarrowLayout, leftRemoteMenu,
   ])
 
-  const rightBrowser = useMemo(() => (
+  const rightLocalBrowser = useMemo(() => (
     <GeneralBrowser
       key={isDualMode ? "dual-right" : "single-right"}
       isHomePage={true}
@@ -406,13 +506,17 @@ export function DualBrowserPage({
       externalCopiedPath={sharedCopiedPath}
       onExternalCopy={handleExternalCopy}
       onDirChange={handleRightDirChange}
+      initialLocation={readPaneLocation("right").local}
       toolbarLeadingItems={secondaryToolbarLeadingItems}
-      oppositeDirName={isDualMode && leftDir ? (layoutDir === "horizontal" ? "复制到左侧目录" : "复制到上方目录") : undefined}
-      onCopyToOppositeDir={isDualMode && leftDir ? handleCopyRightToLeft : undefined}
+      oppositeDirName={isDualMode && !leftMount && leftDir ? "复制到" + leftDestination : undefined}
+      onCopyToOppositeDir={isDualMode && !leftMount && leftDir ? handleCopyRightToLeft : undefined}
       initialLoadDelay={300}
       addFilesRef={rightAddFilesRef}
       folderCountUpdateRef={rightFolderCountUpdateRef}
       bookmarks={bookmarks}
+      remoteDirectoryMenu={rightRemoteMenu}
+      sftpDropTarget={isDualMode && leftMount ? rightDropTarget.current : undefined}
+      createTransferItem={isDualMode && leftMount ? file => createUploadItem(file, leftDropTarget.current, leftSftpPane, leftMount.id) : undefined}
       isFocused={isFocused}
       isDualMode={isNarrowLayout}
       onFolderCountChanged={(folderPath, count) => leftFolderCountUpdateRef.current(folderPath, count)}
@@ -424,8 +528,52 @@ export function DualBrowserPage({
   ), [
     rightSettings, handleRightSettingsChange, rightKey, settings.showFolderItemCounts,
     rightHighlightFile, sharedCopiedPath, handleExternalCopy, handleRightDirChange, secondaryToolbarLeadingItems,
-    leftDir, layoutDir, handleCopyRightToLeft, bookmarks, isFocused, rightDir, isDualMode, isNarrowLayout,
+    leftDir, leftMount, leftDestination, handleCopyRightToLeft, bookmarks, isFocused, rightDir, isDualMode, isNarrowLayout, rightRemoteMenu,
   ])
+
+  const remoteBrowser = (
+    mount: NonNullable<typeof leftMount>,
+    side: "left" | "right",
+    location: RemotePaneLocation | null,
+    setRemote: (remote: RemotePaneLocation | null) => void,
+    destination: ReturnType<typeof transferDestination> | undefined,
+    leadingItem?: VirtualNode,
+  ) => (
+    <NavigationStack key={mount.connectionRevision ?? mount.id}>
+      <SftpDirectoryView
+        mount={mount}
+        target={mount}
+        initialDirectory={location?.root === mount.root && location.id === mount.id ? location.directory : undefined}
+        onDirChange={directory => {
+          const remote = { id: mount.id, root: mount.root, directory }
+          setRemote(remote)
+          savePaneLocation(side, { remote })
+        }}
+        grid={settings.browserLayout === "grid"}
+        marqueeEnabled={settings.gridFileNameMarquee}
+        isFocused={isFocused}
+        isNarrowLayout={isNarrowLayout}
+        leadingItem={leadingItem}
+        paneHandle={side === "left" ? leftSftpPane : rightSftpPane}
+        onReturnToLocal={() => {
+          setRemote(null)
+          savePaneLocation(side, { remote: null })
+        }}
+        remoteDirectoryMenu={side === "left" ? leftRemoteMenu : rightRemoteMenu}
+        transferDestination={destination}
+      />
+    </NavigationStack>
+  )
+  const leftBrowser = leftMount ? remoteBrowser(
+    leftMount, "left", leftRemote, setLeftRemote,
+    isDualMode && !rightMount ? transferDestination(rightDir, rightDropTarget.current, leftDropTarget.current, setRightKey, setRightHighlightFile) : undefined,
+    dualModeToolbarItem,
+  ) : leftLocalBrowser
+  const rightBrowser = rightMount ? remoteBrowser(
+    rightMount, "right", rightRemote, setRightRemote,
+    isDualMode && !leftMount ? transferDestination(leftDir, leftDropTarget.current, rightDropTarget.current, setLeftKey, setLeftHighlightFile) : undefined,
+    secondaryToolbarLeadingItems,
+  ) : rightLocalBrowser
 
   return (
     <VStack

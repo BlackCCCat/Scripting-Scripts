@@ -133,6 +133,7 @@ export function HomeView({
               refreshKey={refreshKey}
               onSettingsChange={setSettings}
               bookmarks={bookmarks}
+              initialLeftPath={initialLeftPath}
               initialHighlightPath={initialHighlightPath}
               isFocused={tabIndex === 0}
             />

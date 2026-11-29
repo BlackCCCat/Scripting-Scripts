@@ -5,18 +5,144 @@ import { Path } from 'scripting'
 import { ensureDir, makeTimestamp } from './importHelpers'
 import { packLivePhoto } from './LivePhotoPacker'
 import { writeToUniquePath } from './utils'
+import { showToast } from './ToastManager'
 
 // 接受的 UTType — 覆盖文件、URL、文本、图片
 
 // 最近一次应用内拖拽的源文件路径（用于在拖放目标端获取原始文件名）
 let _dragSourcePath: string | null = null
+const SFTP_DRAG_PREFIX = "FileStoreSftpDrag-"
+const SFTP_DRAG_TOKEN = /^FileStoreSftpDrag-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+let sftpDrag: {
+  path: string
+  target: object
+  transfer: (directory: string) => Promise<void>
+  timeout: ReturnType<typeof setTimeout>
+} | null = null
+
+async function removeDragFile(path: string) {
+  try {
+    await FileManager.remove(path)
+  } catch {
+    console.log("[FileStore SFTP drop] temporary cleanup failed")
+  }
+}
+
+function clearSftpDrag() {
+  const drag = sftpDrag
+  sftpDrag = null
+  if (!drag) return
+  try {
+    clearTimeout(drag.timeout)
+  } catch {
+    console.log("[FileStore SFTP drop] timer cleanup failed")
+  }
+  void removeDragFile(drag.path)
+}
 
 export function setDragSourcePath(path: string | null) {
   _dragSourcePath = path
+  if (path) clearSftpDrag()
 }
 
 export function getDragSourcePath(): string | null {
   return _dragSourcePath
+}
+
+export function createSftpDragItem(target: object, transfer: (directory: string) => Promise<void>): ItemProvider {
+  setDragSourcePath(null)
+  clearSftpDrag()
+  // 使用与本机拖放相同的原生文件表示。临时文件只包含一次性标识。
+  const markerName = SFTP_DRAG_PREFIX + UUID.string()
+  const path = Path.join(FileManager.temporaryDirectory, markerName + ".txt")
+  try {
+    FileManager.writeAsStringSync(path, markerName)
+    const provider = ItemProvider.fromFilePath(path)
+    sftpDrag = { path, target, transfer, timeout: setTimeout(clearSftpDrag, 300_000) }
+    return provider
+  } catch {
+    void removeDragFile(path)
+    showToast("无法开始 SFTP 文件拖放")
+    return ItemProvider.fromText("")
+  }
+}
+
+function hasSftpDragFilename(path: string): boolean {
+  return path.endsWith(".txt") && SFTP_DRAG_TOKEN.test(Path.basename(path, ".txt"))
+}
+
+async function discardSftpDragFile(path: string): Promise<boolean> {
+  if (!hasSftpDragFilename(path)) return false
+  await removeDragFile(path)
+  return true
+}
+
+export const SFTP_UPLOAD_TYPES: UTType[] = ["public.file-url", "public.data", "public.content", "public.item"]
+
+function startFileReads(provider: ItemProvider): Map<UTType, Promise<string | null>> {
+  const isFile = provider.hasItemConforming("public.file-url")
+  if (!isFile && provider.hasItemConforming("public.url")) return new Map()
+  const types = new Set<UTType>(isFile ? ["public.file-url", ...provider.registeredTypes] : provider.registeredTypes)
+  if (types.size === 0) types.add("public.item")
+  types.delete("public.url")
+  // 语义上符合 file-url 不保证它有对应的文件表示。必须在放置回调内启动备用读取。
+  return new Map([...types].map(type => {
+    try { return [type, provider.loadFilePath(type).catch(() => null)] }
+    catch { return [type, Promise.resolve(null)] }
+  }))
+}
+
+async function getDroppedFile(reads: Map<UTType, Promise<string | null>>): Promise<string | null> {
+  let selected: string | null = null
+  for (const request of reads.values()) {
+    selected = await request
+    if (selected) break
+  }
+  if (selected) {
+    const keep = selected
+    void Promise.all(reads.values()).then(paths =>
+      Promise.all([...new Set(paths)].filter((path): path is string => path != null && path !== keep).map(removeDragFile))
+    )
+  }
+  return selected
+}
+
+export function receiveSftpPaneDrop(info: DropInfo, target: object, directory: string): boolean {
+  const drag = sftpDrag
+  if (!drag || drag.target !== target || !directory) return false
+  if (info.itemProviders(DROP_ACCEPTED_TYPES).length === 0) {
+    showToast("未收到拖入的项目")
+    return false
+  }
+
+  // 配对目标与唯一的活动拖拽已能确认本次会话。临时文件只用于创建原生
+  // ItemProvider，接收端不再依赖其结果；系统会在 performDrop 返回后撤销访问。
+  sftpDrag = null
+  const reportFailure = (error: unknown) => {
+    const detail = error instanceof Error ? error.message : String(error)
+    showToast(`SFTP 传输失败：${detail}`)
+  }
+  Thread.runInMain(() => {
+    try {
+      clearTimeout(drag.timeout)
+    } catch {
+      console.log("[FileStore SFTP drop] timer cleanup failed")
+    }
+    void removeDragFile(drag.path)
+    void drag.transfer(directory).catch(reportFailure)
+  })
+  return true
+}
+
+export function loadSftpUpload(providers: ItemProvider[]): Promise<string | null> | undefined {
+  for (const provider of providers) {
+    const reads = startFileReads(provider)
+    if (reads.size === 0) continue
+    setDragSourcePath(null)
+    return getDroppedFile(reads).then(async path => {
+      return path && !await discardSftpDragFile(path) ? path : null
+    })
+  }
 }
 
 export const DROP_ACCEPTED_TYPES: UTType[] = [
@@ -40,8 +166,6 @@ const FILE_TYPES: UTType[] = ["public.item", "public.content", "public.data", "p
 /**
  * 把从外部拖入的项目导入到指定目录。
  * 需在 performDrop 回调内同步调用（读取动作必须在 performDrop 返回前启动）。
- * 注意：必须先在 performDrop 中同步调用 info.itemProviders() 获取 providers，
- * 再传入此函数进行异步读取，否则 DropInfo 会在 performDrop 返回后失效。
  */
 export async function handleDropToDirectory(
   info: DropInfo,
@@ -52,10 +176,6 @@ export async function handleDropToDirectory(
   //  必须在任何 await 之前同步调用 itemProviders（performDrop 返回后 DropInfo 失效）
   const providers = info.itemProviders(DROP_ACCEPTED_TYPES)
   console.log('handleDropToDirectory: providers count:', providers.length)
-  if (providers.length === 0) return []
-
-  // 不在此等待目录创建：handleItemProvidersToDirectory 会立即启动 Provider 读取，
-  // 并仅在写入前等待目录就绪。
   return handleItemProvidersToDirectory(providers, dirPath, onRefresh)
 }
 
@@ -67,11 +187,11 @@ export async function handleItemProvidersToDirectory(
   console.log('handleItemProvidersToDirectory called, dirPath:', dirPath, 'providers:', providers.length)
   if (providers.length === 0) return []
 
-  // Provider 读取必须在 perform 回调内立即启动；目录创建承诺会在实际落盘前等待，
-  // 因此既不破坏系统拖放生命周期，也不会在首次创建目录时抢先写入。
-  const directoryReady = ensureDir(dirPath)
+  // 普通导入在写入时才创建目录。SFTP 放置需先选择操作，并由下载逻辑检查本机目录。
+  let directoryReady: Promise<void> | undefined
+  const ensureDirectory = () => directoryReady ??= ensureDir(dirPath)
   const results = providers.map((provider, index) =>
-    readAndImportProvider(provider, dirPath, index, directoryReady)
+    readAndImportProvider(provider, dirPath, index, ensureDirectory)
   )
 
   const imported = await Promise.allSettled(results)
@@ -94,28 +214,31 @@ async function readAndImportProvider(
   provider: ItemProvider,
   dirPath: string,
   index: number,
-  directoryReady: Promise<void>,
+  ensureDirectory: () => Promise<void>,
 ): Promise<string | null> {
   const ts = makeTimestamp()
-
+  const types = provider.registeredTypes || []
   // ─── 0. 应用内拖拽：直接从记录的源路径复制（跳过 ItemProvider）───
   const dragSource = getDragSourcePath()
   if (dragSource) {
     setDragSourcePath(null)
     // FileManager.copyFile 对应 NSFileManager.copyItem，支持递归复制整个目录
     // （含文件夹拖到对面栏、目录内拖入子文件夹等场景）
-    await directoryReady
+    await ensureDirectory()
     const name = Path.basename(dragSource)
     const { path: dest } = await writeToUniquePath(Path.join(dirPath, name), (targetPath) => FileManager.copyFile(dragSource, targetPath))
     console.log(`应用内拖拽复制: ${name} -> ${dirPath}`)
     return dest
   }
 
-  const types = provider.registeredTypes || []
   // 不依赖 canLoadLivePhoto() 预检：部分拖放来源会将实况照片声明为普通图片，
   // 但 loadLivePhoto() 仍可取得配对资源。必须立刻启动请求，不能等其他异步分支。
+  const initialReads = sftpDrag ? startFileReads(provider) : undefined
   const livePhotoRequest = provider.loadLivePhoto().catch(() => null)
-  console.log('拖放提供器类型:', JSON.stringify(types), 'canLoadLivePhoto:', provider.canLoadLivePhoto())
+  const urlRequest = types.includes("public.url") && !provider.hasItemConforming("public.file-url")
+    ? provider.loadURL().catch(() => null) : undefined
+  const initialFile = initialReads ? await getDroppedFile(initialReads) : null
+  if (initialFile && await discardSftpDragFile(initialFile)) return null
 
   // ─── 1. 优先读取实况照片并打包为单个 .live 文件 ───
   // 仅在完整打包成功后返回，否则继续走下面的文件/图片等回退路径。
@@ -124,7 +247,8 @@ async function readAndImportProvider(
     if (livePhoto) {
       const packed = packDroppedLivePhoto(await livePhoto.getAssetResources())
       if (packed) {
-        await directoryReady
+        if (initialFile) await FileManager.remove(initialFile).catch(() => {})
+        await ensureDirectory()
         const name = `LIVE_${ts}.live`
         const { path: destPath } = await writeToUniquePath(Path.join(dirPath, name), (targetPath) => FileManager.writeAsData(targetPath, packed))
         console.log(`拖拽导入实况照片: ${name} -> ${dirPath}`)
@@ -137,19 +261,24 @@ async function readAndImportProvider(
   }
 
   // ─── 2. 优先尝试 loadFilePath（其他 app 拖出的真实文件）───
-  const fileLoadTypes = [...FILE_TYPES, ...(provider.registeredTypes || [])]
-  for (const type of fileLoadTypes) {
+  const fileLoadTypes = [...new Set([...FILE_TYPES, ...types])].filter(type => !initialReads?.has(type))
+  for (const type of [null, ...fileLoadTypes]) {
+    let filePath: string | null
     try {
-      const filePath = await provider.loadFilePath(type)
-      if (filePath) {
-        // Provider 已在回调中完成读取启动；现在才等待目录，避免写入与创建竞态。
-        await directoryReady
-        const name = Path.basename(filePath)
-        const { path: dest } = await writeToUniquePath(Path.join(dirPath, name), (targetPath) => FileManager.copyFile(filePath, targetPath))
-        try { await FileManager.remove(filePath) } catch {}
-        console.log(`拖拽导入文件: ${name} -> ${dirPath}`)
-        return dest
-      }
+      filePath = type === null ? initialFile : await provider.loadFilePath(type)
+    } catch (e) {
+      console.log(`loadFilePath(${type}) 失败:`, e)
+      continue
+    }
+    if (!filePath) continue
+    if (type !== null && await discardSftpDragFile(filePath)) return null
+    try {
+      await ensureDirectory()
+      const name = Path.basename(filePath)
+      const { path: dest } = await writeToUniquePath(Path.join(dirPath, name), (targetPath) => FileManager.copyFile(filePath, targetPath))
+      try { await FileManager.remove(filePath) } catch {}
+      console.log(`拖拽导入文件: ${name} -> ${dirPath}`)
+      return dest
     } catch (e) {
       console.log(`loadFilePath(${type}) 失败:`, e)
     }
@@ -161,7 +290,7 @@ async function readAndImportProvider(
     try {
       const image = await provider.loadUIImage()
       if (image) {
-        await directoryReady
+        await ensureDirectory()
         const jpegData = image.toJPEGData(0.92)
         if (jpegData) {
           const name = `IMG_${ts}.jpg`
@@ -182,9 +311,9 @@ async function readAndImportProvider(
     provider.hasItemConforming("public.url")
   ) {
     try {
-      const url = await provider.loadURL()
+      const url = await (urlRequest ?? provider.loadURL())
       if (url) {
-        await directoryReady
+        await ensureDirectory()
         const weblocContent = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -213,7 +342,7 @@ async function readAndImportProvider(
     try {
       const text = await provider.loadText()
       if (text && text.length > 0) {
-        await directoryReady
+        await ensureDirectory()
         const name = `Text_${ts}.txt`
         const { path: destPath } = await writeToUniquePath(Path.join(dirPath, name), (targetPath) => FileManager.writeAsString(targetPath, text, 'utf8'))
         console.log(`拖拽导入文本: ${name} -> ${dirPath}`)
@@ -229,7 +358,7 @@ async function readAndImportProvider(
     try {
       const data = await provider.loadData(type)
       if (data) {
-        await directoryReady
+        await ensureDirectory()
         const ext = typeToExtension(type)
         const name = `data_${ts}.${ext}`
         const { path: destPath } = await writeToUniquePath(Path.join(dirPath, name), (targetPath) => FileManager.writeAsData(targetPath, data))

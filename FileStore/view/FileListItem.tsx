@@ -670,12 +670,12 @@ export function FileInfoPage({ filePath: fp }: { filePath: string }) {
  * 供 FileListItem 和 GeneralBrowser 的行组件使用
  * isDirectory：文件夹拖拽预览用 folder.fill 图标（copyFile 支持递归复制目录）
  */
-export function makeDragConfig(filePath: string, isDirectory?: boolean): {
+export function makeDragConfig(filePath: string, isDirectory?: boolean, data?: () => ItemProvider): {
   data: () => ItemProvider;
   preview: VirtualNode;
 } {
   return {
-    data: () => {
+    data: data ?? (() => {
       setDragSourcePath(filePath);
       try {
         return ItemProvider.fromFilePath(filePath);
@@ -683,7 +683,7 @@ export function makeDragConfig(filePath: string, isDirectory?: boolean): {
         console.log("创建拖拽ItemProvider失败:", e);
         return ItemProvider.fromText("");
       }
-    },
+    }),
     preview: (
       <HStack spacing={8} padding={12} background="systemGray">
         <Image systemName={isDirectory ? "folder.fill" : "doc.fill"} foregroundStyle="white" frame={{ width: 20, height: 20 }} />
