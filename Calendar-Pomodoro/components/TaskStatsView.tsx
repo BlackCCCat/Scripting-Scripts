@@ -27,6 +27,7 @@ import {
 
 // 任务结构
 import type { Task } from "../types";
+import { isSameTaskRecord } from "../utils/taskCalendarEvents";
 // 时间格式化工具
 import { formatDateTime, formatDuration } from "../utils/time";
 
@@ -197,23 +198,6 @@ function buildWeekdayColorScale() {
     周六: "systemTeal",
     周日: "systemRed",
   } as const;
-}
-
-function normalizeText(value: string | null | undefined): string {
-  return String(value ?? "")
-    .trim()
-    .replace(/\s+/g, " ");
-}
-
-function isSameTaskRecord(event: CalendarEvent, task: Task): boolean {
-  // 先按日历精确匹配；若系统返回的日历对象不稳定，再退化到标题匹配。
-  const eventCalendarId = String(event.calendar?.identifier ?? "");
-  const eventTitle = normalizeText(event.title);
-  const taskTitle = normalizeText(task.name);
-  if (!taskTitle) return false;
-  if (eventTitle !== taskTitle) return false;
-  if (!task.calendarId) return true;
-  return !eventCalendarId || eventCalendarId === task.calendarId;
 }
 
 export async function loadCalendarEventsByChunks(task: Task): Promise<CalendarEvent[]> {
