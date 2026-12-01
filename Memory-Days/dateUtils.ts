@@ -1,5 +1,22 @@
 import { AnniversaryEvent, EventType } from './types'
 
+const EVENT_TYPE_LABELS: Record<EventType, string> = {
+  birthday: '生日',
+  meet: '相识',
+  love: '恋爱',
+  wedding: '结婚',
+  enrollment: '入学',
+  graduation: '毕业',
+  join: '入职',
+  custom: '其他'
+}
+
+export function getEventDisplayLabel(event: AnniversaryEvent): string {
+  return event.type === 'custom'
+    ? (event.title || '其他')
+    : (EVENT_TYPE_LABELS[event.type] || '时光纪念')
+}
+
 // 根据事件类型和标题识别有效类型：custom 类型会根据标题关键词识别为生日/恋爱/结婚
 export function getEffectiveType(event: AnniversaryEvent): EventType {
   if (event.type !== 'custom') return event.type
@@ -107,9 +124,11 @@ export function getLunarParts(date: Date): LunarParts {
         raw = raw.slice(1)
       }
       const index = LUNAR_MONTH_NAMES.indexOf(raw)
-      month = index > 0 ? index : (parseInt(raw, 10) || 0)
+      month = index > 0 ? index : raw === '十一月' ? 11 : raw === '十二月' ? 12 : (parseInt(raw, 10) || 0)
     } else if (part.type === 'day') {
-      day = parseInt(part.value, 10) || 0
+      // Intl may return a localized day name even when the requested style is numeric.
+      const index = LUNAR_DAY_NAMES.indexOf(part.value)
+      day = index > 0 ? index : (parseInt(part.value, 10) || 0)
     }
   }
   return { year, month, day, isLeapMonth }
@@ -422,6 +441,22 @@ export function formatElapsedYearsAndDays(from: Date, to: Date): string {
   if (years <= 0) return `${days} 天`
   if (days === 0) return `${years} 年`
   return `${years} 年 ${days} 天`
+}
+
+export function getCountdownDisplay(event: AnniversaryEvent, nextDate: Date, daysLeft: number, today = new Date()) {
+  if (daysLeft === 0) return { main: '今天', suffix: '', canToggle: false }
+
+  const days = Math.abs(daysLeft)
+  const canToggle = days >= 365
+  const showYears = canToggle && !!event.showYearsAndDays
+  const future = daysLeft > 0
+  return {
+    main: showYears
+      ? (future ? formatElapsedYearsAndDays(today, nextDate) : formatElapsedYearsAndDays(nextDate, today))
+      : String(days),
+    suffix: `${showYears ? '' : '天'}${future ? '后' : '前'}`,
+    canToggle
+  }
 }
 
 // 将所有事件按日期排序（包含非重复且已过期的事件）

@@ -1,6 +1,6 @@
 import { Image, VStack, HStack, Text, Spacer, Button, Color, TextField, ZStack, RoundedRectangle, gradient, useEffect, useObservable, EmptyView, GeometryReader } from 'scripting'
 import { Person, AnniversaryEvent, AnniversaryWidgetSize, OccurrenceInfo, AnniversaryAvatarShape, AnniversaryAvatarPosition } from './types'
-import { formatDateCN, formatLunar, getNextOccurrence, daysBetween, getMonthsSince, getReferenceDate, getEffectiveType, getWeddingAnniversaryName, getWeddingNameColor, formatElapsedYearsAndDays } from './dateUtils'
+import { formatDateCN, formatLunar, getNextOccurrence, daysBetween, getMonthsSince, getReferenceDate, getEffectiveType, getWeddingAnniversaryName, getWeddingNameColor, getEventDisplayLabel, getCountdownDisplay } from './dateUtils'
 
 // 把六位十六进制颜色转成 rgba 字符串，用于设置带透明度的背景
 function hexToRgb(hex: string): { r: number; g: number; b: number } {
@@ -43,18 +43,6 @@ export function FormRow({ label, value, prompt, onChanged }: FormRowProps) {
       ) : null}
     </HStack>
   )
-}
-
-// 列表和卡片中显示的事件类型名称
-const EVENT_TYPE_LABELS: Record<AnniversaryEvent['type'], string> = {
-  birthday: '生日',
-  meet: '相识',
-  love: '恋爱',
-  wedding: '结婚',
-  enrollment: '入学',
-  graduation: '毕业',
-  join: '入职',
-  custom: '其他'
 }
 
 const EVENT_TYPE_ICONS: Record<AnniversaryEvent['type'], { icon: string; color: string }> = {
@@ -478,12 +466,6 @@ function getEventPhotoPath(event: AnniversaryEvent, person: Person): string | nu
   return event.photoPath || person.avatarPath
 }
 
-function getEventDisplayLabel(event: AnniversaryEvent): string {
-  return event.type === 'custom'
-    ? (event.title || '其他')
-    : (EVENT_TYPE_LABELS[event.type] || '时光纪念')
-}
-
 type CardTextAlignment = 'leading' | 'center' | 'trailing'
 
 function CardTitleBlock({
@@ -676,28 +658,6 @@ function formatDateShort(date: Date): string {
   return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`
 }
 
-function buildCountdownParts(event: AnniversaryEvent, nextDate: Date, daysLeft: number) {
-  const showYearsAndDays = event.showYearsAndDays ?? false
-  if (daysLeft === 0) {
-    return { main: '今天', suffix: '', color: 'systemRed' as Color, canToggle: false }
-  }
-  if (daysLeft > 0) {
-    return {
-      main: showYearsAndDays && daysLeft >= 365 ? formatElapsedYearsAndDays(new Date(), nextDate) : String(daysLeft),
-      suffix: showYearsAndDays && daysLeft >= 365 ? '后' : '天后',
-      color: 'accentColor' as Color,
-      canToggle: daysLeft >= 365
-    }
-  }
-  const absDays = Math.abs(daysLeft)
-  return {
-    main: showYearsAndDays && absDays >= 365 ? formatElapsedYearsAndDays(nextDate, new Date()) : String(absDays),
-    suffix: showYearsAndDays && absDays >= 365 ? '前' : '天前',
-    color: 'secondaryLabel' as Color,
-    canToggle: absDays >= 365
-  }
-}
-
 function buildTargetDateText(event: AnniversaryEvent, nextDate: Date, daysLeft: number): string {
   const refDate = getReferenceDate(event)
   if (daysLeft < 0) {
@@ -777,15 +737,16 @@ function CountdownText({
   suffixFont: number
   onToggleCountdownFormat?: () => void
 }) {
-  const parts = buildCountdownParts(event, nextDate, daysLeft)
+  const parts = getCountdownDisplay(event, nextDate, daysLeft)
+  const color = daysLeft === 0 ? 'systemRed' : daysLeft > 0 ? 'accentColor' : 'secondaryLabel'
   return (
     <HStack
       spacing={2}
       alignment="firstTextBaseline"
       onTapGesture={parts.canToggle ? onToggleCountdownFormat : undefined}
     >
-      <Text fontWeight="bold" fontDesign="rounded" font={font} foregroundStyle={parts.color} lineLimit={1} minScaleFactor={0.55}>{parts.main}</Text>
-      {parts.suffix ? <Text fontWeight="medium" font={suffixFont} foregroundStyle={parts.color} opacity={0.82}>{parts.suffix}</Text> : null}
+      <Text fontWeight="bold" fontDesign="rounded" font={font} foregroundStyle={color} lineLimit={1} minScaleFactor={0.55}>{parts.main}</Text>
+      {parts.suffix ? <Text fontWeight="medium" font={suffixFont} foregroundStyle={color} opacity={0.82}>{parts.suffix}</Text> : null}
     </HStack>
   )
 }
@@ -1065,9 +1026,7 @@ export function CompactEventRow({ event, onSelected }: CompactEventRowProps) {
   const dateText = event.isLunar && event.lunarMonth && event.lunarDay
     ? formatLunar(event.lunarMonth, event.lunarDay, event.isLeapMonth)
     : (nextDate ? formatDateCN(nextDate) : '')
-  const displayTitle = event.type === 'custom'
-    ? (event.title || '其他')
-    : (EVENT_TYPE_LABELS[event.type] || '时光纪念')
+  const displayTitle = getEventDisplayLabel(event)
   return (
     <Button action={onSelected ?? (() => {})}>
       <HStack spacing={14} padding={{ vertical: 8, horizontal: 12 }} frame={{ maxWidth: Infinity }} alignment="center">

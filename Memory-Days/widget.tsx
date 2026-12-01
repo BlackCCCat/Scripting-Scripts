@@ -5,6 +5,7 @@ import { resolveWidgetAvatarPath } from './widgetAvatar'
 import { buildOccurrenceList, formatElapsedYearsAndDays, getEffectiveType, getWeddingAnniversaryName, getWeddingNameColor } from './dateUtils'
 import { CapsuleTag, RELATIONSHIP_STYLES, DEFAULT_RELATIONSHIP_STYLE } from './components'
 import { ToggleCountdownFormatIntent } from './app_intents'
+import { selectWidgetEvents } from './widgetSelection'
 
 // 每种尺寸默认显示的时光纪念数量
 const FAMILY_LIMITS: Record<string, number> = {
@@ -48,11 +49,6 @@ interface Occurrence {
   yearsPassed?: number
 }
 
-interface WidgetEventCard {
-  events: AnniversaryEvent[]
-  name: string
-}
-
 // 根据当前 widget 尺寸获取条数与布局参数
 function getNormalizedWidgetFamily(): 'systemSmall' | 'systemMedium' | 'systemLarge' | null {
   const family = Widget.family as string
@@ -65,10 +61,6 @@ function getNormalizedWidgetFamily(): 'systemSmall' | 'systemMedium' | 'systemLa
 function getDisplayLimit(): number {
   const family = getNormalizedWidgetFamily()
   return family ? FAMILY_LIMITS[family] : 1
-}
-
-function getWidgetSizeForFamily(): AnniversaryEvent['widgetSize'] | null {
-  return getNormalizedWidgetFamily()
 }
 
 // 将十六进制颜色转为带透明度的 rgba
@@ -436,133 +428,6 @@ function WidgetGradientBackground({ item, cornerRadius, enabled, photoSide = 'le
   )
 }
 
-function getEventWidgetSize(event: AnniversaryEvent): AnniversaryEvent['widgetSize'] {
-  return event.widgetSize ?? 'systemMedium'
-}
-
-function normalizeCardName(value: unknown): string {
-  let text = String(value ?? '')
-  if (text.includes('%')) {
-    try {
-      text = decodeURIComponent(text)
-    } catch {
-      // 保留原始参数继续匹配。
-    }
-  }
-  return text
-    .replace(/\u00a0/g, ' ')
-    .replace(/\u3000/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-}
-
-function unquoteCardName(value: string): string {
-  const text = normalizeCardName(value)
-  const first = text[0]
-  const last = text[text.length - 1]
-  if (
-    text.length >= 2 &&
-    ((first === '"' && last === '"') ||
-      (first === "'" && last === "'") ||
-      (first === '“' && last === '”') ||
-      (first === '‘' && last === '’'))
-  ) {
-    return normalizeCardName(text.slice(1, -1))
-  }
-  return text
-}
-
-function readWidgetParameter(): string {
-  const raw = normalizeCardName(Widget.parameter)
-  if (!raw) return ''
-  try {
-    const parsed = JSON.parse(raw)
-    if (typeof parsed === 'string') return unquoteCardName(parsed)
-    if (parsed && typeof parsed === 'object') {
-      const record = parsed as Record<string, unknown>
-      return unquoteCardName(
-        String(record.cardName ?? record.name ?? record.parameter ?? record.value ?? record.title ?? '')
-      )
-    }
-  } catch {
-    // 普通文本参数不需要 JSON 解析。
-  }
-  return unquoteCardName(raw)
-}
-
-function getCardName(events: AnniversaryEvent[]): string {
-  return normalizeCardName(events.find(event => normalizeCardName(event.cardName).length > 0)?.cardName)
-}
-
-function chunkPairs<T>(items: T[]): T[][] {
-  const pairs: T[][] = []
-  for (let index = 0; index < items.length; index += 2) {
-    pairs.push(items.slice(index, index + 2))
-  }
-  return pairs
-}
-
-function compareLargePartOrder(a: AnniversaryEvent, b: AnniversaryEvent): number {
-  const indexA = a.largePartIndex
-  const indexB = b.largePartIndex
-  if (typeof indexA === 'number' && typeof indexB === 'number' && indexA !== indexB) return indexA - indexB
-  if (typeof indexA === 'number' && typeof indexB !== 'number') return -1
-  if (typeof indexA !== 'number' && typeof indexB === 'number') return 1
-  return a.createdAt - b.createdAt
-}
-
-function buildLargeEventCards(events: AnniversaryEvent[]): WidgetEventCard[] {
-  const largeEvents = events
-    .filter(event => getEventWidgetSize(event) === 'systemLarge')
-    .sort((a, b) => a.createdAt - b.createdAt)
-  const grouped = new Map<string, AnniversaryEvent[]>()
-  const ungrouped: AnniversaryEvent[] = []
-
-  for (const event of largeEvents) {
-    const groupId = event.largeGroupId
-    if (!groupId) {
-      ungrouped.push(event)
-      continue
-    }
-    const group = grouped.get(groupId) ?? []
-    group.push(event)
-    grouped.set(groupId, group)
-  }
-
-  const groupedCards = Array.from(grouped.values()).map(group => {
-    const sorted = [...group].sort(compareLargePartOrder)
-    return { events: sorted, name: getCardName(sorted) }
-  })
-  const ungroupedCards = chunkPairs(ungrouped).map(group => ({
-    events: group,
-    name: getCardName(group)
-  }))
-  return [...groupedCards, ...ungroupedCards]
-}
-
-function buildSingleEventCards(events: AnniversaryEvent[], size: AnniversaryEvent['widgetSize']): WidgetEventCard[] {
-  return events
-    .filter(event => getEventWidgetSize(event) === size)
-    .map(event => ({ events: [event], name: getCardName([event]) }))
-}
-
-function selectWidgetEvents(events: AnniversaryEvent[], targetSize: AnniversaryEvent['widgetSize'] | null, parameter: string): AnniversaryEvent[] {
-  if (!targetSize) return []
-  const cards = targetSize === 'systemLarge'
-    ? buildLargeEventCards(events)
-    : buildSingleEventCards(events, targetSize)
-
-  const normalizedParameter = normalizeCardName(parameter)
-  if (normalizedParameter) {
-    return cards.find(card => normalizeCardName(card.name) === normalizedParameter)?.events ?? []
-  }
-
-  const unnamedCard = cards.find(card => card.name.length === 0)
-  if (unnamedCard) return unnamedCard.events
-
-  return cards.length === 1 ? cards[0].events : []
-}
-
 function PhotoBlock({
   item,
   width,
@@ -906,9 +771,7 @@ async function prepareOccurrences(): Promise<Occurrence[]> {
   }
 
   const persons = await resolvePersonsWidgetAvatars(data.persons)
-  const parameter = readWidgetParameter()
-  const targetSize = getWidgetSizeForFamily()
-  const sourceEvents = selectWidgetEvents(data.events, targetSize, parameter)
+  const sourceEvents = selectWidgetEvents(data.events, getNormalizedWidgetFamily(), Widget.parameter ?? '')
   const events = await resolveEventsWidgetPhotos(sourceEvents)
   const personMap = new Map(persons.map(p => [p.id, p]))
   const list = buildOccurrenceList(events, id => personMap.get(id), new Date()) as Occurrence[]

@@ -1,4 +1,4 @@
-import { Script, Navigation, TabView, VStack, Text, Image, useObservable, useEffect, Widget } from 'scripting'
+import { Script, Navigation, TabView, VStack, Text, Image, useObservable, useEffect, useRef, Widget } from 'scripting'
 import { Person, AnniversaryEvent, AppData, AppSettings } from './types'
 import { exportAppData, importAppData, loadAppData, saveAppData, generateId, deleteAvatar, setAppDataStorageMode } from './storage'
 import { refreshNotifications } from './notifications'
@@ -9,6 +9,7 @@ import { PersonDetailPage } from './pages/PersonDetailPage'
 import { PersonEditorPage } from './pages/PersonEditorPage'
 import { EventEditorPage } from './pages/EventEditorPage'
 import { useMarkdownReleaseNotesSheet } from './releaseNotes'
+import { getWidgetPreviewOptions } from './widgetSelection'
 
 function MainView() {
   const dismiss = Navigation.useDismiss()
@@ -25,6 +26,8 @@ function MainView() {
   })
   const isLoading = useObservable(true)
   const selectedTab = useObservable(0)
+  const pendingSave = useRef<Promise<void> | null>(null)
+  const previewInProgress = useRef(false)
   const releaseNotesSheet = useMarkdownReleaseNotesSheet({
     markdownFile: 'changelog.md',
     storageKey: '时光纪念:release-notes:last-seen-hash',
@@ -51,7 +54,13 @@ function MainView() {
       settings: newSettings ?? settings.value,
       version: 1
     }
-    await saveAppData(payload)
+    const saving = saveAppData(payload)
+    pendingSave.current = saving
+    try {
+      await saving
+    } finally {
+      if (pendingSave.current === saving) pendingSave.current = null
+    }
     // 数据保存后立即请求刷新所有小组件，不等通知调度完成
     Widget.reloadAll()
     try {
@@ -140,6 +149,19 @@ function MainView() {
     )
     events.setValue(list)
     await commit(undefined, list, undefined)
+  }
+
+  const handlePreviewEvent = async (event: AnniversaryEvent) => {
+    if (previewInProgress.current) return
+    previewInProgress.current = true
+    try {
+      await pendingSave.current
+      await Widget.preview(getWidgetPreviewOptions(event))
+    } catch (error) {
+      await Dialog.alert({ title: '无法预览小组件', message: String(error) })
+    } finally {
+      previewInProgress.current = false
+    }
   }
 
   const handleTogglePinPerson = async (person: Person) => {
@@ -307,6 +329,7 @@ function MainView() {
             const person = persons.value.find((p: Person) => p.id === event.personId)
             if (person) presentEventEditor(person, event)
           }}
+          onPreviewEvent={handlePreviewEvent}
           onDeleteEvent={handleDeleteEvent}
           onTogglePinEvent={handleTogglePinEvent}
           onToggleCountdownFormatEvent={handleToggleCountdownFormatEvent}
