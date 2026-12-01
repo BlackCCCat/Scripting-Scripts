@@ -1,7 +1,6 @@
 import {
   Button,
   HStack,
-  ScrollView,
   Text,
   useEffect,
   useMemo,
@@ -11,6 +10,7 @@ import {
 } from "scripting"
 
 import {
+  DICTIONARY_RED,
   GlassPanel,
   ResultView,
   TokenSelectionPanel,
@@ -166,15 +166,14 @@ function ZDictTranslationView() {
 
   return (
     <VStack
-      spacing={14}
-      padding={16}
+      spacing={10}
+      padding={{ horizontal: 16, vertical: 10 }}
       frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "topLeading" as any }}
     >
       {sourceText.trim() && tokens.length > 1 ? (
         <TokenSelectionPanel
           tokens={tokens}
           selectedIds={selectedIds}
-          selectedText={selectedText}
           onToggle={toggleToken}
         />
       ) : !sourceText.trim() ? (
@@ -183,8 +182,8 @@ function ZDictTranslationView() {
         </GlassPanel>
       ) : null}
 
-      <GlassPanel padding={10}>
-        <HStack spacing={10} frame={{ maxWidth: "infinity", alignment: "center" as any }}>
+      <GlassPanel padding={8} cornerRadius={18}>
+        <HStack spacing={8} frame={{ maxWidth: "infinity" }}>
           <Text
             font="subheadline"
             foregroundStyle={canQuery ? "label" : "secondaryLabel"}
@@ -196,7 +195,7 @@ function ZDictTranslationView() {
           </Text>
           <Button
             title="复制"
-            systemImage="doc.on.doc"
+            buttonStyle="borderless"
             disabled={!queryText}
             action={() => {
               logZDictEvent("系统翻译页复制选词", {
@@ -208,7 +207,7 @@ function ZDictTranslationView() {
           />
           <Button
             title="清空"
-            systemImage="arrow.counterclockwise"
+            buttonStyle="borderless"
             disabled={!selectedIds.length && !directQueryText}
             action={() => {
               logZDictEvent("系统翻译页清空选词", {
@@ -223,7 +222,9 @@ function ZDictTranslationView() {
           />
           <Button
             title="查询"
-            systemImage="magnifyingglass"
+            buttonStyle="borderedProminent"
+            buttonBorderShape="capsule"
+            tint={DICTIONARY_RED}
             disabled={!canQuery || loading}
             action={() => {
               logZDictEvent("系统翻译页触发查询按钮", {
@@ -244,9 +245,7 @@ function ZDictTranslationView() {
         </GlassPanel>
       ) : null}
 
-      <ScrollView axes="vertical" frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
-        <ResultView result={result} loading={loading} errorText={errorText} onQuery={queryLinkedText} />
-      </ScrollView>
+      <ResultView result={result} loading={loading} errorText={errorText} onQuery={queryLinkedText} />
     </VStack>
   )
 }

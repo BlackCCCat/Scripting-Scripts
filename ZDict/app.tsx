@@ -1,20 +1,21 @@
 import {
   Button,
-  Device,
   HStack,
+  Image,
   Navigation,
+  NavigationStack,
   Script,
-  ScrollView,
   Text,
   TextField,
   VStack,
-  ZStack,
   useRef,
   useState,
 } from "scripting"
 
 import {
+  DICTIONARY_RED,
   ResultView,
+  glassSurface,
   hapticLight,
   hapticSuccess,
   isChineseQuery,
@@ -36,23 +37,25 @@ function SearchInputPanel(props: {
   onClear: () => void
   onQuery: () => void
 }) {
-  const supportsGlass = Number.parseInt(Device.systemVersion, 10) >= 26
   return (
     <VStack
-      spacing={8}
-      padding={{ top: 13, bottom: 12, leading: 18, trailing: 18 }}
-      frame={{ maxWidth: "infinity", alignment: "leading" as any }}
-      background={supportsGlass ? "clear" : { style: "secondarySystemBackground", shape: { type: "rect", cornerRadius: 34 } }}
-      glassEffect={supportsGlass ? { type: "rect", cornerRadius: 34 } : undefined}
+      spacing={6}
+      alignment="leading"
+      padding={5}
+      frame={{ maxWidth: "infinity" }}
+      {...glassSurface(24)}
     >
-      <HStack spacing={10} frame={{ maxWidth: "infinity", alignment: "center" as any }}>
-        <ZStack
-          frame={{ maxWidth: "infinity", height: 40, alignment: "leading" as any }}
-          background={{ style: supportsGlass ? "secondarySystemBackground" : "systemBackground", shape: { type: "rect", cornerRadius: 10 } } as any}
-          clipShape={{ type: "rect", cornerRadius: 10 } as any}
+      <HStack spacing={8}>
+        <HStack
+          spacing={8}
+          padding={{ leading: 10 }}
+          frame={{ maxWidth: "infinity", minHeight: 44, alignment: "leading" }}
+          background={{ style: "tertiarySystemFill", shape: { type: "rect", cornerRadius: 18 } }}
         >
+          <Image systemName="magnifyingglass" foregroundStyle="secondaryLabel" />
           <TextField
             title=""
+            accessibilityLabel="查询词条"
             value={props.value}
             prompt="输入汉字、词语或成语"
             onChanged={props.onChanged}
@@ -61,26 +64,31 @@ function SearchInputPanel(props: {
               if (!props.canQuery || props.loading) return
               props.onQuery()
             }}
-            padding={{ leading: 12, trailing: 12 }}
-            frame={{ maxWidth: "infinity", height: 40, alignment: "leading" as any }}
+            frame={{ maxWidth: "infinity", minHeight: 44, alignment: "leading" }}
           />
-        </ZStack>
-        <Button
-          title="清空"
-          systemImage="xmark.circle"
-          disabled={!props.value && !props.hasResult && !props.hasError}
-          action={props.onClear}
-        />
+          <Button
+            title=""
+            accessibilityLabel="清空"
+            systemImage="xmark.circle.fill"
+            buttonStyle="borderless"
+            tint="secondaryLabel"
+            frame={{ minWidth: 44, minHeight: 44 }}
+            disabled={!props.value && !props.hasResult && !props.hasError}
+            action={props.onClear}
+          />
+        </HStack>
         <Button
           title="查询"
-          systemImage="magnifyingglass"
           buttonStyle="borderedProminent"
+          buttonBorderShape="capsule"
+          controlSize="large"
+          tint={DICTIONARY_RED}
           disabled={!props.canQuery || props.loading}
           action={props.onQuery}
         />
       </HStack>
       {!props.canQuery && normalizeQuery(props.value) ? (
-        <Text font="caption" foregroundStyle="secondaryLabel">
+        <Text font="caption" foregroundStyle="secondaryLabel" padding={{ horizontal: 10, bottom: 5 }}>
           仅支持查询中文汉字、词语或成语。
         </Text>
       ) : null}
@@ -191,18 +199,16 @@ function ZDictScriptView() {
 
   return (
     <VStack
-      spacing={14}
-      padding={16}
-      frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "topLeading" as any }}
+      padding={{ horizontal: 16 }}
+      frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
+      navigationTitle="汉典"
+      navigationBarTitleDisplayMode="inline"
       sheet={releaseNotesSheet}
-    >
-      <ScrollView
-        axes="vertical"
-        frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
-        safeAreaInset={{
-          bottom: {
-            spacing: 14,
-            content: (
+      safeAreaInset={{
+        bottom: {
+          spacing: 8,
+          content: (
+            <VStack padding={{ horizontal: 16, bottom: 6 }}>
               <SearchInputPanel
                 value={inputText}
                 canQuery={canQuery}
@@ -213,18 +219,18 @@ function ZDictScriptView() {
                 onClear={clearQuery}
                 onQuery={submitQuery}
               />
-            ),
-          },
-        }}
-      >
-        <ResultView
-          result={result}
-          loading={loading}
-          errorText={errorText}
-          emptyText="请输入中文词条后查询。"
-          onQuery={queryLinkedText}
-        />
-      </ScrollView>
+            </VStack>
+          ),
+        },
+      }}
+    >
+      <ResultView
+        result={result}
+        loading={loading}
+        errorText={errorText}
+        emptyText="请输入中文词条后查询。"
+        onQuery={queryLinkedText}
+      />
     </VStack>
   )
 }
@@ -233,7 +239,7 @@ export async function run() {
   try {
     logZDictEvent("打开脚本查询页")
     await Navigation.present({
-      element: <ZDictScriptView />,
+      element: <NavigationStack><ZDictScriptView /></NavigationStack>,
     })
   } finally {
     logZDictEvent("关闭脚本查询页")

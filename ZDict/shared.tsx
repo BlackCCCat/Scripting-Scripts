@@ -1,19 +1,30 @@
 import {
   Button,
   Device,
+  Divider,
   DragGesture,
   GeometryReader,
+  Grid,
+  GridRow,
   HStack,
   Image,
-  Link,
+  Picker,
   ProgressView,
+  Rectangle,
   ScrollView,
   SVG,
+  TabView,
   Text,
+  type StyledText,
+  useEffect,
+  useMemo,
   useRef,
+  useState,
   VStack,
   ZStack,
 } from "scripting"
+import { loadGlyphSvg } from "./glyph_svg"
+import { groupDefinitionLines, groupResultSections, type ZdicSection } from "./result_pages"
 
 declare function fetch(input: string, init?: any): Promise<any>
 
@@ -44,11 +55,6 @@ type ZdicResult = {
   sections: ZdicSection[]
 }
 
-type ZdicSection = {
-  title: string
-  lines: string[]
-}
-
 type ImageFilter = {
   onlyAlt?: string
   allowedAlts?: string[]
@@ -57,11 +63,7 @@ type ImageFilter = {
 
 type LineTone = "meta" | "example" | "translation" | "quote" | "definition"
 
-type InlineLinkToken = {
-  url: string
-  label: string
-}
-
+const DICTIONARY_RED = "#BC353B"
 const HAN_RE = /[\u3400-\u9fff\uf900-\ufaff]/
 const PURE_HAN_RE = /^[\u3400-\u9fff\uf900-\ufaff]+$/
 
@@ -451,14 +453,20 @@ function displayUrl(url: string): string {
   }
 }
 
-function parseInlineLinks(line: string): { text: string; links: InlineLinkToken[] } | null {
-  if (!line.includes("[[LINK|")) return null
-  const links: InlineLinkToken[] = []
-  const text = normalizeZdicTextSpacing(line.replace(/\[\[LINK\|(https?:\/\/[^|\]]+)\|([^\]]+)]]/g, (_all, url, label) => {
-    links.push({ url: String(url), label: String(label) })
-    return String(label)
-  }))
-  return links.length ? { text, links } : null
+function linkedText(text: string, onQuery?: (text: string) => void, color: StyledText["foregroundColor"] = "systemBlue"): StyledText {
+  const content: (string | StyledText)[] = []
+  let offset = 0
+  for (const match of text.matchAll(/\[\[LINK\|(https?:\/\/[^|\]]+)\|([^\]]+)]]/g)) {
+    const [source, , label] = match
+    content.push(text.slice(offset, match.index), {
+      content: label,
+      foregroundColor: color,
+      onTapGesture: onQuery ? () => onQuery(label) : undefined,
+    })
+    offset = match.index + source.length
+  }
+  content.push(text.slice(offset))
+  return { content }
 }
 
 function stripNoise(html: string): string {
@@ -711,6 +719,8 @@ function parseWordExplanationSection(sectionHtml: string): string[] {
 function parseGuoyuSection(sectionHtml: string): string[] {
   const structured = parseGySenseSection(sectionHtml)
   if (structured.length) return structured
+  const placeholder = extractBlockText(sectionHtml, "gate-placeholder")
+  if (placeholder) return [placeholder]
 
   if (sectionHtml.includes("gy-reading__head") && sectionHtml.includes("gy-sense-list")) {
     const fullLines = stripHtmlToAnyLines(sectionHtml, false)
@@ -902,10 +912,17 @@ function formatDictionaryDetailLines(lines: string[]): string[] {
 
 function parseAncientSection(sectionHtml: string, query: string, allowedAlts: string[]): string[] {
   const sectionId = firstMatch(sectionHtml, /\bid="([^"]+)"/i)
-  const imageLimit = sectionId === "zyzx" ? 12 : 2
+  if (sectionId === "zyzx") {
+    return [
+      ["字源演变", "glyph-evolution"],
+      ["字形对比", "glyph-compare"],
+    ].flatMap(([label, className]) => {
+      const images = extractImages(extractClassBlockHtml(sectionHtml, className))
+      return images.length ? [label, ...images] : []
+    })
+  }
   const ancientAlts = Array.from(new Set([query, ...allowedAlts, ...extractZdicLinkLabels(sectionHtml)]))
-  const images = extractImages(sectionHtml, sectionId === "zyzx" ? undefined : { allowedAlts: ancientAlts, labelPrefix: query }).slice(0, imageLimit)
-  if (sectionId === "zyzx") return images
+  const images = extractImages(sectionHtml, { allowedAlts: ancientAlts, labelPrefix: query }).slice(0, 2)
   const lines = stripHtmlToLines(sectionHtml)
     .filter((line) => !/^(康熙字典|说文解字|音韵方言|字源字形)$/.test(line))
     .map((line) => line.replace(/^-\s*/, ""))
@@ -914,28 +931,16 @@ function parseAncientSection(sectionHtml: string, query: string, allowedAlts: st
 
 function parsePhonologySection(sectionHtml: string): string[] {
   const rows: string[] = []
-  const rowPattern = /<div\b[^>]*class="[^"]*phon-defs__row[^"]*"[^>]*>([\s\S]*?)(?=<div\b[^>]*class="[^"]*phon-defs__row|<\/div>\s*<\/div>)/gi
-  let rowMatch: RegExpExecArray | null
-  while ((rowMatch = rowPattern.exec(sectionHtml))) {
-    const rowHtml = rowMatch[1]
-    const label = htmlInlineText(firstMatch(rowHtml, /<[^>]+class="[^"]*phon-defs__label[^"]*"[^>]*>([\s\S]*?)<\/[^>]+>/i))
-    const value = htmlInlineText(firstMatch(rowHtml, /<[^>]+class="[^"]*phon-defs__value[^"]*"[^>]*>([\s\S]*?)<\/[^>]+>/i))
-    if (label && value) rows.push(`${label} ${value}`)
+  for (const rowHtml of extractBalancedBlocks(sectionHtml, "div", "phon-defs__row")) {
+    const label = extractBlockText(rowHtml, "phon-defs__label")
+    const value = extractBlockText(rowHtml, "phon-defs__value")
+    if (label && value) rows.push(`${label}\t${value}`)
   }
   if (rows.length) return rows
 
   const lines = stripHtmlToAnyLines(sectionHtml)
     .filter((line) => !/^(音韵方言|概览|韵书|方言|上古音系|中古音|上古音|音标 & 周边语言|方言读音（旧版简文）|音系简文|反馈)$/.test(line))
-  const result: string[] = []
-  for (let index = 0; index < lines.length; index += 1) {
-    const label = lines[index]
-    const value = lines[index + 1]
-    if (value && !/[：:；;]/.test(label) && label.length <= 12) {
-      result.push(`${label} ${value}`)
-      index += 1
-    }
-  }
-  return result.length ? result : lines
+  return lines
 }
 
 function parseSynonymSection(sectionHtml: string): string[] {
@@ -945,7 +950,7 @@ function parseSynonymSection(sectionHtml: string): string[] {
   while ((rowMatch = rowPattern.exec(sectionHtml))) {
     const rowHtml = rowMatch[1]
     const label = decodeHtmlEntities(firstMatch(rowHtml, /<span\b[^>]*class="[^"]*synonym-label[^"]*"[^>]*>([\s\S]*?)<\/span>/i).replace(/<[^>]+>/g, " ").trim())
-    const words = extractTagTexts(rowHtml, /<a\b[^>]*class="[^"]*synonym-tag[^"]*"[^>]*>([\s\S]*?)<\/a>/gi)
+    const words = Array.from(rowHtml.matchAll(/<a\b[^>]*class="[^"]*synonym-tag[^"]*"[^>]*>[\s\S]*?<\/a>/gi), ([link]) => htmlInlineText(link)).filter(Boolean)
     if (label && words.length) rows.push(`${label} ${words.join(" ")}`)
   }
   return rows
@@ -972,7 +977,7 @@ function parseZdicSections(html: string, fallbackTitle: string, query: string): 
   if (head) {
     const lines = parseCharInfoSection(head, query)
     if (lines.length) {
-      sections.push({ title: "字词信息", lines })
+      sections.push({ id: "info", title: "字词信息", lines })
     }
   }
 
@@ -997,9 +1002,9 @@ function parseZdicSections(html: string, fallbackTitle: string, query: string): 
       : sectionId === "yyfy" ? parsePhonologySection(sectionHtml)
       : sectionId === "kxzd" || sectionId === "swjz" || sectionId === "zyzx" ? parseAncientSection(sectionHtml, query, allowedImageAlts)
       : []
-    const lines = (specializedLines.length ? specializedLines : stripHtmlToLines(sectionHtml))
+    const lines = (specializedLines.length || sectionId === "zyzx" ? specializedLines : stripHtmlToLines(sectionHtml))
       .filter((line) => line !== title && line !== h2Title)
-    if (lines.length) sections.push({ title, lines })
+    if (lines.length) sections.push({ id: sectionId, title, lines })
   }
 
   if (!sections.length) {
@@ -1098,6 +1103,15 @@ async function lookupZdic(rawQuery: string): Promise<ZdicResult> {
   }
 }
 
+function glassSurface(cornerRadius: number) {
+  const supportsGlass = Number.parseInt(Device.systemVersion, 10) >= 26
+  const shape = { type: "rect" as const, cornerRadius }
+  return {
+    background: supportsGlass ? undefined : { style: "secondarySystemBackground" as const, shape },
+    glassEffect: supportsGlass ? shape : undefined,
+  }
+}
+
 function GlassPanel(props: {
   children: any
   padding?: any
@@ -1110,9 +1124,7 @@ function GlassPanel(props: {
     <ZStack
       alignment="topLeading"
       frame={props.frame ?? { maxWidth: "infinity", alignment: "topLeading" as any }}
-      background={"clear" as any}
-      glassEffect={{ type: "rect", cornerRadius: radius } as any}
-      clipShape={{ type: "rect", cornerRadius: radius } as any}
+      {...glassSurface(radius)}
     >
       <VStack
         spacing={props.spacing ?? 10}
@@ -1144,194 +1156,60 @@ function ResultLine(props: {
   line: string
   onQuery?: (text: string) => void
 }) {
-  const inlineLinks = parseInlineLinks(props.line)
-  if (inlineLinks) {
-    const labeledLinks = inlineLinks.text.match(/^(近义词|反义词)\s+(.+)$/)
-    if (labeledLinks) {
-      const tone = labeledLinks[1] === "反义词" ? "systemRed" : "systemGreen"
-      return (
-        <HStack spacing={8} frame={{ maxWidth: "infinity", alignment: "topLeading" as any }}>
-          <ZStack
-            frame={{ width: 64, height: 22 }}
-            background={"clear" as any}
-            glassEffect={{ type: "rect", cornerRadius: 6 } as any}
-            clipShape={{ type: "rect", cornerRadius: 6 } as any}
-          >
-            <Text font="caption2" foregroundStyle={tone as any}>{labeledLinks[1]}</Text>
-          </ZStack>
-          <HStack spacing={10} frame={{ maxWidth: "infinity", alignment: "leading" as any }}>
-            {inlineLinks.links.map((link, index) => (
-              <Text
-                key={`${index}-${link.label}`}
-                font="subheadline"
-                foregroundStyle={tone as any}
-                onTapGesture={() => props.onQuery?.(link.label)}
-              >
-                {link.label}
-              </Text>
-            ))}
-          </HStack>
-        </HStack>
-      )
-    }
-    const labeledMeta = inlineLinks.text.match(/^(词性|拼音|注音|部首|部外|总笔画|统一码|笔顺|字形结构|字形分析|繁体|异体|英文|英语|德语|法语|日语|韩语|书证|例如)\s+(.+)$/)
-    if (labeledMeta) {
-      const tone = lineTone(inlineLinks.text)
-      const foregroundStyle =
-        /^词性/.test(inlineLinks.text) ? "systemRed"
-        : tone === "meta" ? "label"
-        : tone === "translation" ? "systemBlue"
-        : tone === "example" ? "systemGreen"
-        : "label"
-      const markerWidth = labeledMeta[1].length <= 1 ? 22 : Math.min(72, labeledMeta[1].length * 18 + 10)
-      return (
-        <HStack spacing={8} frame={{ maxWidth: "infinity", alignment: "topLeading" as any }}>
-          <ZStack
-            frame={{ width: markerWidth, height: 22 }}
-            background={"clear" as any}
-            glassEffect={{ type: "rect", cornerRadius: 6 } as any}
-            clipShape={{ type: "rect", cornerRadius: 6 } as any}
-          >
-            <Text font="caption2" foregroundStyle={foregroundStyle as any}>{labeledMeta[1]}</Text>
-          </ZStack>
-          <Text
-            font={tone === "definition" ? "body" : "subheadline"}
-            foregroundStyle={foregroundStyle as any}
-            frame={{ maxWidth: "infinity", alignment: "leading" as any }}
-            multilineTextAlignment="leading"
-            selectionDisabled={false}
-            onTapGesture={() => props.onQuery?.(inlineLinks.links[0]?.label ?? "")}
-          >
-            {labeledMeta[2]}
-          </Text>
-        </HStack>
-      )
-    }
-    return (
-      <Text
-        font="body"
-        foregroundStyle="label"
-        frame={{ maxWidth: "infinity", alignment: "leading" as any }}
-        multilineTextAlignment="leading"
-        selectionDisabled={false}
-        onTapGesture={() => props.onQuery?.(inlineLinks.links[0]?.label ?? "")}
-      >
-        {inlineLinks.text}
-      </Text>
-    )
-  }
+  const { line, onQuery } = props
+  if (/^SVG\s+/.test(line)) return <SvgThumb line={line} />
+  const imageLine = line.match(/^图片\s+(.+?)\s+(https?:\/\/\S+)$/)
+  if (imageLine) return <Text font="caption" foregroundStyle="secondaryLabel">{imageLine[1]}</Text>
 
-  const linkLine = props.line.match(/^(.*)链接\s+(https?:\/\/\S+)(.*)$/)
-  if (linkLine) {
-    const before = linkLine[1].replace(/\s+/g, " ").trim()
-    const after = linkLine[3].replace(/\s+/g, " ").trim()
-    const linkText = before.match(/「([^」]+)」\s*$/)?.[1] ?? before.split(/\s+/).filter(Boolean).pop() ?? "参见"
-    const prefix = before.endsWith(linkText) ? before.slice(0, -linkText.length).trim() : before
-    return (
-      <HStack spacing={8} frame={{ maxWidth: "infinity", alignment: "topLeading" as any }}>
+  const numbered = line.match(/^(\d+\.)\s*(.+)$/)
+  const labeled = line.match(/^(词性|拼音|注音|部首|部外|总笔画|统一码|笔顺|字形结构|字形分析|繁体|异体|英文|英语|德语|法语|日语|韩语|书证|近义词|反义词|例如)\s+(.+)$/)
+  const bullet = line.startsWith("- ")
+  const tone = lineTone(line)
+  const foregroundStyle =
+    /^反义词|^词性/.test(line) ? "systemRed"
+    : tone === "translation" ? "systemBlue"
+    : tone === "example" ? "systemGreen"
+    : "label"
+  const text = labeled?.[2] ?? numbered?.[2] ?? (bullet ? line.slice(2).trim() : line)
+  const linkColor = labeled && /^(近义词|反义词)$/.test(labeled[1]) ? foregroundStyle : "systemBlue"
+
+  return (
+    <HStack spacing={8} alignment="top" frame={{ maxWidth: "infinity", alignment: "leading" }}>
+      {numbered || bullet ? (
+        <HStack spacing={8}>
+          <Text font="subheadline" foregroundStyle="secondaryLabel" monospacedDigit>
+            {numbered?.[1] ?? "•"}
+          </Text>
+          <Rectangle fill={DICTIONARY_RED} frame={{ width: 1, height: 15 }} />
+        </HStack>
+      ) : labeled ? (
         <Text
-          font="body"
-          foregroundStyle="label"
-          frame={{ maxWidth: "infinity", alignment: "leading" as any }}
+          font="caption"
+          foregroundStyle={foregroundStyle}
+          padding={{ horizontal: 6, vertical: 3 }}
+          background={{ style: "tertiarySystemFill", shape: { type: "rect", cornerRadius: 5 } }}
+        >
+          {labeled[1]}
+        </Text>
+      ) : null}
+      {text.includes("[[LINK|") ? (
+        <Text
+          font={tone === "definition" ? "body" : "subheadline"}
+          foregroundStyle={foregroundStyle}
+          frame={{ maxWidth: "infinity", alignment: "leading" }}
+          styledText={linkedText(text, onQuery, linkColor)}
+        />
+      ) : (
+        <Text
+          font={tone === "definition" ? "body" : "subheadline"}
+          foregroundStyle={foregroundStyle}
+          frame={{ maxWidth: "infinity", alignment: "leading" }}
           multilineTextAlignment="leading"
           selectionDisabled={false}
         >
-          {`${prefix} ${after}`.trim()}
+          {text}
         </Text>
-        <Link url={linkLine[2]}>
-          <Text font="subheadline" foregroundStyle="systemBlue">{linkText}</Text>
-        </Link>
-      </HStack>
-    )
-  }
-  const svgLine = props.line.match(/^SVG\s+(.+?)\s+(https?:\/\/\S+)$/)
-  if (svgLine) {
-    return (
-      <HStack spacing={10} frame={{ maxWidth: "infinity", alignment: "topLeading" as any }}>
-        <ZStack
-          frame={{ width: 92, height: 92 }}
-          background={{ style: "systemBackground", shape: { type: "rect", cornerRadius: 8 } } as any}
-          clipShape={{ type: "rect", cornerRadius: 8 } as any}
-        >
-          <SVG
-            url={svgLine[2]}
-            resizable
-            scaleToFit
-            frame={{ width: 76, height: 76 }}
-          />
-        </ZStack>
-        <Text
-          font="caption"
-          foregroundStyle="secondaryLabel"
-          frame={{ maxWidth: "infinity", alignment: "leading" as any }}
-          multilineTextAlignment="leading"
-        >
-          {svgLine[1]}
-        </Text>
-      </HStack>
-    )
-  }
-  const imageLine = props.line.match(/^图片\s+(.+?)\s+(https?:\/\/\S+)$/)
-  if (imageLine) {
-    return (
-      <Text font="caption" foregroundStyle="secondaryLabel">
-        {imageLine[1]}
-      </Text>
-    )
-  }
-  const numbered = props.line.match(/^(\d+\.)\s*(.+)$/)
-  const labeled = props.line.match(/^(词性|拼音|注音|部首|部外|总笔画|统一码|笔顺|字形结构|字形分析|繁体|异体|英文|英语|德语|法语|日语|韩语|书证|近义词|反义词|例如)\s+(.+)$/)
-  const tone = lineTone(props.line)
-  const foregroundStyle =
-    /^反义词/.test(props.line) ? "systemRed"
-    : /^近义词/.test(props.line) ? "systemGreen"
-    : /^词性/.test(props.line) ? "systemRed"
-    : tone === "meta" ? "label"
-    : tone === "translation" ? "systemBlue"
-    : tone === "example" ? "systemGreen"
-    : tone === "quote" ? "label"
-    : "label"
-  const marker =
-    labeled ? labeled[1]
-    : numbered ? numbered[1]
-    : props.line.startsWith("- ") ? "•"
-    : ""
-  const text =
-    labeled ? labeled[2]
-    : numbered ? numbered[2]
-    : props.line.startsWith("- ") ? props.line.slice(2).trim()
-    : props.line
-  const markerWidth = marker.length <= 1 ? 22 : Math.min(72, marker.length * 18 + 10)
-
-  return (
-    <HStack spacing={8} frame={{ maxWidth: "infinity", alignment: "topLeading" as any }}>
-      {numbered ? (
-        <Text
-          font="body"
-          foregroundStyle="secondaryLabel"
-          frame={{ width: 28, alignment: "trailing" as any }}
-        >
-          {numbered[1]}
-        </Text>
-      ) : marker ? (
-        <ZStack
-          frame={{ width: markerWidth, height: 22 }}
-          background={"clear" as any}
-          glassEffect={{ type: "rect", cornerRadius: 6 } as any}
-          clipShape={{ type: "rect", cornerRadius: 6 } as any}
-        >
-          <Text font="caption2" foregroundStyle={foregroundStyle as any}>{marker}</Text>
-        </ZStack>
-      ) : null}
-      <Text
-        font={tone === "definition" ? "body" : "subheadline"}
-        foregroundStyle={foregroundStyle as any}
-        frame={{ maxWidth: "infinity", alignment: "leading" as any }}
-        multilineTextAlignment="leading"
-        selectionDisabled={false}
-      >
-        {text}
-      </Text>
+      )}
     </HStack>
   )
 }
@@ -1341,78 +1219,82 @@ function SvgThumb(props: {
   compact?: boolean
 }) {
   const svgLine = props.line.match(/^SVG\s+(.+?)\s+(https?:\/\/\S+)$/)
-  if (!svgLine) return null as any
+  if (!svgLine) return null
+  return <GlyphThumbnail key={svgLine[2]} url={svgLine[2]} label={svgLine[1]} compact={props.compact} />
+}
+
+function GlyphThumbnail(props: { url: string; label: string; compact?: boolean }) {
+  const [svg, setSvg] = useState<string | null | undefined>(undefined)
+  useEffect(() => {
+    let active = true
+    void loadGlyphSvg(props.url).then((code) => {
+      if (active) setSvg(code)
+    }, (error) => {
+      if (!active) return
+      setSvg(null)
+      logZDictError("字形图片加载失败", { url: props.url, error: String(error) })
+    })
+    return () => { active = false }
+  }, [props.url])
+
   const size = props.compact ? 72 : 92
   const inner = props.compact ? 58 : 76
   return (
-    <VStack spacing={4} frame={{ width: size, alignment: "center" as any }}>
+    <VStack spacing={4} frame={{ width: size }}>
       <ZStack
         frame={{ width: size, height: size }}
-        background={{ style: "systemBackground", shape: { type: "rect", cornerRadius: 8 } } as any}
-        clipShape={{ type: "rect", cornerRadius: 8 } as any}
+        background={{ style: svg ? "white" : "secondarySystemBackground", shape: { type: "rect", cornerRadius: 8 } }}
+        clipShape={{ type: "rect", cornerRadius: 8 }}
       >
-        <SVG
-          url={svgLine[2]}
-          resizable
-          scaleToFit
-          frame={{ width: inner, height: inner }}
-        />
+        {svg ? (
+          <SVG code={svg} resizable scaleToFit frame={{ width: inner, height: inner }} />
+        ) : svg === null ? (
+          <Image systemName="exclamationmark.triangle" foregroundStyle="secondaryLabel" accessibilityLabel="字形图片加载失败" />
+        ) : <ProgressView progressViewStyle="circular" />}
       </ZStack>
-      <Text font="caption2" foregroundStyle="secondaryLabel" lineLimit={1}>{svgLine[1]}</Text>
+      <Text font="caption2" foregroundStyle="secondaryLabel" lineLimit={1}>{props.label}</Text>
     </VStack>
   )
 }
 
 function SectionLines(props: {
-  title: string
-  lines: string[]
+  section: ZdicSection
   onQuery?: (text: string) => void
 }) {
-  const svgLines = props.lines.filter((line) => /^SVG\s+/.test(line))
-  const textLines = props.lines.filter((line) => !/^SVG\s+/.test(line))
-  const isGlyphSection = /字源字形/.test(props.title)
-  const isPhonology = /音韵方言/.test(props.title)
-  const isDictionaryDetail = /详细解释|詳細解釋|国语辞典|國語辭典/.test(props.title)
-  if (isDictionaryDetail) {
-    return <DictionaryDetailView lines={props.lines} onQuery={props.onQuery} />
-  }
-  return (
-    <VStack spacing={8} frame={{ maxWidth: "infinity", alignment: "leading" as any }}>
-      {svgLines.length ? (
-        isGlyphSection ? (
-          <VStack spacing={10} frame={{ maxWidth: "infinity", alignment: "leading" as any }}>
-            <Text font="subheadline" foregroundStyle="secondaryLabel">字源演变</Text>
+  const { id, title, lines } = props.section
+  if (id === "yyfy" || /音[韵韻]方言/.test(title)) return <PhonologyTable lines={lines} onQuery={props.onQuery} />
+  if (id === "zyzx") {
+    const comparisonIndex = lines.indexOf("字形对比")
+    const galleries = comparisonIndex > 0
+      ? [lines.slice(0, comparisonIndex), lines.slice(comparisonIndex)]
+      : [lines]
+    return (
+      <VStack spacing={14} alignment="leading">
+        {galleries.map(([label, ...images]) => (
+          <VStack key={label} spacing={8} alignment="leading">
+            <Text font="subheadline" fontWeight="semibold">{label}</Text>
             <ScrollView axes="horizontal" scrollIndicator="hidden" frame={{ maxWidth: "infinity" }}>
               <HStack spacing={8}>
-                {svgLines.slice(0, Math.ceil(svgLines.length / 2)).map((line, index) => <SvgThumb key={`${index}-${line}`} line={line} compact />)}
-              </HStack>
-            </ScrollView>
-            <Text font="subheadline" foregroundStyle="secondaryLabel">字形对比</Text>
-            <ScrollView axes="horizontal" scrollIndicator="hidden" frame={{ maxWidth: "infinity" }}>
-              <HStack spacing={8}>
-                {svgLines.slice(Math.ceil(svgLines.length / 2)).map((line, index) => <SvgThumb key={`${index}-${line}`} line={line} compact />)}
+                {images.map((line, index) => <SvgThumb key={index} line={line} compact />)}
               </HStack>
             </ScrollView>
           </VStack>
-        ) : (
-          <HStack spacing={10} frame={{ maxWidth: "infinity", alignment: "topLeading" as any }}>
-            {svgLines.slice(0, 1).map((line, index) => <SvgThumb key={`${index}-${line}`} line={line} />)}
-            <VStack spacing={8} frame={{ maxWidth: "infinity", alignment: "leading" as any }}>
-              {textLines.map((line, index) => <ResultLine key={`${index}-${line.slice(0, 12)}`} line={line} onQuery={props.onQuery} />)}
-            </VStack>
-          </HStack>
-        )
-      ) : null}
-      {(!svgLines.length || isGlyphSection) ? (
-        <VStack spacing={isPhonology ? 6 : 8} frame={{ maxWidth: "infinity", alignment: "leading" as any }}>
-          {textLines.map((line, index) => isPhonology ? (
-            <PhonologyLine key={`${index}-${line.slice(0, 12)}`} line={line} />
-          ) : (
-            <ResultLine key={`${index}-${line.slice(0, 12)}`} line={line} onQuery={props.onQuery} />
-          ))}
-        </VStack>
-      ) : null}
-    </VStack>
+        ))}
+      </VStack>
+    )
+  }
+  if (id === "xxjs" || id === "gyjs" || /详细解释|詳細解釋|国语辞典|國語辭典/.test(title)) {
+    return <DictionaryDetailView lines={lines} onQuery={props.onQuery} />
+  }
+  const svg = id === "kxzd" || id === "swjz" ? lines.find((line) => /^SVG\s+/.test(line)) : undefined
+  const textLines = svg ? lines.filter((line) => !/^SVG\s+/.test(line)) : lines
+  return (
+    <HStack spacing={10} alignment="top">
+      {svg ? <SvgThumb line={svg} /> : null}
+      <VStack spacing={8} alignment="leading" frame={{ maxWidth: "infinity" }}>
+        {textLines.map((line, index) => <ResultLine key={index} line={line} onQuery={props.onQuery} />)}
+      </VStack>
+    </HStack>
   )
 }
 
@@ -1421,87 +1303,63 @@ function DictionaryDetailView(props: {
   onQuery?: (text: string) => void
 }) {
   return (
-    <VStack spacing={10} frame={{ maxWidth: "infinity", alignment: "leading" as any }}>
-      {props.lines.map((line, index) => {
-        const pos = line.match(/^词性\s+(.+)$/)
-        if (pos) {
-          return (
-            <HStack
-              key={`${index}-${line}`}
-              frame={{ maxWidth: "infinity", alignment: "leading" as any }}
+    <VStack spacing={14} alignment="leading">
+      {groupDefinitionLines(props.lines).map((group, index) => (
+        <HStack key={index} spacing={10} alignment="top">
+          {group.pos ? (
+            <Text
+              font="caption"
+              fontWeight="semibold"
+              foregroundStyle="white"
+              padding={{ horizontal: 6, vertical: 4 }}
+              background={{ style: DICTIONARY_RED, shape: { type: "rect", cornerRadius: 5 } }}
             >
-              <ZStack
-                frame={{ width: 34, height: 28 }}
-                background={{ style: "systemRed", shape: { type: "rect", cornerRadius: 7 } } as any}
-              >
-                <Text font="headline" foregroundStyle="white">{pos[1]}</Text>
-              </ZStack>
-            </HStack>
-          )
-        }
-        const numbered = line.match(/^(\d+\.)\s*(.+)$/)
-        if (numbered) {
-          return (
-            <HStack key={`${index}-${line}`} spacing={10} frame={{ maxWidth: "infinity", alignment: "topLeading" as any }}>
-              <ZStack
-                frame={{ width: 28, height: 28 }}
-                background={{ style: "tertiarySystemFill", shape: { type: "circle" } } as any}
-              >
-                <Text font="caption" foregroundStyle="label">{numbered[1].replace(".", "")}</Text>
-              </ZStack>
-              <Text
-                font="body"
-                foregroundStyle="label"
-                frame={{ maxWidth: "infinity", alignment: "leading" as any }}
-                multilineTextAlignment="leading"
-                selectionDisabled={false}
-              >
-                {numbered[2]}
-              </Text>
-            </HStack>
-          )
-        }
-        return <ResultLine key={`${index}-${line.slice(0, 12)}`} line={line} onQuery={props.onQuery} />
-      })}
+              {group.pos}
+            </Text>
+          ) : null}
+          <VStack spacing={8} alignment="leading" frame={{ maxWidth: "infinity" }}>
+            {group.lines.map((line, lineIndex) => <ResultLine key={lineIndex} line={line} onQuery={props.onQuery} />)}
+          </VStack>
+        </HStack>
+      ))}
     </VStack>
   )
 }
 
-function PhonologyLine(props: {
-  line: string
+function PhonologyTable(props: {
+  lines: string[]
+  onQuery?: (text: string) => void
 }) {
-  const parts = props.line.split(/\s+/)
-  const label = parts.length > 1 ? parts[0] : ""
-  const value = parts.length > 1 ? parts.slice(1).join(" ") : props.line
   return (
-    <HStack spacing={8} frame={{ maxWidth: "infinity", alignment: "topLeading" as any }}>
-      {label ? (
-        <Text
-          font="caption"
-          foregroundStyle="secondaryLabel"
-          frame={{ width: 72, alignment: "leading" as any }}
-          lineLimit={2}
-        >
-          {label}
-        </Text>
-      ) : null}
-      <Text
-        font="subheadline"
-        foregroundStyle="label"
-        frame={{ maxWidth: "infinity", alignment: "leading" as any }}
-        multilineTextAlignment="leading"
-        selectionDisabled={false}
-      >
-        {value}
-      </Text>
-    </HStack>
+    <Grid alignment="topLeading" horizontalSpacing={12} verticalSpacing={0}>
+      <GridRow>
+        <Text font="caption" fontWeight="semibold" foregroundStyle="secondaryLabel"
+          frame={{ width: 82, alignment: "leading" }} padding={{ vertical: 7 }}>类别</Text>
+        <Text font="caption" fontWeight="semibold" foregroundStyle="secondaryLabel"
+          frame={{ maxWidth: "infinity", alignment: "leading" }} padding={{ vertical: 7 }}>读音</Text>
+      </GridRow>
+      {props.lines.flatMap((line, index) => {
+        const separator = line.indexOf("\t")
+        const label = separator < 0 ? "" : line.slice(0, separator)
+        const value = separator < 0 ? line : line.slice(separator + 1)
+        return [
+          <Divider key={`rule-${index}`} />,
+          <GridRow key={index} alignment="top">
+            <Text font="subheadline" foregroundStyle="secondaryLabel" padding={{ vertical: 8 }}>{label}</Text>
+            <VStack alignment="leading" padding={{ vertical: 8 }} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+              <ResultLine line={value} onQuery={props.onQuery} />
+            </VStack>
+          </GridRow>,
+        ]
+      })}
+      <Divider />
+    </Grid>
   )
 }
 
 function TokenSelectionPanel(props: {
   tokens: DictToken[]
   selectedIds: string[]
-  selectedText: string
   onToggle: (token: DictToken) => void
 }) {
   const suppressTapAfterDragRef = useRef(false)
@@ -1511,27 +1369,14 @@ function TokenSelectionPanel(props: {
   const tokenAreaHeight = estimatedLayout.rows.length
     ? estimatedLayout.rows.length * estimatedLayout.rowHeight + Math.max(0, estimatedLayout.rows.length - 1) * estimatedLayout.spacing
     : 32
-  const panelHeight = Math.min(300, Math.max(104, 74 + tokenAreaHeight))
+  const panelHeight = Math.min(180, tokenAreaHeight + 16)
   return (
     <ZStack
       alignment="topLeading"
       frame={{ maxWidth: "infinity", height: panelHeight, alignment: "topLeading" as any }}
-      background={"clear" as any}
-      glassEffect={{ type: "rect", cornerRadius: 14 } as any}
-      clipShape={{ type: "rect", cornerRadius: 12 } as any}
+      background={{ style: "secondarySystemBackground", shape: { type: "rect", cornerRadius: 12 } }}
     >
-      <VStack spacing={10} frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "topLeading" as any }} padding={12}>
-        <VStack spacing={4} frame={{ maxWidth: "infinity", alignment: "topLeading" as any }}>
-          <Text font="caption" foregroundStyle="secondaryLabel">已选择</Text>
-          <Text
-            font="subheadline"
-            lineLimit={2}
-            frame={{ maxWidth: "infinity", alignment: "leading" as any }}
-            multilineTextAlignment="leading"
-          >
-            {props.selectedText || "点击或横向滑过分词结果进行选择"}
-          </Text>
-        </VStack>
+      <VStack frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "topLeading" }} padding={8}>
         <GeometryReader>
           {(proxy) => {
             const fallbackWidth = Math.max(120, Device.screen.width - 56)
@@ -1579,8 +1424,7 @@ function TokenSelectionPanel(props: {
                             <ZStack
                               key={token.id}
                               frame={{ width, height: layout.rowHeight }}
-                              background={selected ? { style: "systemBlue", shape: { type: "rect", cornerRadius: 8 } } : "clear" as any}
-                              glassEffect={!selected ? { type: "rect", cornerRadius: 8 } as any : undefined}
+                              background={{ style: selected ? DICTIONARY_RED : "tertiarySystemFill", shape: { type: "rect", cornerRadius: 8 } }}
                               clipShape={{ type: "rect", cornerRadius: 8 } as any}
                               onTapGesture={() => {
                                 if (suppressTapAfterDragRef.current) return
@@ -1616,81 +1460,141 @@ function TokenSelectionPanel(props: {
   )
 }
 
+type QueryLinkHandler = (text: string) => void
+
+function EntryHeader(props: { query: string; lines: string[]; onQuery?: QueryLinkHandler }) {
+  const single = Array.from(props.query).length === 1
+  const headword = (
+    <VStack spacing={5} alignment="leading">
+      <Text font={single ? 68 : "largeTitle"} fontDesign="serif" fontWeight="bold" foregroundStyle="label">
+        {props.query}
+      </Text>
+      <Rectangle fill={DICTIONARY_RED} frame={{ width: single ? 68 : 40, height: 2 }} />
+    </VStack>
+  )
+  const metadata = props.lines.map((line, index) => <ResultLine key={index} line={line} onQuery={props.onQuery} />)
+  return single ? (
+    <HStack spacing={16} padding={{ vertical: 4 }} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+      {headword}
+      <VStack spacing={5} alignment="leading">{metadata}</VStack>
+    </HStack>
+  ) : (
+    <VStack spacing={8} alignment="leading" frame={{ maxWidth: "infinity", alignment: "leading" }}>
+      {headword}
+      {metadata}
+    </VStack>
+  )
+}
+
+function ResultPages(props: { result: ZdicResult; onQuery?: QueryLinkHandler }) {
+  const { result, onQuery } = props
+  const [pageIndex, setPageIndex] = useState(0)
+  const { headerLines, pages } = useMemo(() => {
+    const headerLines: string[] = []
+    const sections = result.sections.map((section) => {
+      if (section.id !== "info") return section
+      const lines = section.lines.filter((line) => {
+        if (/^(拼音|注音|部首|总笔画)\s+/.test(line)) {
+          headerLines.push(line)
+          return false
+        }
+        return line !== result.query
+      })
+      return { ...section, lines }
+    })
+    return { headerLines, pages: groupResultSections(sections) }
+  }, [result])
+
+  const views = pages.map((page, index) => (
+    <ScrollView key={page.title} tag={index} axes="vertical" frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
+      <VStack spacing={14} alignment="leading" padding={{ top: 4, bottom: 14 }} frame={{ maxWidth: "infinity" }}>
+        {page.sections.map((section, sectionIndex) => (
+          <VStack key={sectionIndex} spacing={9} alignment="leading" frame={{ maxWidth: "infinity" }}>
+            <Divider />
+            <Text font="headline" foregroundStyle="label">{section.title}</Text>
+            <SectionLines section={section} onQuery={onQuery} />
+          </VStack>
+        ))}
+        <Divider />
+        <Button buttonStyle="plain" action={() => void openUrl(result.url)}>
+          <VStack spacing={3} alignment="leading" foregroundStyle="systemBlue">
+            <HStack spacing={4}>
+              <Text font="subheadline" fontWeight="medium">汉典原文</Text>
+              <Image systemName="arrow.up.right" imageScale="small" />
+            </HStack>
+            <Text font="caption" multilineTextAlignment="leading">{displayUrl(result.url)}</Text>
+          </VStack>
+        </Button>
+      </VStack>
+    </ScrollView>
+  ))
+
+  return (
+    <VStack spacing={10} alignment="leading" frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
+      <EntryHeader query={result.query} lines={headerLines} onQuery={onQuery} />
+      {pages.length > 1 ? (
+        <Picker
+          title="词条章节"
+          value={pageIndex}
+          onChanged={setPageIndex}
+          pickerStyle="segmented"
+          frame={{ maxWidth: "infinity" }}
+        >
+          {pages.map((item, itemIndex) => <Text key={item.title} tag={itemIndex}>{item.title}</Text>)}
+        </Picker>
+      ) : null}
+      {pages.length > 1 ? (
+        <TabView
+          tabViewStyle="pageNeverDisplayIndex"
+          tabIndex={pageIndex}
+          onTabIndexChanged={setPageIndex}
+          frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
+        >
+          {views}
+        </TabView>
+      ) : views[0]}
+    </VStack>
+  )
+}
+
 function ResultView(props: {
   result: ZdicResult | null
   loading: boolean
   errorText: string
   emptyText?: string
-  onQuery?: (text: string) => void
+  onQuery?: QueryLinkHandler
 }) {
-  if (props.loading) {
-    return (
-      <GlassPanel frame={{ maxWidth: "infinity", alignment: "center" as any }} padding={18}>
-        <ProgressView progressViewStyle="circular" />
-        <Text font="subheadline" foregroundStyle="secondaryLabel">正在查询汉典</Text>
-      </GlassPanel>
-    )
-  }
-  if (props.errorText) {
-    return (
-      <GlassPanel padding={14}>
-        <Text font="headline" foregroundStyle="systemRed">查询失败</Text>
-        <Text font="subheadline" foregroundStyle="secondaryLabel" multilineTextAlignment="leading">
-          {props.errorText}
-        </Text>
-      </GlassPanel>
-    )
-  }
-  if (!props.result) {
-    return (
-      <GlassPanel padding={14}>
-        <Text font="subheadline" foregroundStyle="secondaryLabel">
-          {props.emptyText ?? "选择中文词条后查询。"}
-        </Text>
-      </GlassPanel>
-    )
+  if (!props.loading && !props.errorText && props.result) {
+    return <ResultPages key={props.result.query} result={props.result} onQuery={props.onQuery} />
   }
   return (
-    <VStack spacing={12} frame={{ maxWidth: "infinity", alignment: "topLeading" as any }}>
-      {props.result.sections.map((section, index) => (
-        <GlassPanel key={`${index}-${section.title}`} padding={14} spacing={8}>
-          <Text
-            font="headline"
-            lineLimit={2}
-            frame={{ maxWidth: "infinity", alignment: "leading" as any }}
-            multilineTextAlignment="leading"
-          >
-            {section.title}
-          </Text>
-          <SectionLines title={section.title} lines={section.lines} onQuery={props.onQuery} />
-        </GlassPanel>
-      ))}
-      <GlassPanel padding={12}>
-        <Text font="headline" lineLimit={2} frame={{ maxWidth: "infinity", alignment: "leading" as any }}>
-          {props.result.title}
-        </Text>
-        <Text
-          font="caption"
-          foregroundStyle="systemBlue"
-          lineLimit={2}
-          truncationMode="middle"
-          frame={{ maxWidth: "infinity", alignment: "leading" as any }}
-          multilineTextAlignment="leading"
-          onTapGesture={() => void openUrl(props.result?.url ?? "")}
-          selectionDisabled={false}
-        >
-          {displayUrl(props.result.url)}
-        </Text>
-      </GlassPanel>
+    <VStack spacing={10} frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
+      {props.loading ? (
+        <ProgressView progressViewStyle="circular" />
+      ) : (
+        <Image
+          systemName={props.errorText ? "exclamationmark.circle" : "book"}
+          font="largeTitle"
+          foregroundStyle="systemRed"
+        />
+      )}
+      <Text font="subheadline" foregroundStyle="secondaryLabel" multilineTextAlignment="center">
+        {props.loading ? "正在查询汉典" : props.errorText ? "查询失败" : props.emptyText ?? "选择中文词条后查询。"}
+      </Text>
+      {!props.loading && props.errorText ? (
+        <Text font="caption" foregroundStyle="secondaryLabel" multilineTextAlignment="center">{props.errorText}</Text>
+      ) : null}
     </VStack>
   )
 }
 
 export {
+  DICTIONARY_RED,
   GlassPanel,
   ResultView,
   TokenSelectionPanel,
   copyText,
+  glassSurface,
   hapticLight,
   hapticSuccess,
   isChineseQuery,
