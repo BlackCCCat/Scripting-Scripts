@@ -52,6 +52,7 @@
 
 ## 上游项目与致谢
 
+- **本版扩展**：在原作者 BlackCCCat 的 v1.3.0 基础上扩展（轨迹模拟 / 虚拟摇杆 / GPX / 快捷指令命令 / 收藏分组 / 防回弹规则 / 繁體中文 / 上游 v1.0.4–1.0.7 同步），贡献者：[orochislm10](https://github.com/orochislm10)。
 - **上游仓库**：[https://github.com/Reukix/Reloc](https://github.com/Reukix/Reloc)（作者：**Reukix**）
 - **开源协议**：依据上游仓库协议 **GNU Affero General Public License v3.0 (`AGPL-3.0-only`)** 开源。
 - **社区与参考致谢**：

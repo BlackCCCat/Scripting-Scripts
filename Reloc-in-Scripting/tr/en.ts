@@ -143,4 +143,5 @@ export const EN: Record<string, string> = {
   "页面卸载": "Page unloaded",
   "驾车": "Drive",
   "骑行": "Cycle",
+  "扩展功能": "Extended by",
 };

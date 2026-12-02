@@ -143,4 +143,5 @@ export const ZH_HANT: Record<string, string> = {
   "页面卸载": "頁面卸載",
   "驾车": "開車",
   "骑行": "騎車",
+  "扩展功能": "擴充功能",
 };

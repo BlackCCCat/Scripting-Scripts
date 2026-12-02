@@ -1125,6 +1125,13 @@ export function ConfigurationView(props: ConfigurationViewProps) {
         {/* 08 上游项目与致谢 */}
         <Section header={<StepSectionHeader number="08" title={s.config.step7Title} />}>
           <HStack spacing={10}>
+            <SettingsIconBadge systemName="person.fill" color="systemTeal" />
+            <LabeledContent title={t("扩展功能")}>
+              <Link url="https://github.com/orochislm10">orochislm10</Link>
+            </LabeledContent>
+          </HStack>
+
+          <HStack spacing={10}>
             <SettingsIconBadge systemName="arrow.triangle.branch" color={RELOC_COLORS.accent} />
             <LabeledContent title={s.config.upstreamProject}>
               <Link url={UPSTREAM_INFO.repoUrl}>

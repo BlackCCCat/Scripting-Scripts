@@ -26,5 +26,12 @@
     "autoUpdateInterval": 86400,
     "url": "https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Reloc-in-Scripting",
     "hash": ""
-  }
+  },
+  "contributors": [
+    {
+      "name": "orochislm10",
+      "email": null,
+      "homepage": "https://github.com/orochislm10"
+    }
+  ]
 }
