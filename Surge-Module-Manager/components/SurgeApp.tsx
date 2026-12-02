@@ -87,7 +87,11 @@ export function SurgeApp(): VirtualNode {
       { value: "settings", title: "设置", systemImage: "gearshape" },
     ],
     onSelectionChanged: select,
-    onMenu: request => openMenu(request.value, request.anchor, request.presented) ? "accepted" : "rejected",
+    onMenu: request => {
+      if (!openMenu(request.value, request.anchor, request.presented)) return "rejected"
+      HapticFeedback.mediumImpact()
+      return "accepted"
+    },
   }))
   const bottomBar = <LiquidDock controller={dock} />
 

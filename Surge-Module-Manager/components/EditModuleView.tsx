@@ -439,25 +439,12 @@ export function EditModuleView(props: {
     }
   }
 
-  async function onSearch() {
-    const input = await Dialog.prompt({
-      title: "筛选模块",
-      message: "输入关键字（留空清除筛选）",
-      defaultValue: filterText,
-      placeholder: "名称关键词",
-    })
-    if (input == null) return
-    setFilterText(input.trim())
-  }
-
   const shownItems = useMemo(() => {
-    let list = libraryItems
-    if (showOnlyNew) {
-      list = list.filter((m) => !existingLinks.has(m.link))
-    }
-    if (!filterText) return list
-    const key = filterText.toLowerCase()
-    return list.filter((m) => m.name.toLowerCase().includes(key))
+    const key = filterText.trim().toLowerCase()
+    return libraryItems.filter((item) =>
+      (!showOnlyNew || !existingLinks.has(item.link)) &&
+      (!key || item.name.toLowerCase().includes(key))
+    )
   }, [libraryItems, filterText, showOnlyNew, existingLinks])
 
   return (
@@ -593,32 +580,11 @@ export function EditModuleView(props: {
                   />
                   <Text>)</Text>
                   <Spacer />
-                  <Button
-                    title=""
-                    systemImage="magnifyingglass"
-                    action={() => {
-                      HapticFeedback.mediumImpact()
-                      onSearch()
-                    }}
-                  />
                 </HStack>
               )}
             >
               {libraryLoading ? <Text>{libraryItems.length ? "刷新中" : "加载中"}：{libraryPercent}%</Text> : null}
               {libraryError ? <Text>{libraryError}</Text> : null}
-              {filterText ? (
-                <HStack>
-                  <Text>筛选：{filterText}</Text>
-                  <Spacer />
-                  <Button
-                    title="清除"
-                    action={() => {
-                      HapticFeedback.mediumImpact()
-                      setFilterText("")
-                    }}
-                  />
-                </HStack>
-              ) : null}
               <Toggle
                 title="只看未添加"
                 value={showOnlyNew}
@@ -627,7 +593,31 @@ export function EditModuleView(props: {
                   setShowOnlyNew(value)
                 }}
               />
+              <HStack spacing={8}>
+                <TextField
+                  title=""
+                  prompt="搜索模块名称"
+                  accessibilityLabel="搜索模块名称"
+                  value={filterText}
+                  onChanged={setFilterText}
+                />
+                {filterText ? (
+                  <Button
+                    title=""
+                    systemImage="xmark.circle.fill"
+                    accessibilityLabel="清除搜索"
+                    buttonStyle="borderless"
+                    action={() => {
+                      HapticFeedback.mediumImpact()
+                      setFilterText("")
+                    }}
+                  />
+                ) : null}
+              </HStack>
               <List listStyle="plain" frame={{ height: 360 }}>
+                {filterText.trim() && !shownItems.length && !libraryLoading && !libraryError
+                  ? <Text foregroundStyle="secondaryLabel">未找到匹配的模块</Text>
+                  : null}
                 {shownItems.map((item) => {
                   const existed = existingLinks.has(item.link)
                   return (
