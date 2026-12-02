@@ -89,10 +89,10 @@ export function SftpMountPage({ mount, onSaved }: { mount?: SftpMount; onSaved: 
   }
 
   return (
-    <NavigationStack>
-      {selection ? (
-        <SftpDirectoryView {...selection} onBack={() => setSelection(null)} onChoose={mountDirectory} chooseTitle={mount ? "保存此文件夹" : undefined} />
-      ) : (
+    selection ? (
+      <SftpDirectoryView {...selection} onBack={() => setSelection(null)} onChoose={mountDirectory} chooseTitle={mount ? "保存此文件夹" : undefined} />
+    ) : (
+      <NavigationStack>
         <Form navigationTitle={mount ? "编辑 SFTP 目录" : "添加 SFTP 目录"} navigationBarTitleDisplayMode="inline" toolbar={{
           cancellationAction: <Button title="取消" action={dismiss} />,
         }}>
@@ -128,7 +128,7 @@ export function SftpMountPage({ mount, onSaved }: { mount?: SftpMount; onSaved: 
             <Button title="测试连接" systemImage="network" action={testConnection} />
           </Section>
         </Form>
-      )}
-    </NavigationStack>
+      </NavigationStack>
+    )
   )
 }

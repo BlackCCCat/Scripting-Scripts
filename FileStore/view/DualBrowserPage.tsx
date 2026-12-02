@@ -1,6 +1,6 @@
 // 双浏览器页面 - 左右两个文件浏览器并排显示，中间可拖拽调整比例
 
-import { HStack, VStack, ZStack, Image, Text, GeometryReader, useState, useEffect, useRef, useCallback, useMemo, Path, Button, ToolbarItem, Menu, NavigationStack, type VirtualNode } from "scripting"
+import { HStack, VStack, ZStack, Image, Text, GeometryReader, useState, useEffect, useRef, useCallback, useMemo, Path, Button, ToolbarItem, Menu, type VirtualNode } from "scripting"
 import { GeneralBrowser } from "./GeneralBrowser"
 import { AppSettings, readSettings, saveSettings } from "../manager/Settings"
 import { Bookmark } from "../manager/BookmarkManager"
@@ -539,30 +539,29 @@ export function DualBrowserPage({
     destination: ReturnType<typeof transferDestination> | undefined,
     leadingItem?: VirtualNode,
   ) => (
-    <NavigationStack key={mount.connectionRevision ?? mount.id}>
-      <SftpDirectoryView
-        mount={mount}
-        target={mount}
-        initialDirectory={location?.root === mount.root && location.id === mount.id ? location.directory : undefined}
-        onDirChange={directory => {
-          const remote = { id: mount.id, root: mount.root, directory }
-          setRemote(remote)
-          savePaneLocation(side, { remote })
-        }}
-        grid={settings.browserLayout === "grid"}
-        marqueeEnabled={settings.gridFileNameMarquee}
-        isFocused={isFocused}
-        isNarrowLayout={isNarrowLayout}
-        leadingItem={leadingItem}
-        paneHandle={side === "left" ? leftSftpPane : rightSftpPane}
-        onReturnToLocal={() => {
-          setRemote(null)
-          savePaneLocation(side, { remote: null })
-        }}
-        remoteDirectoryMenu={side === "left" ? leftRemoteMenu : rightRemoteMenu}
-        transferDestination={destination}
-      />
-    </NavigationStack>
+    <SftpDirectoryView
+      key={mount.connectionRevision ?? mount.id}
+      mount={mount}
+      target={mount}
+      initialDirectory={location?.root === mount.root && location.id === mount.id ? location.directory : undefined}
+      onDirChange={directory => {
+        const remote = { id: mount.id, root: mount.root, directory }
+        setRemote(remote)
+        savePaneLocation(side, { remote })
+      }}
+      grid={settings.browserLayout === "grid"}
+      marqueeEnabled={settings.gridFileNameMarquee}
+      isFocused={isFocused}
+      isNarrowLayout={isNarrowLayout}
+      leadingItem={leadingItem}
+      paneHandle={side === "left" ? leftSftpPane : rightSftpPane}
+      onReturnToLocal={() => {
+        setRemote(null)
+        savePaneLocation(side, { remote: null })
+      }}
+      remoteDirectoryMenu={side === "left" ? leftRemoteMenu : rightRemoteMenu}
+      transferDestination={destination}
+    />
   )
   const leftBrowser = leftMount ? remoteBrowser(
     leftMount, "left", leftRemote, setLeftRemote,

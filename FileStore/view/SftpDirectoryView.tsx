@@ -1,10 +1,11 @@
-import { Button, ContentUnavailableView, Divider, Group, LazyVGrid, List, Menu, Path, ProgressView, Rectangle, ScrollView, Section, Text, Toolbar, ToolbarItem, ToolbarItemGroup, VStack, ZStack, useEffect, useRef, useState, type VirtualNode } from "scripting"
+import { Button, ContentUnavailableView, Divider, Group, LazyVGrid, List, Menu, NavigationDestination, NavigationStack, Path, ProgressView, Rectangle, ScrollView, Section, Text, Toolbar, ToolbarItem, VStack, ZStack, useEffect, useMemo, useObservable, useRef, useState, type VirtualNode } from "scripting"
 import { connectSftp, getSftpPassword, rememberSftpHostKey, type SftpConnection, type SftpMount, type SftpTarget } from "../manager/SftpMounts"
 import { downloadSftpDirectory, downloadSftpFile, renameSftpItem, safeSftpName, sftpEntryKind, sftpParent, sftpPath, uploadSftpItem } from "../manager/SftpFiles"
 import { fmtDate, fmtSize, getFileCategory, getFileIcon, getFileIconColor, getMimeType, type FileInfo } from "../manager/utils"
 import { createSftpDragItem, DROP_ACCEPTED_TYPES, loadSftpUpload, receiveSftpPaneDrop, SFTP_UPLOAD_TYPES } from "../manager/dropHandler"
 import { ensureDir } from "../manager/importHelpers"
 import { showToast } from "../manager/ToastManager"
+import { restoreDirectoryPaths } from "../manager/DualBrowserLocation"
 import { FileGridContent } from "./FileGridContent"
 import { makeDragConfig } from "./FileListItem"
 import { FileRowContent } from "./FileRowContent"
@@ -69,10 +70,66 @@ function TransferPopup({ transfer }: { transfer: TransferStatus }) {
   )
 }
 
-export function SftpDirectoryView({
-  target, mount, password, initialDirectory, tailscaleConnectionId, grid, marqueeEnabled, isFocused, isNarrowLayout,
+interface SftpSession {
+  connection: SftpConnection | null
+  connecting: Promise<SftpConnection> | null
+  closed: boolean
+  mountRoot: string
+  fallbackId?: string
+  hostKey?: string
+}
+
+export const sftpDirectoryRoutePrefix = "sftp-directory:"
+
+export function useSftpSession(hostKey?: string, fallbackId?: string, revision?: string): SftpSession {
+  // 保存首次确认的指纹只会更新挂载记录，连接配置的 revision 才决定何时换会话。
+  const session = useMemo<SftpSession>(() => ({
+    connection: null, connecting: null, closed: false, mountRoot: "",
+    fallbackId, hostKey,
+  }), [revision])
+
+  useEffect(() => () => {
+    session.closed = true
+    void session.connection?.close()
+    session.connection = null
+  }, [session])
+  return session
+}
+
+export function SftpDirectoryView({ initialDirectory, ...props }: Props) {
+  const { mount, target, tailscaleConnectionId } = props
+  const [startingDirectory] = useState(initialDirectory)
+  const navPath = useObservable(() => mount
+    ? restoreDirectoryPaths(mount.root, startingDirectory).map(path => sftpDirectoryRoutePrefix + path)
+    : [])
+  const session = useSftpSession(target.hostKey, mount?.tailscaleConnectionId ?? tailscaleConnectionId)
+  return (
+    <NavigationStack path={navPath}>
+      <SftpFolderPage {...props} session={session} navPath={navPath} basePath={[]}
+        requested={mount?.root ?? startingDirectory ?? "."}
+        destination={<NavigationDestination>
+          {route => <SftpFolderPage {...props} key={route} session={session} navPath={navPath} basePath={[]}
+            route={route} requested={route.slice(sftpDirectoryRoutePrefix.length)}
+            restoredDirectory={startingDirectory} />}
+        </NavigationDestination>}
+      />
+    </NavigationStack>
+  )
+}
+
+export function SftpFolderPage({
+  target, mount, password, grid, marqueeEnabled, isFocused, isNarrowLayout,
   leadingItem, onBack, onReturnToLocal, remoteDirectoryMenu, onDirChange, chooseTitle, onChoose, transferDestination, paneHandle,
-}: Props) {
+  session, navPath, basePath, route, requested, restoredDirectory, destination,
+}: Props & {
+  session: SftpSession
+  navPath: Observable<string[]>
+  basePath: string[]
+  route?: string
+  requested: string
+  restoredDirectory?: string
+  destination?: VirtualNode
+}) {
   const [directory, setDirectory] = useState("")
   const [files, setFiles] = useState<FileInfo[]>([])
   const [status, setStatus] = useState("正在连接 SFTP…")
@@ -80,12 +137,12 @@ export function SftpDirectoryView({
   const [transferStatus, setTransferStatus] = useState<TransferStatus | null>(null)
   const [dropTarget, setDropTarget] = useState("")
   const [network, setNetwork] = useState("")
-  const connection = useRef<SftpConnection | null>(null)
   const active = useRef(false)
   const busy = useRef(false)
-  const mountRoot = useRef("")
-  const fallbackId = useRef(mount?.tailscaleConnectionId ?? tailscaleConnectionId)
-  const verifiedHostKey = useRef(target.hostKey)
+  const isCurrent = () => route
+    ? navPath.value.at(-1) === route
+    : navPath.value.length === basePath.length && navPath.value.at(-1) === basePath.at(-1)
+  const current = isCurrent()
 
   const createProgressReporter = (name: string, direction: TransferStatus["direction"]) => {
     let lastUpdate = 0
@@ -119,44 +176,53 @@ export function SftpDirectoryView({
     }
   }
 
-  const getClient = async () => {
-    if (connection.current?.client.isActive) return connection.current.client
-    await connection.current?.close()
-    connection.current = null
-    if (!active.current) return null
-    const opened = await connectSftp({ ...target, hostKey: verifiedHostKey.current }, mount ? async () => {
-      setStatus("等待输入密码…")
+  const connect = async () => {
+    await session.connection?.close()
+    session.connection = null
+    const opened = await connectSftp({ ...target, hostKey: session.hostKey }, mount ? async () => {
+      if (active.current) setStatus("等待输入密码…")
       const secret = await getSftpPassword(mount)
       if (active.current && secret != null) setStatus("正在连接 SFTP…")
       return secret
-    } : password ?? "", fallbackId.current, () => {
+    } : password ?? "", session.fallbackId, () => {
       if (active.current) setStatus("正在尝试应用内 Tailscale…")
-    }, () => active.current)
-    if (!active.current) {
+    }, () => !session.closed)
+    if (session.closed) {
       await opened.close()
-      return null
+      throw new Error("已取消连接")
     }
     try {
-      if (mount && opened.hostKey && !verifiedHostKey.current) rememberSftpHostKey(mount.id, opened.hostKey)
+      if (mount && opened.hostKey && !session.hostKey) rememberSftpHostKey(mount.id, opened.hostKey)
     } catch (cause) {
       await opened.close()
       throw cause
     }
-    verifiedHostKey.current = opened.hostKey
-    connection.current = opened
-    fallbackId.current = opened.tailscaleConnectionId ?? fallbackId.current
+    session.hostKey = opened.hostKey
+    session.connection = opened
+    session.fallbackId = opened.tailscaleConnectionId ?? session.fallbackId
+    return opened
+  }
+
+  const getClient = async (reconnect = false) => {
+    if (session.closed) return null
+    if (!session.connecting && (reconnect || !session.connection?.client.isActive)) {
+      session.mountRoot = ""
+      session.connecting = connect().finally(() => { session.connecting = null })
+    }
+    const opened = session.connecting ? await session.connecting : session.connection
+    if (!active.current || !opened) return null
     setNetwork(opened.tailscaleConnectionId ? "应用内 Tailscale" : "iPhone 网络")
     return opened.client
   }
 
   const load = async (client: SFTPClient, requested: string) => {
     const path = await client.getRealPath(requested)
-    if (mount && !mountRoot.current) {
+    if (mount && !session.mountRoot) {
       const root = await client.getRealPath(mount.root)
       if (root !== mount.root) throw new Error("远端挂载路径已变化，请重新选择目录")
-      mountRoot.current = root
+      session.mountRoot = root
     }
-    const root = mountRoot.current
+    const root = session.mountRoot
     if (root && path !== root && !path.startsWith(root.endsWith("/") ? root : root + "/")) {
       throw new Error("目标超出挂载目录")
     }
@@ -178,36 +244,40 @@ export function SftpDirectoryView({
     if (active.current) {
       setFiles(rows)
       setDirectory(path)
-      if (path !== directory) onDirChange?.(path)
     }
   }
 
-  const open = (path = directory || initialDirectory || mount?.root || ".", reconnect = false) =>
-    perform(reconnect || !connection.current?.client.isActive ? "正在连接 SFTP…" : "正在读取目录…", async () => {
-      if (reconnect) {
-        await connection.current?.close()
-        connection.current = null
-        mountRoot.current = ""
-      }
-      const client = await getClient()
+  const open = (path = directory || requested, reconnect = false) =>
+    perform(reconnect || !session.connection?.client.isActive ? "正在连接 SFTP…" : "正在读取目录…", async () => {
+      const client = await getClient(reconnect)
       if (!client) return
       try {
         await load(client, path)
       } catch (cause) {
-        if (!mount || directory || path !== initialDirectory || path === mount.root) throw cause
-        await load(client, mount.root)
+        if (!mount || !route || directory || path !== restoredDirectory || !isCurrent()) throw cause
+        navPath.setValue(basePath)
       }
     })
 
   useEffect(() => {
     active.current = true
-    void open()
-    return () => {
-      active.current = false
-      void connection.current?.close()
-      connection.current = null
-    }
+    return () => { active.current = false }
   }, [])
+  useEffect(() => {
+    if (current) void open()
+  }, [current])
+  useEffect(() => {
+    if (isCurrent() && directory) onDirChange?.(directory)
+  }, [current, directory])
+
+  const navigate = (path: string) => {
+    if (!isCurrent() || busy.current || path === directory) return
+    const next = sftpDirectoryRoutePrefix + path
+    const index = navPath.value.indexOf(next, basePath.length)
+    if (path === mount?.root) navPath.setValue(basePath)
+    else if (index >= 0) navPath.setValue(navPath.value.slice(0, index + 1))
+    else navPath.setValue([...navPath.value, next])
+  }
 
   const uploadItem = async (localPath: string, destination: string) => {
     const client = await getClient()
@@ -257,7 +327,7 @@ export function SftpDirectoryView({
   const transfer = async (file: FileInfo, localDirectory: string) => {
     const destination = transferDestination
     if (!destination) return
-    if (busy.current || !active.current) {
+    if (busy.current || !active.current || !isCurrent()) {
       showToast("SFTP 正在处理其他操作")
       return
     }
@@ -282,7 +352,7 @@ export function SftpDirectoryView({
   }
 
   const upload = (path: string, destination: string) => {
-    if (busy.current || !active.current) {
+    if (busy.current || !active.current || !isCurrent()) {
       showToast("SFTP 正在处理其他操作")
       return Promise.resolve()
     }
@@ -296,7 +366,7 @@ export function SftpDirectoryView({
     },
     dropExited: () => setDropTarget(previous => previous === destination ? "" : previous),
     performDrop: (info: DropInfo) => {
-      if (!active.current || busy.current) {
+      if (!active.current || !isCurrent() || busy.current) {
         setDropTarget("")
         if (active.current) showToast("SFTP 正在处理其他操作")
         return false
@@ -321,19 +391,19 @@ export function SftpDirectoryView({
     },
   } : undefined
   useEffect(() => {
-    if (!paneHandle || !mount || !directory || !transferDestination) return
+    if (!current || !paneHandle || !mount || !directory || !transferDestination) return
     const handle: SftpPaneHandle = {
       mountId: mount.id,
       upload,
     }
     paneHandle.current = handle
     return () => { if (paneHandle.current === handle) paneHandle.current = null }
-  }, [paneHandle, mount?.id, directory, transferDestination])
+  }, [current, paneHandle, mount?.id, directory, transferDestination])
 
-  const parent = directory === mountRoot.current ? null : sftpParent(directory)
+  const pickerParent = onChoose ? sftpParent(directory) : null
   const goToPath = async () => {
     const path = await Dialog.prompt({ title: "前往远端目录", placeholder: "/Users/name 或 D:/文件夹", defaultValue: directory })
-    if (path?.trim()) await open(path.trim().replace(/\\/g, "/"))
+    if (path?.trim()) navigate(path.trim().replace(/\\/g, "/"))
   }
 
   const copyPath = async (path: string) => {
@@ -390,7 +460,7 @@ export function SftpDirectoryView({
         : undefined}
       onDrop={uploadDrop(file.isDirectory ? file.path : directory)}
       contextMenu={onChoose ? undefined : { menuItems: <Group>
-        <Button title={file.isDirectory ? "打开" : "预览"} systemImage={file.isDirectory ? "folder" : "eye"} action={() => file.isDirectory ? open(file.path) : preview(file)} disabled={!!status} />
+        <Button title={file.isDirectory ? "打开" : "预览"} systemImage={file.isDirectory ? "folder" : "eye"} action={() => file.isDirectory ? navigate(file.path) : preview(file)} disabled={!!status} />
         <Button title="简介" systemImage="info.circle" action={() => showInfo(file)} />
         <Button title="复制路径" systemImage="doc.on.clipboard" action={() => copyPath(file.path)} />
         <Button title="重命名" systemImage="pencil" action={() => rename(file)} disabled={!!status} />
@@ -406,7 +476,7 @@ export function SftpDirectoryView({
       }}
       listRowBackground={!asGrid && dropTarget === file.path ? <Rectangle fill="systemBlue" opacity={0.16} /> : undefined}
     >
-      <Button action={() => file.isDirectory ? open(file.path) : preview(file)} buttonStyle="plain" disabled={!!status}>
+      <Button action={() => file.isDirectory ? navigate(file.path) : preview(file)} buttonStyle="plain" disabled={!!status}>
         {asGrid
           ? <FileGridContent file={file} marqueeEnabled={marqueeEnabled} isFocused={isFocused} isDropTargeted={dropTarget === file.path} />
           : <FileRowContent file={file} />}
@@ -425,18 +495,21 @@ export function SftpDirectoryView({
       {error && error !== "已取消连接" ? <Text foregroundStyle="secondaryLabel" multilineTextAlignment="center" frame={{ maxWidth: "infinity" }}>{error}</Text> : null}
     </VStack>
   ) : null
+  const directoryReadFailed = !!route && !!session.connection?.client.isActive && error !== "已取消连接"
   const connectionFeedback = !directory || error === "已取消连接" ? (
     <ContentUnavailableView
-      label={<Text>{error === "已取消连接" ? error : "无法连接 SFTP"}</Text>}
+      label={<Text>{error === "已取消连接" ? error : directoryReadFailed ? "无法打开目录" : "无法连接 SFTP"}</Text>}
       description={error && error !== "已取消连接" ? <Text multilineTextAlignment="center">{error}</Text> : undefined}
-      actions={[<Button title="重新连接" action={() => open(undefined, true)} />]}
+      actions={[<Button title={directoryReadFailed ? "重试" : "重新连接"} action={() => open(undefined, !directoryReadFailed)} />]}
     />
   ) : !error && files.length === 0 && !onChoose ? (
     <ContentUnavailableView title="此目录为空" systemImage="folder" description={transferDestination ? "可从另一栏拖入文件" : undefined} allowsHitTesting={false} />
   ) : undefined
   const centerContent = transferStatus ? <TransferPopup transfer={transferStatus} /> : progress ?? connectionFeedback
-  const directoryTitle = onChoose ? "选择远端文件夹" : mount?.name ?? target.host
-  const titlePath = mount && directory && directory !== mount.root ? `${mount.name}/${Path.basename(directory)}` : directoryTitle
+  const folder = directory || (route ? requested : "")
+  const directoryTitle = onChoose ? "选择远端文件夹"
+    : folder && folder !== mount?.root ? Path.basename(folder) || folder : mount?.name ?? target.host
+  const titlePath = mount && folder && folder !== mount.root ? `${mount.name}/${directoryTitle}` : directoryTitle
   const container = {
     navigationTitle: directoryTitle,
     navigationBarTitleDisplayMode: "inline" as const,
@@ -447,6 +520,7 @@ export function SftpDirectoryView({
       content: centerContent,
     } : undefined,
     refreshable: () => open(),
+    navigationDestination: destination,
     toolbar: (
       <Toolbar>
         {leadingItem}
@@ -458,18 +532,22 @@ export function SftpDirectoryView({
             {remoteDirectoryMenu}
           </Menu>
         </ToolbarItem> : null}
-        {onBack ? <ToolbarItem placement="topBarLeading">
+        {pickerParent ? <ToolbarItem placement="principal">
+          <Menu title={directoryTitle} disabled={!!status}>
+            <Button title="上一级目录" systemImage="folder" action={() => route ? navigate(pickerParent) : open(pickerParent)} />
+          </Menu>
+        </ToolbarItem> : null}
+        {onBack && !route ? <ToolbarItem placement="topBarLeading">
           <Button title="连接设置" systemImage="chevron.backward" action={onBack} disabled={!!status} />
         </ToolbarItem> : null}
-        <ToolbarItemGroup placement="topBarTrailing">
-          {parent ? <Button title="上一级" systemImage="arrow.up" action={() => open(parent)} disabled={!!status} /> : null}
+        <ToolbarItem placement="topBarTrailing">
           {onChoose
             ? <Button title="前往路径" systemImage="folder" action={goToPath} disabled={!!status} />
             : <Menu title="更多" systemImage="ellipsis.circle" disabled={!!status}>
               <Button title="上传文件" systemImage="arrow.up.to.line" action={chooseUpload} disabled={!directory} />
-              <Button title="重新连接" systemImage="arrow.clockwise" action={() => open(directory || mount?.root, true)} />
+              <Button title="重新连接" systemImage="arrow.clockwise" action={() => open(undefined, true)} />
             </Menu>}
-        </ToolbarItemGroup>
+        </ToolbarItem>
       </Toolbar>
     ),
   }
@@ -487,8 +565,8 @@ export function SftpDirectoryView({
       <Section>
         {feedback}
         {onChoose ? <Button title={chooseTitle ?? "挂载当前文件夹"} systemImage={chooseTitle ? "checkmark" : "folder.badge.plus"} action={() => onChoose(directory, {
-          hostKey: verifiedHostKey.current,
-          tailscaleConnectionId: fallbackId.current,
+          hostKey: session.hostKey,
+          tailscaleConnectionId: session.fallbackId,
         })} disabled={!directory || !!status || !!error} /> : null}
         {onChoose && directory && !status && !error && files.length === 0 ? <Text foregroundStyle="secondaryLabel">没有子文件夹</Text> : null}
       </Section>

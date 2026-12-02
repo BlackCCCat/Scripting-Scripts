@@ -49,7 +49,7 @@ import { DROP_ACCEPTED_TYPES, handleDropToDirectory } from "../manager/dropHandl
 import { GridFileName } from "./GridFileName";
 import { getSftpMounts, removeSftpMount, type SftpMount } from "../manager/SftpMounts";
 import { SftpMountPage } from "./SftpMountPage";
-import { SftpDirectoryView } from "./SftpDirectoryView";
+import { SftpFolderPage, sftpDirectoryRoutePrefix, useSftpSession } from "./SftpDirectoryView";
 
 interface MountDirectoriesPageProps {
   bookmarks: Bookmark[];
@@ -560,6 +560,11 @@ export function MountDirectoriesPage({ bookmarks, showFolderItemCounts, onRefres
 
   const query = searchQuery.trim().toLowerCase();
   const sftpMounts = getSftpMounts();
+  const sftpRootIndex = navPath.value.findIndex(page => page.startsWith("sftp:"));
+  const sftpRootRoute = navPath.value[sftpRootIndex];
+  const activeSftpMount = sftpRootRoute ? sftpMounts.find(mount => `sftp:${mount.id}` === sftpRootRoute) : undefined;
+  const sftpRevision = activeSftpMount?.connectionRevision ?? activeSftpMount?.id;
+  const sftpSession = useSftpSession(activeSftpMount?.hostKey, activeSftpMount?.tailscaleConnectionId, sftpRevision);
   const visibleSftpMounts = sftpMounts.filter(mount => !query || `${mount.name} ${mount.host} ${mount.root}`.toLowerCase().includes(query));
   const openSftpMount = (mount: SftpMount) => navPath.setValue([...navPath.value, "sftp:" + mount.id]);
   const editSftpMount = (mount?: SftpMount) => Navigation.present({
@@ -667,10 +672,14 @@ export function MountDirectoriesPage({ bookmarks, showFolderItemCounts, onRefres
     navigationDestination: (
       <NavigationDestination>
         {(page) => {
-          if (page.startsWith("sftp:")) {
-            const mount = sftpMounts.find(item => item.id === page.slice(5));
+          if (page.startsWith("sftp:") || page.startsWith(sftpDirectoryRoutePrefix)) {
+            const route = page.startsWith(sftpDirectoryRoutePrefix) ? page : undefined;
+            const mount = activeSftpMount;
             return mount ? (
-              <SftpDirectoryView key={mount.connectionRevision ?? mount.id} target={mount} mount={mount} grid={layoutMode === "grid"} marqueeEnabled={settings?.gridFileNameMarquee} isFocused={isFocused} />
+              <SftpFolderPage key={sftpRevision + page} target={mount} mount={mount}
+                session={sftpSession} navPath={navPath} basePath={navPath.value.slice(0, sftpRootIndex + 1)}
+                route={route} requested={route ? route.slice(sftpDirectoryRoutePrefix.length) : mount.root}
+                grid={layoutMode === "grid"} marqueeEnabled={settings?.gridFileNameMarquee} isFocused={isFocused} />
             ) : <Text>此目录已取消挂载</Text>;
           }
           if (page.startsWith("browser:")) {

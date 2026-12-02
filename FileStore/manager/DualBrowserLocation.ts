@@ -22,9 +22,13 @@ export function savePaneLocation(side: Pane, update: PaneLocation): void {
 }
 
 export function restoreLocalRoutes(root: string, directory?: string): string[] {
+  return restoreDirectoryPaths(root, directory).map(path => "browser:" + path)
+}
+
+export function restoreDirectoryPaths(root: string, directory?: string): string[] {
   const prefix = root.endsWith("/") ? root : root + "/"
   if (!directory?.startsWith(prefix)) return []
   const parts = directory.slice(prefix.length).split("/")
   if (parts.some(part => !part || part === "." || part === "..")) return []
-  return parts.map((_, index) => "browser:" + prefix + parts.slice(0, index + 1).join("/"))
+  return parts.map((_, index) => prefix + parts.slice(0, index + 1).join("/"))
 }
