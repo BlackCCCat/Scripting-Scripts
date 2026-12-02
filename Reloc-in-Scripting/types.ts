@@ -4,7 +4,7 @@ export type MapDisplayStyle = "standard" | "satellite" | "hybrid";
 
 export type SessionMode = "probe" | "send";
 
-export type AppLanguage = "system" | "zh-Hans" | "en";
+export type AppLanguage = "system" | "zh-Hans" | "zh-Hant" | "en";
 
 export interface Coordinate {
   latitude: number;

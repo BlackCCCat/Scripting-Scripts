@@ -951,6 +951,7 @@ export function ConfigurationView(props: ConfigurationViewProps) {
           >
             <Text tag="system">{s.config.languageSystem}</Text>
             <Text tag="zh-Hans">简体中文</Text>
+            <Text tag="zh-Hant">繁體中文</Text>
             <Text tag="en">English</Text>
           </Picker>
 

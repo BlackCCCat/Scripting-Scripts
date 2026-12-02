@@ -40,7 +40,7 @@ export function loadSettings(): AppSettings {
       : "proxyApp";
   const rawLang: string | undefined = saved?.language;
   const language: AppSettings["language"] =
-    rawLang === "en" || rawLang === "zh-Hans" || rawLang === "system" ? rawLang : "system";
+    rawLang === "en" || rawLang === "zh-Hans" || rawLang === "zh-Hant" || rawLang === "system" ? rawLang : "system";
   return { ...DEFAULT_SETTINGS, ...(saved ?? {}), tunnelSource, language };
 }
 
