@@ -1,3 +1,5 @@
+
+import { t } from "./tr";
 /**
  * 生成运行 Apple 快捷指令的 URL Scheme；名称为空时返回 null。
  */
@@ -17,17 +19,17 @@ export async function launchShortcut(
   const trimmed = name.trim();
   const url = buildRunShortcutUrl(trimmed);
   if (!url) {
-    onToast("请先在「设置」中配置快捷指令名称");
+    onToast(t("请先在「设置」中配置快捷指令名称"));
     return false;
   }
   try {
     const ok = await Safari.openURL(url);
     if (!ok) {
-      onToast(`无法运行快捷指令：${trimmed}`);
+      onToast(t("无法运行快捷指令：{0}", trimmed));
     }
     return ok;
   } catch {
-    onToast(`启动快捷指令失败：${trimmed}`);
+    onToast(t("启动快捷指令失败：{0}", trimmed));
     return false;
   }
 }

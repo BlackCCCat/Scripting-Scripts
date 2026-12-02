@@ -18,7 +18,9 @@ import { debugLog, describeError } from "./debug";
 import { IAP2Link, IAP2LinkError } from "./iap2_link";
 import { IAP2Message, IAP2Parameter } from "./iap2_wire";
 import type { MFiSigner } from "./mfi_signer";
-import { CoordinateTransform, NMEAGenerator } from "./nmea";
+import { CoordinateTransform, NMEAGenerator, NMEATelemetrySynthesizer } from "./nmea";
+import { monotonicSeconds, type TrajectoryDriver, type TrajectoryProgress } from "./trajectory";
+import type { JoystickDriver, JoystickProgress } from "./joystick";
 import type { PairingRecord } from "./pairing";
 import { performRsdCheckinOnStream } from "./rsd_plist";
 import { PairVerifyRejected, RemotePairingClient, RpPairingSocket } from "./rppairing";
@@ -588,6 +590,13 @@ export class AccessoryLocationSession {
   private activeTunnel: VPNRSDTunnel | null = null;
   private activePairingStream: ByteStream | null = null;
   private activeRunPromise: Promise<void> | null = null;
+  // 轨迹 / 摇杆驱动（同步上游 v1.0.5–v1.0.7），在 NMEA 发送循环中按单调时间推进
+  private trajectoryDriver: TrajectoryDriver | null = null;
+  private joystickDriver: JoystickDriver | null = null;
+  private onTrajectoryProgress: ((p: TrajectoryProgress) => void) | null = null;
+  private onJoystickProgress: ((p: JoystickProgress) => void) | null = null;
+  private motionConfirmed = false;
+  private wakeRequested = false;
 
   constructor(
     initialLocation: TargetLocation,
@@ -636,6 +645,50 @@ export class AccessoryLocationSession {
     this.fallbackRealLocation = location ? { ...location } : null;
   }
 
+  /** 挂载轨迹驱动器（null 卸载）；切换为定格模式时传 null */
+  setTrajectoryDriver(driver: TrajectoryDriver | null, onProgress?: (p: TrajectoryProgress) => void): void {
+    this.trajectoryDriver = driver;
+    this.onTrajectoryProgress = driver ? onProgress ?? null : null;
+    if (driver) {
+      this.joystickDriver = null;
+      this.onJoystickProgress = null;
+      this.locationBox.set(driver.currentTargetLocation());
+      if (this.motionConfirmed) driver.releaseStartLock(monotonicSeconds());
+    }
+    this.wakeRequested = true;
+  }
+
+  /** 挂载摇杆驱动器（null 卸载） */
+  setJoystickDriver(driver: JoystickDriver | null, onProgress?: (p: JoystickProgress) => void): void {
+    this.joystickDriver = driver;
+    this.onJoystickProgress = driver ? onProgress ?? null : null;
+    if (driver) {
+      this.trajectoryDriver = null;
+      this.onTrajectoryProgress = null;
+      this.locationBox.set(driver.currentTargetLocation());
+      if (this.motionConfirmed) driver.releaseStartLock(monotonicSeconds());
+    }
+    this.wakeRequested = true;
+  }
+
+  get hasMotionDriver(): boolean {
+    return this.trajectoryDriver !== null || this.joystickDriver !== null;
+  }
+
+  /** 摇杆由静止转为推动时调用，下一轮循环立即发送 */
+  requestWake(): void {
+    this.wakeRequested = true;
+  }
+
+  private effectiveIntervalMs(configured: number): number {
+    const base = configured * 1000;
+    if (this.joystickDriver) {
+      return this.joystickDriver.isActivelyMoving() ? Math.min(base, 500) : Math.min(base, 1000);
+    }
+    if (this.trajectoryDriver) return Math.min(base, 1000);
+    return base;
+  }
+
   /**
    * 若 0xAA05 后迟迟未等到 0xFFFA，请求主动重置并快速重建一次 iAP2 链路清理卡住的 iap2d 状态（对齐上游 requestLinkReconnect）。
    */
@@ -655,6 +708,7 @@ export class AccessoryLocationSession {
     this.pendingKalmanReset = false;
     this.burstMotionPacketsRemaining = 0;
     this.pendingReconnectReason = null;
+    this.motionConfirmed = false;
     this.activeRunPromise = this.runLoop(options).finally(() => {
       this.activeRunPromise = null;
     });
@@ -957,6 +1011,8 @@ export class AccessoryLocationSession {
 
       let activeSentences = new Set<number>();
       const lastSent = new Map<number, number>();
+      // 拟真卫星遥测（同步上游 v1.0.7）
+      const telemetry = new NMEATelemetrySynthesizer();
       const minIntervalsMs = new Map<number, number>();
       let sawLocationStopped = false;
 
@@ -1008,11 +1064,19 @@ export class AccessoryLocationSession {
               const last = lastSent.get(id);
               const requiredMs = burstActive
                 ? 200
-                : Math.max(configuration.intervalSeconds * 1000, minIntervalsMs.get(id) ?? 250);
+                : Math.max(this.effectiveIntervalMs(configuration.intervalSeconds), minIntervalsMs.get(id) ?? 250);
               const candidate = last !== undefined ? last + requiredMs : now;
               if (candidate < nextDue) nextDue = candidate;
             }
             pollSliceMs = Math.min(pollSliceMs, Math.max(20, nextDue - now));
+            // 摇杆推动 / 新挂载驱动器：把等待窗口压到最短，让航向变化尽快生效
+            if (this.wakeRequested) {
+              this.wakeRequested = false;
+              pollSliceMs = 20;
+              lastSent.clear();
+            } else if (this.joystickDriver?.isActivelyMoving()) {
+              pollSliceMs = Math.min(pollSliceMs, 120);
+            }
           }
         }
         if (deadline !== null) {
@@ -1161,24 +1225,61 @@ export class AccessoryLocationSession {
               const last = lastSent.get(id);
               const requiredMs = burstActive
                 ? 200
-                : Math.max(configuration.intervalSeconds * 1000, minIntervalsMs.get(id) ?? 250);
+                : Math.max(this.effectiveIntervalMs(configuration.intervalSeconds), minIntervalsMs.get(id) ?? 250);
               return last === undefined || tickNow - last >= requiredMs;
             });
 
           if (due.length > 0) {
-            const baseTarget = this.locationBox.get();
-            let outgoingTarget = configuration.microJitterEnabled
-              ? CoordinateTransform.applyMicroJitter(baseTarget, 0.6)
-              : { ...baseTarget };
+            // 本移植无 CoreLocation isProducedByAccessory 回调：以首锁突发结束且已发出若干帧视为已锁定。
+            // 未锁定期间不加微漂移，避免 5 Hz 下产生不合物理的跳点（同步上游 v1.0.7）。
+            const confirmed = !burstActive && snapshot.packetsAcknowledged >= 5;
+            if (confirmed && !this.motionConfirmed) {
+              this.motionConfirmed = true;
+              const t = monotonicSeconds();
+              if (this.trajectoryDriver?.releaseStartLock(t)) this.emitEvent("trajectory_lock_released");
+              if (this.joystickDriver?.releaseStartLock(t)) this.emitEvent("joystick_lock_released");
+            }
+            const jitterOn = confirmed && Boolean(Boolean(configuration.microJitterEnabled));
+            let jittered: TargetLocation;
+            if (this.trajectoryDriver) {
+              const step = this.trajectoryDriver.advance(monotonicSeconds(), jitterOn);
+              jittered = step.location;
+              this.locationBox.set(step.location);
+              if (step.didTeleportLap) {
+                // 非闭合路线循环跳回起点：先发无效报文清掉 Kalman 惯性
+                const voidMap = NMEAGenerator.voidLocationSentences();
+                const voidOut = [...activeSentences]
+                  .sort((a, b) => a - b)
+                  .map((id) => voidMap[id])
+                  .filter((x): x is string => typeof x === "string");
+                if (voidOut.length > 0) {
+                  await link.send(NMEAGenerator.locationMessage(voidOut)).catch(() => undefined);
+                  await delay(40);
+                }
+              }
+              this.onTrajectoryProgress?.(step.progress);
+            } else if (this.joystickDriver) {
+              const step = this.joystickDriver.advance(monotonicSeconds(), jitterOn);
+              jittered = step.location;
+              this.locationBox.set(step.location);
+              this.onJoystickProgress?.(step.progress);
+            } else {
+              const baseTarget = this.locationBox.get();
+              jittered = jitterOn ? CoordinateTransform.applyMicroJitter(baseTarget, 0.6) : { ...baseTarget };
+            }
+            const frame = telemetry.synthesize(jittered, confirmed, Boolean(configuration.microJitterEnabled));
+            let outgoingTarget = frame.location;
             if (this.burstMotionPacketsRemaining > 0) {
               this.burstMotionPacketsRemaining -= 1;
-              if (outgoingTarget.speedKnots === 0) {
+              if (outgoingTarget.speedKnots < 0.4) {
                 outgoingTarget = { ...outgoingTarget, speedKnots: 0.4 };
               }
             }
             const sentenceMap = NMEAGenerator.locationSentences(outgoingTarget, new Date(), {
-              hdop: 0.5,
+              hdop: frame.hdop,
               fixQuality: 2,
+              satellites: frame.satellites,
+              geoidSeparation: frame.geoidSeparation,
             });
             const outgoing = due.map((id) => sentenceMap[id]).filter((s): s is string => typeof s === "string");
             const locMsg = NMEAGenerator.locationMessage(outgoing);

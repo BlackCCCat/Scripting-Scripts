@@ -112,12 +112,23 @@ export class IAP2Link {
 
     for (let attempt = 0; attempt < 3; attempt++) {
       await this.writePacket(syn);
-      const response = await this.readPacket(2000);
-      if (!response) continue;
-
-      if ((response.flags & synAckMask) !== synAckMask) {
-        throw new IAP2LinkError("protocol", "Expected SYN+ACK during iAP2 handshake");
+      // 同步上游 v1.0.7：在 2 秒窗口内忽略非 SYN+ACK 的残留包，收到 RST 立即报链路复位
+      const attemptDeadline = Date.now() + 2000;
+      let response: IAP2Packet | null = null;
+      while (true) {
+        const remaining = attemptDeadline - Date.now();
+        if (remaining <= 0) break;
+        const candidate = await this.readPacket(remaining);
+        if (!candidate) break;
+        if ((candidate.flags & IAP2LinkFlags.RST) !== 0) {
+          throw new IAP2LinkError("reset", "Peer reset the iAP2 link during handshake (RST)");
+        }
+        if ((candidate.flags & synAckMask) === synAckMask) {
+          response = candidate;
+          break;
+        }
       }
+      if (!response) continue;
       const payload = response.payload;
       if (response.acknowledgement !== this.sequence || payload.length < 13) {
         throw new IAP2LinkError("protocol", "Invalid handshake acknowledgement or parameters");
@@ -129,7 +140,7 @@ export class IAP2Link {
       const retryMs = (payload[4] << 8) | payload[5];
       const sessions = payload.subarray(10);
 
-      if (version !== 1 || window < 1 || maxSize < 10 || sessions.length % 3 !== 0) {
+      if (version !== 1 || window < 1 || maxSize < 11 || sessions.length % 3 !== 0) {
         throw new IAP2LinkError("protocol", "Unsupported peer iAP2 link parameters");
       }
 
