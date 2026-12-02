@@ -1,4 +1,6 @@
 import { Button, DisclosureGroup, Divider, HStack, Image, Label, List, Rectangle, Section, Text, VStack, useEffect, useRef, useState } from "scripting"
+import { currentLanguage, localizeMessage, t } from "../local/localization"
+import { useLanguage } from "./useLanguage"
 import { accounts, type Account } from "../local/store"
 import { listTasks, refreshBalance, type GrowthTask } from "../local/upstream"
 import { canAutoProcessTask, processTask, runTaskBatch, showInTodayTasks, type TaskRunEntry } from "../local/tasks"
@@ -11,6 +13,7 @@ type CreditChange = { uid: string; nickname: string; before: number; after: numb
 const formatCredit = (value: number) => value.toLocaleString("zh-CN", { maximumFractionDigits: 2 })
 
 export function TasksPage({ revision }: { revision: number }) {
+  useLanguage()
   const [rows, setRows] = useState<Row[]>([])
   const [extrasRevision, setExtrasRevision] = useState(0)
   const [scanNotes, setScanNotes] = useState<Record<string, string>>({})
@@ -110,68 +113,68 @@ export function TasksPage({ revision }: { revision: number }) {
     const selectableOwn = pendingOwn.filter(automatic)
     const claimableCount = selectableOwn.filter(row => row.claimable).length
     const parts = [
-      account.site === "cn" ? "国内版" : "国际版", `${ownAll.length} 项`, `${pendingOwn.length} 项未领取`,
-      ...(claimableCount ? [`${claimableCount} 项可领奖`] : []),
-      ...(account.site !== "cn" && pendingOwn.length ? ["国际区仅查看"] : []),
+      account.site === "cn" ? t("国内版") : t("国际版"), t`${ownAll.length} 项`, t`${pendingOwn.length} 项未领取`,
+      ...(claimableCount ? [t`${claimableCount} 项可领奖`] : []),
+      ...(account.site !== "cn" && pendingOwn.length ? [t("国际区仅查看")] : []),
     ]
     return { account, tasks: ownAll, summary: parts.join(" · "), note: scanNotes[account.uid] }
   })
-  return <List navigationTitle="任务" navigationBarTitleDisplayMode="large" background={<PageBackdrop />}
+  return <List navigationTitle={t("任务")} navigationBarTitleDisplayMode="large" background={<PageBackdrop />}
     listStyle="insetGroup" scrollContentBackground="hidden" contentMargins={pageMargins}
     safeAreaInset={{ bottom: { spacing: 0, content: <HStack padding={{ horizontal: 18, top: 4, bottom: 12 }}>
       <Button buttonStyle={glass ? "glassProminent" : primaryButton} tint={barFill} controlSize="large"
         disabled={busy} action={() => void runAll()}>
-        <Label title={activeSince ? "正在执行…" : "一键执行任务"} systemImage="play.fill" frame={{ maxWidth: "infinity" }} />
+        <Label title={activeSince ? t("正在执行…") : t("一键执行任务")} systemImage="play.fill" frame={{ maxWidth: "infinity" }} />
       </Button>
     </HStack> } }}
-    toolbar={{ topBarTrailing: <Button title="刷新" systemImage="arrow.clockwise" disabled={busy} action={() => void scan()} /> }}>
+    toolbar={{ topBarTrailing: <Button title={t("刷新")} systemImage="arrow.clockwise" disabled={busy} action={() => void scan()} /> }}>
     <Section>
       <VStack listRowInsets={0} listRowSeparator="hidden" listRowBackground={<Rectangle fill="clear" />}>
         <Panel hero>
           <HStack alignment="top" spacing={10}>
-            <Metric label="未领取" value={String(pending.length)} valueFirst />
+            <Metric label={t("未领取")} value={String(pending.length)} valueFirst />
             <Divider frame={{ height: 38 }} />
-            <Metric label="可执行" value={String(runnable.length)} valueFirst />
+            <Metric label={t("可执行")} value={String(runnable.length)} valueFirst />
             <Divider frame={{ height: 38 }} />
-            <Metric label="可领奖" value={String(runnable.filter(task => task.claimable).length)} valueFirst />
+            <Metric label={t("可领奖")} value={String(runnable.filter(task => task.claimable).length)} valueFirst />
           </HStack>
           <Divider />
-          <Hint>跳过需手动完成的任务。首只 Buddy 会同意领养协议；GLM-5.2 对话可能消耗额度。</Hint>
-          {activeSince !== null && <Hint>{`开始于 ${new Date(activeSince).toLocaleTimeString("zh-CN")}`}</Hint>}
-          {busy && <Busy text={activeSince ? "正在执行任务…" : "正在读取任务…"} />}
+          <Hint>{t("跳过需手动完成的任务。首只 Buddy 会同意领养协议；GLM-5.2 对话可能消耗额度。")}</Hint>
+          {activeSince !== null && <Hint>{t`开始于 ${new Date(activeSince).toLocaleTimeString(currentLanguage())}`}</Hint>}
+          {busy && <Busy text={activeSince ? t("正在执行任务…") : t("正在读取任务…")} />}
           {!!error && <Failure error={error} />}
         </Panel>
       </VStack>
     </Section>
-    {hasRun && <Section title="本轮结果">
-      <Hint>{`${doneCount} 项已处理 · ${pendingCount} 项待上游确认 · ${failedCount} 项失败 · ${skipped.length} 项跳过`}</Hint>
-      {creditChanges.map(item => <Hint key={item.uid}>{`${item.nickname} · 积分 ${formatCredit(item.before)} → ${formatCredit(item.after)}（执行期间净变化 ${item.after > item.before ? "+" : ""}${formatCredit(item.after - item.before)}）`}</Hint>)}
-      {!busy && !runEntries.length && !error && <Hint>本轮没有待执行的任务。</Hint>}
+    {hasRun && <Section title={t("本轮结果")}>
+      <Hint>{t`${doneCount} 项已处理 · ${pendingCount} 项待上游确认 · ${failedCount} 项失败 · ${skipped.length} 项跳过`}</Hint>
+      {creditChanges.map(item => <Hint key={item.uid}>{t`${item.nickname} · 积分 ${formatCredit(item.before)} → ${formatCredit(item.after)}（执行期间净变化 ${item.after > item.before ? "+" : ""}${formatCredit(item.after - item.before)}）`}</Hint>)}
+      {!busy && !runEntries.length && !error && <Hint>{t("本轮没有待执行的任务。")}</Hint>}
       {runEntries.filter(entry => entry.status !== "skipped").map((entry, index) => <HStack key={`${entry.uid}:${entry.code}:${index}`} spacing={8}>
         <Image systemName={entry.status === "done" ? "checkmark.circle.fill" : entry.status === "failed" ? "xmark.circle.fill" : "clock.fill"}
           foregroundStyle={entry.status === "done" ? "systemGreen" : entry.status === "failed" ? "systemRed" : "systemOrange"} />
-        <VStack alignment="leading" spacing={2}><Text>{`${entry.nickname} · ${entry.title}`}</Text><Hint>{entry.message}</Hint></VStack>
+        <VStack alignment="leading" spacing={2}><Text>{`${entry.nickname} · ${localizeMessage(entry.title)}`}</Text><Hint>{localizeMessage(entry.message)}</Hint></VStack>
       </HStack>)}
-      {!!skipped.length && <DisclosureGroup title={`已跳过 · ${skipped.length} 项`}>
+      {!!skipped.length && <DisclosureGroup title={t`已跳过 · ${skipped.length} 项`}>
         {skipped.map((entry, index) => <VStack key={`${entry.uid}:${entry.code}:${index}`} alignment="leading" spacing={2}>
-          <Text>{`${entry.nickname} · ${entry.title}`}</Text><Hint>{`${entry.code ? `${entry.code} · ` : ""}${entry.message}`}</Hint>
+          <Text>{`${entry.nickname} · ${localizeMessage(entry.title)}`}</Text><Hint>{`${entry.code ? `${entry.code} · ` : ""}${localizeMessage(entry.message)}`}</Hint>
         </VStack>)}
       </DisclosureGroup>}
     </Section>}
-    <Section title="账号任务" listSectionSeparator={hideTopSeparator}>
-      {!accountStates.length && <Hint>还没有账号</Hint>}
+    <Section title={t("账号任务")} listSectionSeparator={hideTopSeparator}>
+      {!accountStates.length && <Hint>{t("还没有账号")}</Hint>}
       {accountStates.map(({ account, tasks, summary, note }, index) => <DisclosureGroup key={account.uid}
         label={<HStack spacing={10} padding={{ vertical: 3 }}>
           <SymbolTile symbol={account.site === "cn" ? "person.crop.circle" : "globe"} />
           <VStack alignment="leading" spacing={3}>
             <Text font="headline">{account.nickname || account.uid}</Text>
-            <Hint>{busy && !rows.length ? "正在读取任务…" : summary}</Hint>
+            <Hint>{busy && !rows.length ? t("正在读取任务…") : summary}</Hint>
           </VStack>
         </HStack>}
         listRowSeparator={index === 0 ? hideTopSeparator : "visible"}
         isExpanded={expandedAccounts.includes(account.uid)}
         onChanged={value => setExpandedAccounts(current => value ? [...current, account.uid] : current.filter(uid => uid !== account.uid))}>
-        {!!note && <Hint>{note}</Hint>}
+        {!!note && <Hint>{localizeMessage(note)}</Hint>}
         <AccountTaskDashboard uid={account.uid} tasks={tasks}
           canWrite={account.site === "cn" && !account.enterpriseId} busy={busy} refreshKey={extrasRevision}
           active={expandedAccounts.includes(account.uid)} />
@@ -181,6 +184,7 @@ export function TasksPage({ revision }: { revision: number }) {
 }
 
 export function AccountTasksPage({ account }: { account: Account }) {
+  useLanguage()
   const [tasks, setTasks] = useState<GrowthTask[]>([])
   const [loaded, setLoaded] = useState(false)
   const [extrasRevision, setExtrasRevision] = useState(0)
@@ -209,13 +213,13 @@ export function AccountTasksPage({ account }: { account: Account }) {
   }
   const pendingTasks = tasks.filter(task => !task.claimed)
   const availableTasks = pendingTasks.filter(task => canAutoProcessTask(task, account.site === "cn" && !account.enterpriseId))
-  return <List navigationTitle={`${account.nickname}的任务`} toolbar={{ topBarTrailing: <Button title="刷新" systemImage="arrow.clockwise" disabled={busy} action={() => void refresh()} /> }}>
-    {busy && <Busy />}{!!result && <Text>{result}</Text>}{!!error && <Failure error={error} retry={() => void refresh()} />}
-    {!!warning && <Hint>{warning}</Hint>}
-    {account.site !== "cn" && <Hint>国际区任务当前只支持查询；接受、推进和领奖需在官方客户端操作。</Hint>}
-    {loaded && <Section title="任务明细">
-      <Hint>{`${tasks.length} 项成长/小程序任务 · ${pendingTasks.length} 项未领取 · ${availableTasks.length} 项可自动执行`}</Hint>
-      <Hint>完整清单按来源折叠展示；已领取任务也可展开查看。活动任务和连登日历按账号单独读取。</Hint>
+  return <List navigationTitle={t`${account.nickname}的任务`} toolbar={{ topBarTrailing: <Button title={t("刷新")} systemImage="arrow.clockwise" disabled={busy} action={() => void refresh()} /> }}>
+    {busy && <Busy />}{!!result && <Text>{localizeMessage(result)}</Text>}{!!error && <Failure error={error} retry={() => void refresh()} />}
+    {!!warning && <Hint>{localizeMessage(warning)}</Hint>}
+    {account.site !== "cn" && <Hint>{t("国际区任务当前只支持查询；接受、推进和领奖需在官方客户端操作。")}</Hint>}
+    {loaded && <Section title={t("任务明细")}>
+      <Hint>{t`${tasks.length} 项成长/小程序任务 · ${pendingTasks.length} 项未领取 · ${availableTasks.length} 项可自动执行`}</Hint>
+      <Hint>{t("完整清单按来源折叠展示；已领取任务也可展开查看。活动任务和连登日历按账号单独读取。")}</Hint>
       <AccountTaskDashboard uid={account.uid} tasks={tasks} canWrite={account.site === "cn" && !account.enterpriseId}
         busy={busy} onAction={task => void action(task)} refreshKey={extrasRevision} />
     </Section>}

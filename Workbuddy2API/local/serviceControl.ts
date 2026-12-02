@@ -1,5 +1,7 @@
+import type { Language } from "./localization"
+
 export const SERVICE_ACTIVITY_NAME = "WorkBuddy2APIService"
-export type ServiceActivityState = { runId: string; port: number; lan: boolean; keptAlive: boolean }
+export type ServiceActivityState = { runId: string; port: number; lan: boolean; keptAlive: boolean; language?: Language }
 export type ServiceActivityRef = { activityId: string; state: ServiceActivityState }
 
 const ACTIVITY_KEY = "wb2api.local.service-activity-control"

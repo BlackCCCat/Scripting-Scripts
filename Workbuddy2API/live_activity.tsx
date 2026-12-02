@@ -1,17 +1,19 @@
 import { Button, HStack, Image, LiveActivity, LiveActivityUI, LiveActivityUIExpandedBottom, Rectangle, Spacer, Text, VStack, type LiveActivityUIBuilder } from "scripting"
 import { StopServiceIntent } from "./app_intents"
 import { SERVICE_ACTIVITY_NAME, type ServiceActivityState } from "./local/serviceControl"
+import { currentLanguage, translatorFor } from "./local/localization"
 
 export { SERVICE_ACTIVITY_NAME, type ServiceActivityState } from "./local/serviceControl"
 
 function ServiceCard(state: ServiceActivityState) {
+  const t = translatorFor(state.language ?? currentLanguage())
   const color = state.keptAlive ? "systemGreen" : "systemOrange"
   return <VStack alignment="leading" spacing={10} frame={{ maxWidth: "infinity" }}>
     <HStack spacing={10}>
       <Image systemName="server.rack" foregroundStyle={color} font="title3" />
       <VStack alignment="leading" spacing={2}>
         <Text font="subheadline" fontWeight="semibold" foregroundStyle="label" lineLimit={1}>
-          {state.keptAlive ? "HTTP API 运行中" : "HTTP API 前台运行"}
+          {state.keptAlive ? t("HTTP API 运行中") : t("HTTP API 前台运行")}
         </Text>
         <Text font="caption" foregroundStyle="secondaryLabel">WorkBuddy2API</Text>
       </VStack>
@@ -20,11 +22,11 @@ function ServiceCard(state: ServiceActivityState) {
     </HStack>
     <Rectangle fill="separator" frame={{ maxWidth: "infinity", height: 0.5 }} />
     <HStack spacing={8}>
-      <Text font="caption" foregroundStyle="secondaryLabel">{state.lan ? "局域网访问" : "仅本机访问"}</Text>
+      <Text font="caption" foregroundStyle="secondaryLabel">{state.lan ? t("局域网访问") : t("仅本机访问")}</Text>
       <Spacer minLength={8} />
-      <Text font="caption" foregroundStyle="secondaryLabel">{state.keptAlive ? "后台保活中" : "后台保活不可用"}</Text>
+      <Text font="caption" foregroundStyle="secondaryLabel">{state.keptAlive ? t("后台保活中") : t("后台保活不可用")}</Text>
     </HStack>
-    <Button title="停止 HTTP API" systemImage="stop.fill" intent={StopServiceIntent({ runId: state.runId })}
+    <Button title={t("停止 HTTP API")} systemImage="stop.fill" intent={StopServiceIntent({ runId: state.runId })}
       buttonStyle="bordered" tint="systemRed" frame={{ maxWidth: "infinity" }} />
   </VStack>
 }

@@ -1,4 +1,6 @@
 import { Button, Circle, HStack, Image, ProgressView, Rectangle, Text, VStack, gradient, type Color, type DynamicShapeStyle, type VStackProps } from "scripting"
+import { localizedAlert, localizeMessage, t } from "../local/localization"
+import { useLanguage } from "./useLanguage"
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
 export const glass = Number.parseInt(Device.systemVersion, 10) >= 26
@@ -52,8 +54,11 @@ export function StatusDot({ color }: { color: Color | DynamicShapeStyle }) {
 }
 
 export function Hint({ children }: { children: string }) { return <Text font="footnote" foregroundStyle="secondaryLabel">{children}</Text> }
-export function Busy({ text = "正在加载…" }: { text?: string }) { return <HStack spacing={8}><ProgressView /><Hint>{text}</Hint></HStack> }
+export function Busy({ text = t("正在加载…") }: { text?: string }) {
+  useLanguage()
+  return <HStack spacing={8}><ProgressView /><Hint>{text}</Hint></HStack> }
 export function Failure({ error, retry }: { error: string; retry?: () => void }) {
-  return <VStack alignment="leading" spacing={8}><Text foregroundStyle="systemRed">{error}</Text>{retry && <Button title="重试" systemImage="arrow.clockwise" action={retry} />}</VStack>
+  useLanguage()
+  return <VStack alignment="leading" spacing={8}><Text foregroundStyle="systemRed">{localizeMessage(error)}</Text>{retry && <Button title={t("重试")} systemImage="arrow.clockwise" action={retry} />}</VStack>
 }
-export async function alertError(error: unknown) { await Dialog.alert({ message: message(error) }) }
+export async function alertError(error: unknown) { await localizedAlert({ message: message(error) }) }

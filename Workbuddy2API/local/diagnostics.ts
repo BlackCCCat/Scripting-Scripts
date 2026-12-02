@@ -1,3 +1,5 @@
+import { currentLanguage, localizeMessage, translatorFor, type Language } from "./localization"
+
 export type DiagnosticFields = Record<string, string | number | boolean>
 export type DiagnosticEvent = { at: number; stage: string; fields?: DiagnosticFields }
 export type DiagnosticRequest = {
@@ -73,27 +75,54 @@ const fieldNames: Record<string, string> = {
   method: "方法", path: "路径", model: "模型", port: "端口", lan: "局域网监听", enabled: "日志开启", summary: "结论",
 }
 
-export const diagnosticOutcomeName = (value?: string) => ({ ok: "成功", error: "失败", closed: "连接关闭", untracked: "记录已暂停" } as Record<string, string>)[value ?? ""] ?? "进行中"
-export const diagnosticStageName = (stage: string) => diagnosticStageNames[stage] ?? stage
-export function diagnosticFieldsText(fields?: DiagnosticFields): string {
-  return fields ? Object.entries(fields).map(([key, value]) => `${fieldNames[key] ?? key}=${typeof value === "boolean" ? value ? "是" : "否" : value}`).join(" · ") : ""
+export const diagnosticOutcomeName = (value?: string, language = currentLanguage()) =>
+  translatorFor(language)(({ ok: "成功", error: "失败", closed: "连接关闭", untracked: "记录已暂停" } as Record<string, string>)[value ?? ""] ?? "进行中")
+export const diagnosticStageName = (stage: string, language = currentLanguage()) =>
+  translatorFor(language)(diagnosticStageNames[stage] ?? stage)
+const translatedValues = new Set(["site", "phase", "message", "summary", "path", "model", "outcome"])
+const fieldKeys = new Map(Object.entries(fieldNames).map(([key, label]) => [label, key]))
+
+function diagnosticFieldValue(key: string, value: string, language: Language): string {
+  if (key === "account" && value === "已删除账号") return localizeMessage(value, language)
+  if (!translatedValues.has(key)) return value
+  if (key === "summary") {
+    const parts = /^(.*?)(（中断前：.*）)$/.exec(value)
+    const summary = parts?.[1] ?? value
+    const colon = summary.indexOf("：")
+    const label = colon < 0 ? summary : summary.slice(0, colon)
+    const reason = colon < 0 ? "" : "：" + localizeMessage(summary.slice(colon + 1), language)
+    return localizeMessage(label, language) + reason + localizeMessage(parts?.[2] ?? "", language)
+  }
+  return localizeMessage(value, language)
 }
-export function diagnosticFailure(request: DiagnosticRequest): string {
+
+export function diagnosticFieldsText(fields?: DiagnosticFields, language = currentLanguage()): string {
+  const t = translatorFor(language)
+  return fields ? Object.entries(fields).map(([key, value]) => {
+    const display = typeof value === "boolean" ? t(value ? "是" : "否")
+      : typeof value === "string" ? diagnosticFieldValue(key, value, language) : value
+    return `${t(fieldNames[key] ?? key)}=${display}`
+  }).join(" · ") : ""
+}
+export function diagnosticFailure(request: DiagnosticRequest, language: Language = currentLanguage()): string {
   if (request.outcome !== "error" && request.outcome !== "closed") return ""
+  const t = translatorFor(language)
   const interrupted = request.events.findLast(item => item.stage === "upstream.interrupted")?.fields
-  const progress = interrupted ? `（中断前：思考 ${interrupted.reasoningChars ?? 0} 字符，回答 ${interrupted.answerChars ?? 0} 字符，接收 ${interrupted.bytesRead ?? 0} 字节）` : ""
+  const progress = interrupted ? t`（中断前：思考 ${interrupted.reasoningChars ?? 0} 字符，回答 ${interrupted.answerChars ?? 0} 字符，接收 ${interrupted.bytesRead ?? 0} 字节）` : ""
   const errors = request.events.filter(event => event.fields?.name || event.fields?.upstreamCode)
   const event = errors.findLast(item => item.stage !== "gateway.error" && item.stage !== "chat.attempt_failed") ?? errors.at(-1)
   if (event) {
     const fields = event.fields ?? {}
-    return `${diagnosticStageName(event.stage)}${fields.message ? `：${fields.message}` : fields.upstreamCode ? `：上游业务码 ${fields.upstreamCode}` : fields.status ? `：HTTP ${fields.status}` : `：${fields.name ?? "未知错误"}`}${progress}`
+    const reason = typeof fields.message === "string" && fields.message ? localizeMessage(fields.message, language)
+      : fields.upstreamCode ? t`上游业务码 ${fields.upstreamCode}` : fields.status ? `HTTP ${fields.status}` : fields.name ?? t("未知错误")
+    return `${diagnosticStageName(event.stage, language)}：${reason}${progress}`
   }
   const last = request.events.findLast(item => item.stage === "socket.idle_timeout" || item.stage === "socket.closed" || item.stage === "client.aborted" || item.stage === "service.stopped")
-  return `${last ? diagnosticStageName(last.stage) : request.status ? `HTTP ${request.status}` : "未记录具体原因"}${progress}`
+  return `${last ? diagnosticStageName(last.stage, language) : request.status ? `HTTP ${request.status}` : t("未记录具体原因")}${progress}`
 }
 
 function logLine(at: number, id: string, stage: string, fields?: DiagnosticFields): string {
-  const detail = diagnosticFieldsText(fields)
+  const detail = diagnosticFieldsText(fields, "zh-Hans")
   return `${diagnosticLocalTime(at)}  [${id}]  ${stage}${detail ? `  |  ${detail}` : ""}\n`
 }
 
@@ -121,20 +150,37 @@ function formatEntry(entry: Record<string, unknown>): string {
   switch (entry.kind) {
     case "run.started": return logLine(at, id, "HTTP 服务启动", { port: Number(entry.port), lan: entry.lan === true, enabled: entry.enabled === true })
     case "run.ended": return logLine(at, id, "HTTP 服务关闭")
-    case "server.error": return logLine(at, id, diagnosticStageName(String(entry.stage ?? "server.error")), entry.fields as DiagnosticFields | undefined)
+    case "server.error": return logLine(at, id, diagnosticStageName(String(entry.stage ?? "server.error"), "zh-Hans"), entry.fields as DiagnosticFields | undefined)
     case "run.cleared": return logLine(at, id, "日志已手动清理", { port: Number(entry.port), lan: entry.lan === true })
     case "logging.enabled": return logLine(at, id, "已开启日志记录")
     case "logging.disabled": return logLine(at, id, "已关闭日志记录")
     case "request.started": return logLine(at, id, "客户端已连接")
     case "request.meta": return logLine(at, id, "请求信息", Object.fromEntries(["method", "path", "model", "stream"].filter(key => entry[key] !== undefined).map(key => [key, entry[key]])) as DiagnosticFields)
-    case "request.event": return logLine(at, id, diagnosticStageName(String(entry.stage)), fields)
-    case "request.finished": return logLine(at, id, `请求${diagnosticOutcomeName(String(entry.outcome))}`, {
+    case "request.event": return logLine(at, id, diagnosticStageName(String(entry.stage), "zh-Hans"), fields)
+    case "request.finished": return logLine(at, id, `请求${diagnosticOutcomeName(String(entry.outcome), "zh-Hans")}`, {
       ...(entry.status !== undefined ? { status: Number(entry.status) } : {}),
       ...(typeof entry.durationMs === "number" ? { durationMs: entry.durationMs } : {}),
       ...(typeof entry.summary === "string" ? { summary: entry.summary } : {}),
     })
     default: return ""
   }
+}
+
+// The saved text stays stable across language changes. Translate only its known display fields.
+export function diagnosticDisplayLine(line: string): string {
+  if (currentLanguage() !== "zh-Hant") return line
+  const parts = /^(.*?  \[)([^\]]+)(\]  )([^|]*?)(?:  \|  (.*))?$/.exec(line)
+  if (!parts) return line
+  const [, prefix, id, separator, stage, fields] = parts
+  const detail = fields?.split(" · ").map(field => {
+    const position = field.indexOf("=")
+    if (position < 0) return field
+    const label = field.slice(0, position)
+    const value = field.slice(position + 1)
+    const key = fieldKeys.get(label)
+    return key ? `${localizeMessage(label)}=${value === "是" || value === "否" ? localizeMessage(value) : diagnosticFieldValue(key, value, "zh-Hant")}` : field
+  }).join(" · ")
+  return `${prefix}${id === "服务" ? localizeMessage(id) : id}${separator}${localizeMessage(stage)}${detail ? `  |  ${detail}` : ""}`
 }
 
 function appendFile(entry: Record<string, unknown>, force = false) {
@@ -347,7 +393,7 @@ export class DiagnosticTrace {
     if (status !== undefined) request.status = status
     this.mark("http.finish", { outcome, durationMs: Date.now() - request.at, ...(status !== undefined ? { status } : {}) })
     appendFile({ kind: "request.finished", id: this.id, at: Date.now(), outcome, durationMs: Date.now() - request.at,
-      ...(status !== undefined ? { status } : {}), ...(outcome !== "ok" ? { summary: diagnosticFailure(request) } : {}) })
+      ...(status !== undefined ? { status } : {}), ...(outcome !== "ok" ? { summary: diagnosticFailure(request, "zh-Hans") } : {}) })
   }
 }
 

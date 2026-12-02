@@ -6,6 +6,7 @@ import { clearPendingStop, pendingStopId } from "./serviceControl"
 import { HttpReply, RawHttpServer, type HttpInput } from "./rawHttp"
 import { beginDiagnosticRun, endDiagnosticRun } from "./diagnostics"
 import { startServiceKeepAlive, stopServiceKeepAlive } from "./serviceKeepAlive"
+import { currentLanguage } from "./localization"
 
 const LAN = "wb2api.local.lan"
 let server: RawHttpServer | null = null
@@ -54,7 +55,9 @@ export function gatewayState() {
 
 export function currentServiceRunId(): string | null { return server?.running ? runId : null }
 
-const serviceActivityState = (active: boolean) => ({ runId: runId ?? "", port: server?.port ?? listenPort(), lan: lanEnabled(), keptAlive: active })
+const serviceActivityState = (active: boolean) => ({
+  runId: runId ?? "", port: server?.port ?? listenPort(), lan: lanEnabled(), keptAlive: active, language: currentLanguage(),
+})
 
 export async function changeGatewayKeepAliveMode(mode: ServiceKeepAliveMode): Promise<void> {
   if (mode === serviceKeepAliveMode()) return
@@ -64,9 +67,9 @@ export async function changeGatewayKeepAliveMode(mode: ServiceKeepAliveMode): Pr
   else notify()
 }
 
-async function refreshBackgroundService(): Promise<void> {
+async function refreshBackgroundService(update = updateBackgroundService): Promise<void> {
   if (refreshingBackground) return refreshingBackground
-  const action = updateBackgroundService()
+  const action = update()
   refreshingBackground = action
   try { await action } finally { refreshingBackground = null }
 }
@@ -81,6 +84,15 @@ async function updateBackgroundService(): Promise<void> {
     keptAlive = false
     backgroundIssue = error instanceof Error ? error.message : String(error)
   }
+  await updateServiceActivity()
+}
+
+export async function refreshServiceActivityLanguage(): Promise<void> {
+  if (refreshingBackground) await refreshingBackground
+  if (server?.running && !stopping) await refreshBackgroundService(updateServiceActivity)
+}
+
+async function updateServiceActivity(): Promise<void> {
   try {
     activityActive = await showServiceActivity(serviceActivityState(keptAlive))
     activityIssue = activityActive || !keptAlive ? "" : "系统未允许显示或活动已被移除"

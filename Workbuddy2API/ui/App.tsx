@@ -1,5 +1,8 @@
 import { NavigationStack, Script, Tab, TabView, useEffect, useState } from "scripting"
+import { refreshLanguage, t } from "../local/localization"
+import { useLanguage } from "./useLanguage"
 import { accounts, credentialSyncEnabled, readableSyncedAccounts, reconcileSyncedCredentials, restoreSyncedAccounts } from "../local/store"
+import { refreshServiceActivityLanguage } from "../local/gateway"
 import { refreshBalance } from "../local/upstream"
 import { OverviewPage } from "./Overview"
 import { AccountsPage } from "./Accounts"
@@ -10,6 +13,7 @@ import { useReleaseNotes } from "./ReleaseNotes"
 import { accent } from "./Shared"
 
 export function App() {
+  useLanguage()
   const [revision, setRevision] = useState(0)
   const [dataRevision, setDataRevision] = useState(0)
   const releaseNotes = useReleaseNotes()
@@ -42,15 +46,19 @@ export function App() {
         if (added) void refreshBalances()
       } catch (error) { console.warn("iCloud 账号恢复失败", error) }
     }, 30_000)
-    const removeResume = Script.onResume(() => { setDataRevision(value => value + 1); void refreshBalances() })
+    const removeResume = Script.onResume(() => {
+      if (refreshLanguage()) void refreshServiceActivityLanguage().catch(error => console.warn(error))
+      setDataRevision(value => value + 1)
+      void refreshBalances()
+    })
     return () => { active = false; clearInterval(cloudTimer); removeResume() }
   }, [])
   const visibleRevision = revision + dataRevision
   return <TabView tint={accent} sheet={releaseNotes}>
-    <Tab title="概览" systemImage="speedometer" value={0}><NavigationStack><OverviewPage revision={visibleRevision} onChanged={changed} /></NavigationStack></Tab>
-    <Tab title="账号" systemImage="person.2.fill" value={1}><NavigationStack><AccountsPage revision={visibleRevision} onChanged={changed} /></NavigationStack></Tab>
-    <Tab title="任务" systemImage="checklist" value={2}><NavigationStack><TasksPage revision={revision} /></NavigationStack></Tab>
-    <Tab title="数据" systemImage="chart.bar.fill" value={3}><NavigationStack><DataPage revision={visibleRevision} /></NavigationStack></Tab>
-    <Tab title="更多" systemImage="ellipsis.circle.fill" value={4}><NavigationStack><MorePage onAccountsChanged={changed} /></NavigationStack></Tab>
+    <Tab title={t("概览")} systemImage="speedometer" value={0}><NavigationStack><OverviewPage revision={visibleRevision} onChanged={changed} /></NavigationStack></Tab>
+    <Tab title={t("账号")} systemImage="person.2.fill" value={1}><NavigationStack><AccountsPage revision={visibleRevision} onChanged={changed} /></NavigationStack></Tab>
+    <Tab title={t("任务")} systemImage="checklist" value={2}><NavigationStack><TasksPage revision={revision} /></NavigationStack></Tab>
+    <Tab title={t("数据")} systemImage="chart.bar.fill" value={3}><NavigationStack><DataPage revision={visibleRevision} /></NavigationStack></Tab>
+    <Tab title={t("更多")} systemImage="ellipsis.circle.fill" value={4}><NavigationStack><MorePage onAccountsChanged={changed} /></NavigationStack></Tab>
   </TabView>
 }

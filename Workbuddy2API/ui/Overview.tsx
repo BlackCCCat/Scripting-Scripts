@@ -1,4 +1,6 @@
 import { BarChart, Button, Chart, Divider, Gauge, HStack, ScrollView, Spacer, Text, Toggle, VStack, useEffect, useState, Script } from "scripting"
+import { currentLanguage, localizedAlert, localizeMessage, t } from "../local/localization"
+import { useLanguage } from "./useLanguage"
 import { accounts, checkinStatusNeedsRefresh, modelLocks, records, todayInChina, type Account } from "../local/store"
 import { checkin, refreshBalance, refreshCheckinStatus } from "../local/upstream"
 import { gatewayState, serviceAddress, startGateway, stopGateway, subscribeGateway } from "../local/gateway"
@@ -7,6 +9,7 @@ import { accent, alertError, barFill, glass, Hint, insetSurface, Metric, PageBac
 const compact = (value: number) => new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(value)
 
 export function OverviewPage({ revision, onChanged }: { revision: number; onChanged: () => void }) {
+  useLanguage()
   const [items, setItems] = useState<Account[]>(accounts)
   const [locks, setLocks] = useState(modelLocks)
   const [busy, setBusy] = useState(false)
@@ -48,16 +51,16 @@ export function OverviewPage({ revision, onChanged }: { revision: number; onChan
   const uncertain = pendingCheckins.filter(item => statusFailed.includes(item.uid)).length
   const checkinColor = eligible.length && checked === eligible.length ? "systemBlue"
     : !checking && !busy && !uncertain && pendingCheckins.length ? "systemGreen" : "systemRed"
-  const checkinStatus = !eligible.length ? "暂无可签到账号" : checking ? "正在确认签到…" : busy ? "正在签到…"
-    : checked === eligible.length ? "今日已签到"
-    : uncertain ? `${uncertain} 个状态待确认 · 轻点签到`
-    : pendingCheckins.length ? `今日 ${checked}/${eligible.length} 已签 · 轻点签到`
-    : "签到活动未开启"
+  const checkinStatus = !eligible.length ? t("暂无可签到账号") : checking ? t("正在确认签到…") : busy ? t("正在签到…")
+    : checked === eligible.length ? t("今日已签到")
+    : uncertain ? t`${uncertain} 个状态待确认 · 轻点签到`
+    : pendingCheckins.length ? t`今日 ${checked}/${eligible.length} 已签 · 轻点签到`
+    : t("签到活动未开启")
   const lockRows = [...new Map(locks.filter(lock => servingItems.some(item => item.uid === lock.uid)).map(lock => {
-    const site = servingItems.find(item => item.uid === lock.uid)?.site
-    return [`${site === "cn" ? "cn" : "global"}:${lock.model}`, { realm: site === "cn" ? "国内版" : "国际版", model: lock.model }]
+    const realm = servingItems.find(item => item.uid === lock.uid)?.site === "cn" ? "cn" : "global"
+    return [`${realm}:${lock.model}`, { realm, model: lock.model }]
   })).values()].map(row => {
-    const sameRealm = servingItems.filter(item => (item.site === "cn" ? "国内版" : "国际版") === row.realm)
+    const sameRealm = servingItems.filter(item => (item.site === "cn" ? "cn" : "global") === row.realm)
     const affected = locks.filter(lock => lock.model === row.model && sameRealm.some(item => item.uid === lock.uid)).sort((a, b) => a.until - b.until)
     return { ...row, total: sameRealm.length, locked: affected.length, until: affected[0].until, reason: affected[0].reason, estimated: affected[0].estimated }
   })
@@ -81,7 +84,7 @@ export function OverviewPage({ revision, onChanged }: { revision: number; onChan
       catch { failed++ }
     }
     setItems(accounts()); onChanged(); setBusy(false)
-    if (failed) await Dialog.alert({ message: `${failed} 个账号操作失败，可在账号详情查看并重试` })
+    if (failed) await localizedAlert({ message: `${failed} 个账号操作失败，可在账号详情查看并重试` })
   }
   function tapCheckin() {
     if (busy || checking || !pendingCheckins.length) return
@@ -102,11 +105,11 @@ export function OverviewPage({ revision, onChanged }: { revision: number; onChan
   async function copyServiceAddress() {
     try {
       await Pasteboard.setString(serviceAddress())
-      await Dialog.alert({ message: "已复制 HTTP API 地址" })
+      await localizedAlert({ message: "已复制 HTTP API 地址" })
     } catch (error) { await alertError(error) }
   }
-  return <ScrollView navigationTitle="概览" navigationBarTitleDisplayMode="large" background={<PageBackdrop />} contentMargins={pageMargins}
-    toolbar={{ topBarTrailing: <Button title="刷新" systemImage="arrow.clockwise" disabled={busy} action={() => void run("balance").catch(alertError)} /> }}>
+  return <ScrollView navigationTitle={t("概览")} navigationBarTitleDisplayMode="large" background={<PageBackdrop />} contentMargins={pageMargins}
+    toolbar={{ topBarTrailing: <Button title={t("刷新")} systemImage="arrow.clockwise" disabled={busy} action={() => void run("balance").catch(alertError)} /> }}>
     <VStack alignment="leading" spacing={14} padding={{ horizontal: 16 }}>
       <Panel hero>
         <HStack spacing={12}>
@@ -114,29 +117,29 @@ export function OverviewPage({ revision, onChanged }: { revision: number; onChan
             <Text font="title2" fontWeight="bold">HTTP API</Text>
             <HStack spacing={6}>
               <StatusDot color={service.running ? "systemGreen" : "systemGray"} />
-              <Hint>{serviceBusy ? "正在切换…" : service.running ? "运行中" : "已停止"}</Hint>
+              <Hint>{serviceBusy ? t("正在切换…") : service.running ? t("运行中") : t("已停止")}</Hint>
             </HStack>
           </VStack>
           <Spacer />
-          <Toggle title="HTTP API 服务" labelsHidden value={service.running} disabled={serviceBusy}
+          <Toggle title={t("HTTP API 服务")} labelsHidden value={service.running} disabled={serviceBusy}
             onChanged={value => void toggleService(value)} toggleStyle="switch" tint={accent} />
         </HStack>
         <HStack spacing={8} padding={{ leading: 12, trailing: 6, vertical: 2 }}
           background={{ style: insetSurface, shape: { type: "rect", cornerRadius: 12 } }}>
           <Text font="subheadline" fontDesign="monospaced" lineLimit={1} truncationMode="middle"
             frame={{ maxWidth: "infinity", alignment: "leading" }}>{serviceAddress()}</Text>
-          <Button title="复制服务地址" systemImage="doc.on.doc" labelStyle="iconOnly"
+          <Button title={t("复制服务地址")} systemImage="doc.on.doc" labelStyle="iconOnly"
             buttonStyle={glass ? "glass" : "bordered"} action={() => void copyServiceAddress()} />
         </HStack>
         <Divider />
         <Button buttonStyle="plain" action={tapCheckin}>
           <HStack spacing={14} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-            <Gauge value={available} max={Math.max(1, servingItems.length)} label={<Text>账号池健康</Text>}
+            <Gauge value={available} max={Math.max(1, servingItems.length)} label={<Text>{t("账号池健康")}</Text>}
               currentValueLabel={<Text monospacedDigit>{`${available}/${servingItems.length}`}</Text>}
               gaugeStyle="accessoryCircularCapacity" tint={accent} scaleEffect={1.2} frame={{ width: 72, height: 72 }} />
             <VStack alignment="leading" spacing={5}>
-              <Text font="headline">{items.length ? "账号池健康" : "等待添加账号"}</Text>
-              <Hint>{`${available} 个可用 · ${servingItems.length - available} 个需检查${disabled ? ` · ${disabled} 个已停用` : ""}`}</Hint>
+              <Text font="headline">{items.length ? t("账号池健康") : t("等待添加账号")}</Text>
+              <Hint>{t`${available} 个可用 · ${servingItems.length - available} 个需检查${disabled ? t` · ${disabled} 个已停用` : ""}`}</Hint>
               <HStack spacing={6}><StatusDot color={checkinColor} /><Hint>{checkinStatus}</Hint></HStack>
             </VStack>
           </HStack>
@@ -144,42 +147,42 @@ export function OverviewPage({ revision, onChanged }: { revision: number; onChan
       </Panel>
       <Panel>
         <HStack alignment="top" spacing={12}>
-          <Metric label="剩余积分" value={compact(credits)} />
+          <Metric label={t("剩余积分")} value={compact(credits)} />
           <Divider frame={{ height: 40 }} />
-          <Metric label="今日用量 · Token" value={compact(todayTokens)} />
+          <Metric label={t("今日用量 · Token")} value={compact(todayTokens)} />
         </HStack>
         <Divider />
         <HStack alignment="top" spacing={12}>
-          <Metric label="请求成功率" value={recent.length ? `${Math.round(successes / recent.length * 100)}%` : "—"} />
+          <Metric label={t("请求成功率")} value={recent.length ? `${Math.round(successes / recent.length * 100)}%` : "—"} />
           <Divider frame={{ height: 40 }} />
-          <Metric label="缓存命中" value={cacheTotal ? `${Math.round(cacheHit / cacheTotal * 100)}%` : "—"} />
+          <Metric label={t("缓存命中")} value={cacheTotal ? `${Math.round(cacheHit / cacheTotal * 100)}%` : "—"} />
         </HStack>
-        {lastUpdated > 0 && <Hint>{`余额更新于 ${new Date(lastUpdated).toLocaleString("zh-CN")}`}</Hint>}
-        {items.some(item => item.credits === -1) && <Hint>不限量企业账号未计入积分合计。</Hint>}
+        {lastUpdated > 0 && <Hint>{t`余额更新于 ${new Date(lastUpdated).toLocaleString(currentLanguage())}`}</Hint>}
+        {items.some(item => item.credits === -1) && <Hint>{t("不限量企业账号未计入积分合计。")}</Hint>}
       </Panel>
       <Panel>
         <VStack alignment="leading" spacing={3}>
-          <Text font="headline">每小时用量</Text>
-          <Hint>最近 24 小时 · 左右滑动查看</Hint>
+          <Text font="headline">{t("每小时用量")}</Text>
+          <Hint>{t("最近 24 小时 · 左右滑动查看")}</Hint>
         </VStack>
         {trend.some(item => item.value > 0) ? <Chart frame={{ height: 155 }} chartScrollableAxes="horizontal" chartXVisibleDomain={10 * 3600}
           chartScrollPositionX={trend[14].label} chartScrollTargetBehavior={{ matching: new DateComponents({ hour: 1 }) }}
           chartXAxis={{ values: { type: "strideDate", by: "hour", count: 2 }, valueLabel: { format: "time" } }}
-          chartYAxis={{ values: { type: "automatic", desiredCount: 3 } }}><BarChart marks={trend} /></Chart> : <Hint>暂无本机 Token 用量</Hint>}
+          chartYAxis={{ values: { type: "automatic", desiredCount: 3 } }}><BarChart marks={trend} /></Chart> : <Hint>{t("暂无本机 Token 用量")}</Hint>}
       </Panel>
       <Panel>
         <HStack spacing={10}>
           <SymbolTile symbol="lock" />
           <VStack alignment="leading" spacing={3}>
-            <Text font="headline">模型锁池</Text>
-            <Hint>{lockRows.length ? `${lockRows.length} 个模型分组暂时受限` : "当前无限流"}</Hint>
+            <Text font="headline">{t("模型锁池")}</Text>
+            <Hint>{lockRows.length ? t`${lockRows.length} 个模型分组暂时受限` : t("当前无限流")}</Hint>
           </VStack>
         </HStack>
         {lockRows.map(row => <VStack key={`${row.realm}:${row.model}`} alignment="leading" spacing={5} frame={{ maxWidth: "infinity", alignment: "leading" }}>
           <Divider />
-          <Text font="subheadline" fontWeight="medium">{`${row.model} · ${row.realm}`}</Text>
-          <Hint>{`${row.total - row.locked}/${row.total} 个账号未锁 · ${row.estimated ? "本机重试" : "上游重置"} ${new Date(row.until).toLocaleString("zh-CN")}`}</Hint>
-          {!!row.reason && <Hint>{row.reason}</Hint>}
+          <Text font="subheadline" fontWeight="medium">{`${row.model} · ${row.realm === "cn" ? t("国内版") : t("国际版")}`}</Text>
+          <Hint>{t`${row.total - row.locked}/${row.total} 个账号未锁 · ${row.estimated ? t("本机重试") : t("上游重置")} ${new Date(row.until).toLocaleString(currentLanguage())}`}</Hint>
+          {!!row.reason && <Hint>{localizeMessage(row.reason)}</Hint>}
         </VStack>)}
       </Panel>
     </VStack>

@@ -1,3 +1,4 @@
+import { localizedAlert, t } from "./local/localization"
 import { LiveActivity, Navigation, Script } from "scripting"
 import { currentServiceRunId, gatewayState, restoreGateway, stopGateway } from "./local/gateway"
 import { forgetEndedServiceActivity } from "./local/serviceActivity"
@@ -56,9 +57,9 @@ async function run() {
   try {
     try {
       const migration = migrateCredentialKeys()
-      if (migration.failed) await Dialog.alert({ title: "钥匙串迁移未完成", message: `${migration.failed} 条凭据未能迁移或清理，请检查 iCloud 钥匙串状态。` })
+      if (migration.failed) await localizedAlert({ title: t("钥匙串迁移未完成"), message: t`${migration.failed} 条凭据未能迁移或清理，请检查 iCloud 钥匙串状态。` })
     } catch (error) {
-      await Dialog.alert({ title: "钥匙串暂不可用", message: error instanceof Error ? error.message : String(error) })
+      await localizedAlert({ title: "钥匙串暂不可用", message: error instanceof Error ? error.message : String(error) })
     }
     Script.onResume(() => { void (async () => {
       if (await checkPendingStop()) return
