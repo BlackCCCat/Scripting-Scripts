@@ -17,7 +17,7 @@
    - **海拔自动匹配与调整**：地图选点、地址搜索或链接解析会自动匹配当地真实地形海拔；搜索框与坐标输入框支持直接填写 `纬度, 经度, 海拔`（例如 `37.334606, -122.009102, 52.4`）；轻点底部卡片中的海拔标签可随时手动修改；开启「自然微漂移」时会同步加入约 `±0.3m` 海拔浮动。
    - 当状态栏与底部卡片开始计数 `ACK` 时，说明 iOS 已订阅外设坐标流；随后请结合下方注意事项确认系统位置已完成切换。
 4. **双语切换与快捷设置**（「设备连接 → 04」）：
-   - 支持 **简体中文 / English** 双语切换（默认跟随系统），可在「应用语言 / Language」中即时切换，地名解析与灵动岛文案也会同步适配。
+   - 支持 **简体中文 / 繁體中文 / English** 切换（默认跟随系统），可在「应用语言 / Language」中即时切换，地名解析与灵动岛文案也会同步适配。
 
 ---
 
@@ -52,6 +52,7 @@
 
 ## 上游项目与致谢
 
+- **本版扩展**：在原作者 BlackCCCat 的 v1.3.0 基础上扩展（轨迹模拟 / 虚拟摇杆 / GPX / 快捷指令命令 / 收藏分组 / 防回弹规则 / 繁體中文 / 上游 v1.0.4–1.0.7 同步），贡献者：[orochislm10](https://github.com/orochislm10)。
 - **上游仓库**：[https://github.com/Reukix/Reloc](https://github.com/Reukix/Reloc)（作者：**Reukix**）
 - **开源协议**：依据上游仓库协议 **GNU Affero General Public License v3.0 (`AGPL-3.0-only`)** 开源。
 - **社区与参考致谢**：
@@ -64,11 +65,13 @@
 
 上游基线元数据统一维护在 [`UPSTREAM.json`](./UPSTREAM.json) 与 [`constants.ts`](./constants.ts)（`UPSTREAM_INFO`），后续跟随上游更新可直接对比变更：
 
-- **当前已同步版本**：`v1.0.3`
-- **基准 Commit**：[`4c82a1719100840e84411a34a89870b97d8cf291`](https://github.com/Reukix/Reloc/commit/4c82a1719100840e84411a34a89870b97d8cf291) (`2026-11-27T10:30:26Z`)
-- **对比链接**：https://github.com/Reukix/Reloc/compare/4c82a1719100840e84411a34a89870b97d8cf291...main
+- **当前已同步版本**：`v1.0.7`（协议与坐标部分，详见 `UPSTREAM.json` 的 `notPorted`）
+- **基准 Commit**：[`0c96a84209c8ab3b3b62ea28e77676d5539c9dd0`](https://github.com/Reukix/Reloc/commit/0c96a84209c8ab3b3b62ea28e77676d5539c9dd0) (`2026-11-30T07:40:53Z`)
+- **对比链接**：https://github.com/Reukix/Reloc/compare/0c96a84209c8ab3b3b62ea28e77676d5539c9dd0...main
 
-> 注：上游 `v1.0.3` 新增的独立免配对模式通过原生 ObjC `dlopen("/System/Library/PrivateFrameworks/CoreAccessories.framework/CoreAccessories")` 调用系统私有 `ACCTransportClient`，在 Scripting 沙箱内无对应原生桥接能力，因此本脚本保留「内置 RSD 隧道 / 外部代理回环 + 本机 Remote Pairing」连接路径与原有的 `BackgroundKeeper` 保活方式；其余海拔高度、双语国际化与会话稳定性改进已完整移植。
+> 注：上游 v1.0.3 起改用私有框架 CoreAccessories 实现免配对虚拟外设，Scripting 无法调用私有 API，本脚本继续使用本地 RSD 隧道与配对方案；上游已于 2026-11-30 停止维护。
+>
+> 注：上游 `v1.0.1` 中针对原生 UIKit `WebMercatorMapView.swift` 的离线瓦片画布属于 iOS 原生 `MKTileOverlay` 方案，Scripting 使用原生 MapKit `<Map>` 组件，故仅同步其协议、保活、停止恢复及 iPad 兼容性检查改动。
 
 ### 一键检查上游更新
 
@@ -97,6 +100,13 @@ curl -fsSL "https://api.github.com/repos/Reukix/Reloc/compare/${BASE}...main" \
 | `Reloc/Core/Swift/DevicePairingCoordinator.swift` | [`core/pair_setup.ts`](./core/pair_setup.ts), [`core/rppairing.ts`](./core/rppairing.ts) | 本机 Bonjour + SRP Remote Pairing |
 | `Reloc/UI/RelocApp.swift` | [`index.tsx`](./index.tsx) | 根视图、状态编排、PiP 与灵动岛调度 |
 | `Reloc/UI/RelocTheme.swift` | [`ui/theme.ts`](./ui/theme.ts), [`ui/components.tsx`](./ui/components.tsx) | 配色、毛玻璃/Liquid Glass 与通用控件 |
-| `Reloc/UI/MapPickerView.swift` | [`ui/MapPickerView.tsx`](./ui/MapPickerView.tsx) | 地图选点、内联搜索、快捷指令与底部状态卡 |
-| `Reloc/UI/ConfigurationView.swift` | [`ui/ConfigurationView.tsx`](./ui/ConfigurationView.tsx) | 连接配置、配对、本地 MFi 导入与设置 |
+| `Reloc/UI/MapPickerView.swift` | [`ui/MapPickerView.tsx`](./ui/MapPickerView.tsx) | 地图选点、内联搜索与底部控制卡 |
+| `Reloc/UI/ConfigurationView.swift` | [`ui/ConfigurationView.tsx`](./ui/ConfigurationView.tsx) | 连接配置、配对、本地 MFi 导入与关于 |
+| `Reloc/Core/Swift/TrajectoryEngine.swift` | [`core/trajectory.ts`](./core/trajectory.ts) | 轨迹预设、贴路规划、手绘处理与轨迹驱动器 |
+| `Reloc/Core/Swift/JoystickDriver.swift` | [`core/joystick.ts`](./core/joystick.ts) | 虚拟摇杆驱动器 |
+| `Reloc/Core/Swift/GPXCodec.swift` | [`utils/gpx.ts`](./utils/gpx.ts) | GPX 导入导出 |
+| `Reloc/Core/Swift/RelocAppIntents.swift` | [`intent.tsx`](./intent.tsx), [`utils/commands.ts`](./utils/commands.ts) | 快捷指令命令（fav / route / coord / gcj / stop） |
+| `Reloc/UI/AntiSnapbackRulesSheet.swift` | [`utils/proxyRules.ts`](./utils/proxyRules.ts) | 防回弹代理规则 |
+| 新增功能文案 | [`utils/tr.ts`](./utils/tr.ts), [`tr/en.ts`](./tr/en.ts) | 简体中文 / English 补充翻译 |
+| `Reloc/UI/JoystickPadView.swift` 等 | [`ui/MotionPanels.tsx`](./ui/MotionPanels.tsx) | 轨迹卡片、摇杆、配速面板、收藏路线 |
 | `Reloc/UI/ProtocolLogsView.swift` | [`ui/ProtocolLogsView.tsx`](./ui/ProtocolLogsView.tsx) | 实时定位实测与协议事件流 |

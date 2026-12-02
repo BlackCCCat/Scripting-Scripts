@@ -1,7 +1,8 @@
-import { isInsideChina } from "../constants";
+
 import { CoordinateTransform } from "../core/nmea";
 import type { Coordinate, ParsedCoord } from "../types";
 
+import { t } from "../utils/tr";
 function safeDecode(s: string | null | undefined): string {
   if (!s) return "";
   try {
@@ -179,7 +180,7 @@ function bd09ToGcj02(lat: number, lon: number): Coordinate {
  */
 export async function parseAndConvertToMapCoord(raw: string): Promise<ParsedCoord> {
   const text = String(raw || "").trim();
-  if (!text) throw new Error("请输入地图分享链接或经纬度");
+  if (!text) throw new Error(t("请输入地图分享链接或经纬度"));
 
   const urlMatch = text.match(/https?:\/\/[^\s'"<>]+/i);
   const target = urlMatch ? urlMatch[0] : text;
@@ -194,11 +195,11 @@ export async function parseAndConvertToMapCoord(raw: string): Promise<ParsedCoor
   }
 
   if (!hit) {
-    throw new Error("未能从输入中解析出有效经纬度（支持 Apple / 高德 / Google / 百度链接或 纬度, 经度）");
+    throw new Error(t("未能从输入中解析出有效经纬度（支持 Apple / 高德 / Google / 百度链接或 纬度, 经度）"));
   }
 
   if (!isValidCoordinate(hit.latitude, hit.longitude)) {
-    throw new Error(`坐标超出合法范围（${hit.latitude}, ${hit.longitude}）`);
+    throw new Error(t("坐标超出合法范围（{0}, {1}）", hit.latitude, hit.longitude));
   }
 
   let latitude = hit.latitude;
@@ -211,7 +212,7 @@ export async function parseAndConvertToMapCoord(raw: string): Promise<ParsedCoor
   }
 
   if (!isValidCoordinate(latitude, longitude)) {
-    throw new Error("坐标换算后超出合法范围");
+    throw new Error(t("坐标换算后超出合法范围"));
   }
 
   return {
@@ -260,7 +261,7 @@ export function coordinateDisplayPair(
   return {
     map,
     wgs84,
-    needsOffset: gcj02CorrectionEnabled && isInsideChina(mapLon, mapLat),
+    needsOffset: gcj02CorrectionEnabled && CoordinateTransform.isInMainlandChina(wgs.latitude, wgs.longitude),
   };
 }
 

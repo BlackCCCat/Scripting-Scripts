@@ -4,7 +4,7 @@ export type MapDisplayStyle = "standard" | "satellite" | "hybrid";
 
 export type SessionMode = "probe" | "send";
 
-export type AppLanguage = "system" | "zh-Hans" | "en";
+export type AppLanguage = "system" | "zh-Hans" | "zh-Hant" | "en";
 
 export interface Coordinate {
   latitude: number;
@@ -35,6 +35,10 @@ export interface FavoriteLocation {
   id: string;
   name: string;
   subtitle?: string;
+  /** 分组标签（移植自上游 FavoriteLocation.group） */
+  group?: string;
+  /** 备注 */
+  note?: string;
   latitude: number;
   longitude: number;
   altitude: number;

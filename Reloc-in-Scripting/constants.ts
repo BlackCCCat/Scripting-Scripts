@@ -97,6 +97,9 @@ export const STORAGE_KEYS = {
   sessionID: "reloc_session_id_v1",
   pairingCacheTarget: "reloc_pairing_target_v1",
   changelogHash: "reloc_changelog_hash_v1",
+  savedRoutes: "reloc_saved_routes_v1",
+  routePrefs: "reloc_route_prefs_v1",
+  language: "reloc_language_v1",
 } as const;
 
 export const KEYCHAIN_KEYS = {
@@ -142,7 +145,7 @@ export const UPSTREAM_INFO = {
   author: "Reukix",
   repoUrl: "https://github.com/Reukix/Reloc",
   license: "AGPL-3.0-only",
-  baseTag: "v1.0.3",
-  baseCommit: "4c82a1719100840e84411a34a89870b97d8cf291",
-  baseCommitShort: "4c82a17",
+  baseTag: "v1.0.7",
+  baseCommit: "0c96a84209c8ab3b3b62ea28e77676d5539c9dd0",
+  baseCommitShort: "0c96a84",
 } as const;

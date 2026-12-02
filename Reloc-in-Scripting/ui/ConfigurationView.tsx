@@ -63,6 +63,13 @@ import {
 } from "./components";
 import { RELOC_COLORS } from "./theme";
 import { launchShortcut } from "../utils/shortcut";
+import { t } from "../utils/tr";
+import {
+  PROXY_RULE_FORMATS,
+  proxyRuleContent,
+  proxyRuleFileName,
+  type ProxyRuleFormat,
+} from "../utils/proxyRules";
 
 interface ConfigurationViewProps {
   settings: AppSettings;
@@ -100,6 +107,7 @@ export function ConfigurationView(props: ConfigurationViewProps) {
   const [pastePairingText, setPastePairingText] = useState("");
   const [exportExpanded, setExportExpanded] = useState(false);
   const [copiedPinToast, setCopiedPinToast] = useState(false);
+  const [proxyFormat, setProxyFormat] = useState<ProxyRuleFormat>("surge");
 
   function updateSetting<K extends keyof AppSettings>(key: K, value: AppSettings[K]) {
     props.onUpdateSettings({ ...settings, [key]: value });
@@ -943,6 +951,7 @@ export function ConfigurationView(props: ConfigurationViewProps) {
           >
             <Text tag="system">{s.config.languageSystem}</Text>
             <Text tag="zh-Hans">简体中文</Text>
+            <Text tag="zh-Hant">繁體中文</Text>
             <Text tag="en">English</Text>
           </Picker>
 
@@ -1040,8 +1049,88 @@ export function ConfigurationView(props: ConfigurationViewProps) {
           ) : null}
         </Section>
 
-        {/* 07 上游项目与致谢 */}
-        <Section header={<StepSectionHeader number="07" title={s.config.step7Title} />}>
+        {/* 07 远距离防回弹规则 */}
+        <Section
+          header={<StepSectionHeader number="07" title={t("远距离防回弹规则")} />}
+          footer={
+            <Text>
+              {t("仅屏蔽 gs-loc.apple.com 与 gs-loc-cn.apple.com。请勿整段屏蔽 ls.apple.com，否则会导致 Apple 地图底图、地点搜索与道路规划失效。")}
+            </Text>
+          }
+        >
+          <HStack spacing={10} alignment="top">
+            <SettingsIconBadge systemName="shield.lefthalf.filled" color={RELOC_COLORS.emerald} />
+            <VStack alignment="leading" spacing={4}>
+              <Text font="subheadline" fontWeight="semibold">{t("稳定锁定远距离坐标（>15 km）")}</Text>
+              <Text font="caption" foregroundStyle="secondaryLabel">
+                {t("仅屏蔽苹果 gs-loc Wi-Fi/基站辅助校验域名，可在不开启飞行模式的情况下大幅降低远距离回弹概率。")}
+              </Text>
+            </VStack>
+          </HStack>
+
+          <Picker
+            label={
+              <HStack spacing={10}>
+                <SettingsIconBadge systemName="app.badge" color="systemIndigo" />
+                <Text>{t("代理软件")}</Text>
+              </HStack>
+            }
+            value={proxyFormat}
+            onChanged={(v: string) => setProxyFormat(v as ProxyRuleFormat)}
+          >
+            {PROXY_RULE_FORMATS.map((f) => (
+              <Text key={f.id} tag={f.id}>
+                {f.title}
+              </Text>
+            ))}
+          </Picker>
+
+          <Text font="caption" fontDesign="monospaced" foregroundStyle="label">
+            {proxyRuleContent(proxyFormat)}
+          </Text>
+
+          <Button
+            action={async () => {
+              await Pasteboard.setString(proxyRuleContent(proxyFormat));
+              HapticFeedback.lightImpact();
+              props.onToast(t("已复制到剪贴板"));
+            }}
+          >
+            <HStack spacing={10}>
+              <SettingsIconBadge systemName="doc.on.doc" color={RELOC_COLORS.accent} />
+              <Text foregroundStyle="label">{t("一键复制规则")}</Text>
+            </HStack>
+          </Button>
+
+          <Button
+            action={async () => {
+              try {
+                const name = proxyRuleFileName(proxyFormat);
+                const data = Data.fromString(proxyRuleContent(proxyFormat));
+                if (!data) throw new Error("data");
+                const saved = await DocumentPicker.exportFiles({ files: [{ data, name }] });
+                props.onToast(saved.length > 0 ? t("✓ 已导出 {0}", name) : t("已取消导出"));
+              } catch (error) {
+                props.onToast(t("导出失败：{0}", error instanceof Error ? error.message : String(error)));
+              }
+            }}
+          >
+            <HStack spacing={10}>
+              <SettingsIconBadge systemName="square.and.arrow.up" color="systemIndigo" />
+              <Text foregroundStyle="label">{t("导出模块 / 插件文件")}</Text>
+            </HStack>
+          </Button>
+        </Section>
+
+        {/* 08 上游项目与致谢 */}
+        <Section header={<StepSectionHeader number="08" title={s.config.step7Title} />}>
+          <HStack spacing={10}>
+            <SettingsIconBadge systemName="person.fill" color="systemTeal" />
+            <LabeledContent title={t("扩展功能")}>
+              <Link url="https://github.com/orochislm10">orochislm10</Link>
+            </LabeledContent>
+          </HStack>
+
           <HStack spacing={10}>
             <SettingsIconBadge systemName="arrow.triangle.branch" color={RELOC_COLORS.accent} />
             <LabeledContent title={s.config.upstreamProject}>
