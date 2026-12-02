@@ -364,7 +364,8 @@ const ZH_STRINGS = {
     mainNotRunning: "主脚本当前未运行，请打开 Reloc 确认。",
     stopFailed: "停止失败",
     cannotContactMain: "无法联系 Reloc 主脚本，请打开 App 停止。",
-    noShareInput: "未收到可识别的地点分享链接或坐标文本。",
+    noShareInput: "未收到可识别的地点分享链接、坐标文本或命令（fav:名称 / route:名称 / coord:纬度,经度 / stop）。",
+    stopped: "已停止模拟。",
     parseShareFailed: "无法解析分享位置：{0}",
   },
   search: {
@@ -702,7 +703,8 @@ const EN_STRINGS: AppStrings = {
     mainNotRunning: "Main script is not running. Open Reloc to verify.",
     stopFailed: "Stop failed",
     cannotContactMain: "Could not reach running Reloc session. Open Scripting to stop.",
-    noShareInput: "No valid map URL or coordinates received.",
+    noShareInput: "No valid map URL, coordinates or command received (fav:NAME / route:NAME / coord:LAT,LON / stop).",
+    stopped: "Simulation stopped.",
     parseShareFailed: "Failed to parse shared location: {0}",
   },
   search: {

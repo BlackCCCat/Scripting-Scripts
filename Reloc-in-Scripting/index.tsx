@@ -41,8 +41,28 @@ import {
   parsePairingFile,
   savePairing,
 } from "./core/pairing";
+import { findByName, type RelocCommand } from "./utils/commands";
 import { RelocLiveActivity, isIPhoneDuo, type RelocActivityState } from "./live_activity";
 import { liveActivityUpdateKey } from "./utils/liveActivityFormat";
+import {
+  FreehandRouteProcessor,
+  RoadRoutePlanner,
+  RouteGeometry,
+  TrajectoryDriver,
+  enrichElevationProfile,
+  fetchElevation,
+  type LocationControlMode,
+  type RoutePlanningResult,
+  type RoutePoint,
+  type RouteWaypoint,
+  type SavedRoute,
+  type TrajectoryProgress,
+  PRESETS,
+} from "./core/trajectory";
+import { JoystickDriver, type JoystickProgress } from "./core/joystick";
+import { currentSpeedMps } from "./ui/MotionPanels";
+import type { MotionProps } from "./ui/MapPickerView";
+import { buildGPX, describeImported, parseGPX } from "./utils/gpx";
 import type {
   AppSettings,
   ConnectionCheckState,
@@ -63,9 +83,10 @@ import { ConfigurationView } from "./ui/ConfigurationView";
 import { MapPickerView } from "./ui/MapPickerView";
 import { ProtocolLogsView } from "./ui/ProtocolLogsView";
 import { useMarkdownChangelogSheet } from "./ui/ReleaseNotesSheet";
-import { distanceMeters, formatLatLon, mapCoordToDeviceWgs84, round6 } from "./utils/coords";
+import { deviceWgs84ToMapCoord, distanceMeters, formatLatLon, mapCoordToDeviceWgs84, round6 } from "./utils/coords";
 import { fetchTerrainElevation } from "./utils/elevation";
 import { formatText, getStrings, resolveLanguageCode } from "./utils/i18n";
+import { setTrLanguage, t } from "./utils/tr";
 import {
   nudgeLocationSubscription,
   pulseLocationSubscription,
@@ -92,17 +113,26 @@ import {
   loadSettings,
   removeFavorite,
   renameFavorite,
+  updateFavorite,
   saveInterruptedSession,
   saveLastLocation,
   saveSessionID,
   saveSettings,
   scanLocalMFiDirectory,
+  addSavedRoute,
+  loadRoutePrefs,
+  loadSavedRoutes,
+  removeSavedRoute,
+  renameSavedRoute,
+  saveRoutePrefs,
+  type RoutePrefs,
 } from "./utils/storage";
 
 const MAX_EVENTS = 250;
 
 export function App(props: {
   shared?: { latitude: number; longitude: number; altitude?: number; name?: string };
+  command?: RelocCommand;
 }) {
   const dismiss = Navigation.useDismiss();
   const isHomeScreen = Script.env === "home_screen";
@@ -117,6 +147,7 @@ export function App(props: {
 
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const s = getStrings(settings.language);
+  setTrLanguage(settings.language);
   const changelog = useMarkdownChangelogSheet({ title: s.config.changelogTitle });
   const [resolvingAltitude, setResolvingAltitude] = useState(false);
   const [selectedTarget, setSelectedTarget] = useState<PickTarget & { altitude: number }>(() => {
@@ -206,6 +237,26 @@ export function App(props: {
   const isRestoringRef = useRef<boolean>(false);
   const stoppedWgsTargetRef = useRef<TargetLocation | null>(null);
   const restoreTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+
+  // ── 轨迹模拟 / 虚拟摇杆（同步上游 v1.0.5–v1.0.7） ──
+  const [routePrefs, setRoutePrefs] = useState<RoutePrefs>(() => loadRoutePrefs());
+  const [waypoints, setWaypoints] = useState<RouteWaypoint[]>([]);
+  const [freehandStrokes, setFreehandStrokes] = useState<RoutePoint[][]>([]);
+  /** 载入的收藏路线 / GPX 轨迹：直接使用其折线，不重新规划 */
+  const [fixedPolyline, setFixedPolyline] = useState<{ points: RoutePoint[]; isFreehand: boolean } | null>(null);
+  const [plannedRoute, setPlannedRoute] = useState<RoutePlanningResult | null>(null);
+  const [planning, setPlanning] = useState(false);
+  const [drawing, setDrawing] = useState(false);
+  const [savedRoutes, setSavedRoutes] = useState<SavedRoute[]>(() => loadSavedRoutes());
+  const [trajProgress, setTrajProgress] = useState<TrajectoryProgress | null>(null);
+  const [joyProgress, setJoyProgress] = useState<JoystickProgress | null>(null);
+  const [activeMotion, setActiveMotion] = useState<LocationControlMode | null>(null);
+  const trajDriverRef = useRef<TrajectoryDriver | null>(null);
+  const joyDriverRef = useRef<JoystickDriver | null>(null);
+  const planSeqRef = useRef(0);
+  const progressUiAtRef = useRef(0);
+  const completedToastRef = useRef(false);
+  const joyElevAtRef = useRef(0);
 
   function compactToastText(raw: string): string {
     const firstLine =
@@ -643,7 +694,7 @@ export function App(props: {
             await stopSession();
             return { ok: true, message: null };
           }
-          return { ok: false, message: "未知请求" };
+          return { ok: false, message: t("未知请求") };
         });
         saveSessionID(sid);
       } catch (error) {
@@ -670,7 +721,7 @@ export function App(props: {
         }
         clearSessionID();
       }
-      pairingHandleRef.current?.cancel("页面卸载");
+      pairingHandleRef.current?.cancel(t("页面卸载"));
       void sessionRef.current?.stop();
       void stopLocationMonitorUpdates();
       void releaseKeepAlive("session");
@@ -773,6 +824,7 @@ export function App(props: {
   async function startSession(
     mode: "probe" | "send",
     overrideTarget?: PickTarget & { altitude: number },
+    motionDriver?: { kind: "route"; driver: TrajectoryDriver } | { kind: "joystick"; driver: JoystickDriver },
   ) {
     const signer = loadMFiSigner();
     if (!signer) {
@@ -788,8 +840,14 @@ export function App(props: {
 
     const target = overrideTarget ?? selectedTarget;
     lastModeRef.current = mode;
-    const wgsTarget = buildTargetWgs84(target);
-    const placeName = target.name || formatLatLon(target.latitude, target.longitude, 5);
+    const wgsTarget = motionDriver ? motionDriver.driver.currentTargetLocation() : buildTargetWgs84(target);
+    const placeName = motionDriver
+      ? motionDriver.kind === "route"
+        ? t("轨迹模拟")
+        : t("虚拟摇杆")
+      : target.name || formatLatLon(target.latitude, target.longitude, 5);
+    detachMotion();
+    if (!motionDriver) setActiveMotion(mode === "send" ? "fixed" : null);
     activePlaceNameRef.current = placeName;
     sessionStartedAtRef.current = Date.now();
 
@@ -852,6 +910,8 @@ export function App(props: {
           activeSentencesRef.current = [];
           cancelSubscriptionWakeups();
           flushBufferedEvents();
+          detachMotion();
+          setActiveMotion(null);
           setActiveMapCoordinate(null);
           clearInterruptedSession();
           void stopLocationMonitorUpdates();
@@ -870,7 +930,7 @@ export function App(props: {
           id: `${Date.now()}-restarted`,
           timestamp: new Date().toISOString(),
           name: "location_subscription_restarted",
-          detail: "iOS 重新启用了位置订阅 (0xFFFC -> 0xFFFA)，已重建后台定位与保活",
+          detail: t("iOS 重新启用了位置订阅 (0xFFFC -> 0xFFFA)，已重建后台定位与保活"),
           isError: false,
         });
       },
@@ -900,6 +960,7 @@ export function App(props: {
     );
 
     sessionRef.current = session;
+    if (motionDriver) attachMotionToSession(session, motionDriver);
     session.setFallbackRealLocation(lastKnownRealLocationRef.current);
     session.start({
       configuration: buildSessionConfigFromSettings(settings, mode),
@@ -911,6 +972,12 @@ export function App(props: {
   function updateRunningLocation() {
     const session = sessionRef.current;
     if (!session) return;
+    if (session.hasMotionDriver) {
+      session.setTrajectoryDriver(null);
+      session.setJoystickDriver(null);
+      detachMotion();
+      setActiveMotion("fixed");
+    }
     const wgsTarget = buildTargetWgs84(selectedTarget);
     const placeName = selectedTarget.name || formatLatLon(selectedTarget.latitude, selectedTarget.longitude, 5);
     activePlaceNameRef.current = placeName;
@@ -960,6 +1027,8 @@ export function App(props: {
     sessionRef.current = null;
     activeSentencesRef.current = [];
     cancelSubscriptionWakeups();
+    detachMotion();
+    setActiveMotion(null);
     if (session) {
       await session.stop();
     }
@@ -977,6 +1046,471 @@ export function App(props: {
       await stopLocationMonitorUpdates();
     }
   }
+
+  // ── 轨迹 / 摇杆 ─────────────────────────────────────────────
+
+  function detachMotion() {
+    trajDriverRef.current = null;
+    joyDriverRef.current = null;
+    setTrajProgress(null);
+    setJoyProgress(null);
+    completedToastRef.current = false;
+  }
+
+  function handleTrajProgress(p: TrajectoryProgress) {
+    const now = Date.now();
+    if (now - progressUiAtRef.current >= 500 || p.isCompleted) {
+      progressUiAtRef.current = now;
+      setTrajProgress(p);
+    }
+    if (p.isCompleted && !completedToastRef.current) {
+      completedToastRef.current = true;
+      fireToast(t("轨迹模拟已完成，保持在终点"));
+    }
+  }
+
+  function handleJoyProgress(p: JoystickProgress) {
+    const now = Date.now();
+    if (now - progressUiAtRef.current >= 400) {
+      progressUiAtRef.current = now;
+      setJoyProgress(p);
+    }
+    // 每移动约 150 m 刷新一次真实地形海拔
+    if (p.traveledMeters - joyElevAtRef.current > 150) {
+      joyElevAtRef.current = p.traveledMeters;
+      const loc = p.currentLocation;
+      void fetchElevation(loc.latitude, loc.longitude).then((alt) => {
+        if (alt != null) joyDriverRef.current?.updateAltitude(alt);
+      });
+    }
+  }
+
+  function attachMotionToSession(
+    session: AccessoryLocationSession,
+    motion: { kind: "route"; driver: TrajectoryDriver } | { kind: "joystick"; driver: JoystickDriver },
+  ) {
+    completedToastRef.current = false;
+    progressUiAtRef.current = 0;
+    if (motion.kind === "route") {
+      trajDriverRef.current = motion.driver;
+      joyDriverRef.current = null;
+      setJoyProgress(null);
+      setTrajProgress(motion.driver.initialProgress());
+      session.setTrajectoryDriver(motion.driver, handleTrajProgress);
+      setActiveMotion("route");
+    } else {
+      joyDriverRef.current = motion.driver;
+      trajDriverRef.current = null;
+      joyElevAtRef.current = 0;
+      setTrajProgress(null);
+      setJoyProgress(motion.driver.initialProgress());
+      session.setJoystickDriver(motion.driver, handleJoyProgress);
+      setActiveMotion("joystick");
+    }
+    const start = motion.driver.currentTargetLocation();
+    setActiveWgs84Target(start);
+    const m = deviceWgs84ToMapCoord(start.latitude, start.longitude, settings.gcj02CorrectionEnabled);
+    setActiveMapCoordinate({ latitude: m.latitude, longitude: m.longitude, name: motion.kind === "route" ? t("轨迹模拟") : t("虚拟摇杆") });
+  }
+
+  /** 运行中直接挂载驱动器；否则新建会话 */
+  async function runMotion(motion: { kind: "route"; driver: TrajectoryDriver } | { kind: "joystick"; driver: JoystickDriver }) {
+    const session = sessionRef.current;
+    if (session && lastModeRef.current === "send") {
+      attachMotionToSession(session, motion);
+      session.notifyLocationUpdated(true, 10);
+      fireToast(motion.kind === "route" ? t("已切换为轨迹模拟") : t("已切换为虚拟摇杆"));
+      return;
+    }
+    await startSession("send", undefined, motion);
+  }
+
+  async function runCommand(cmd: RelocCommand) {
+    try {
+      if (cmd.kind === "coord") {
+        const map = cmd.gcj02
+          ? { latitude: cmd.latitude, longitude: cmd.longitude }
+          : deviceWgs84ToMapCoord(cmd.latitude, cmd.longitude, settings.gcj02CorrectionEnabled);
+        const target: PickTarget & { altitude: number } = {
+          latitude: round6(map.latitude),
+          longitude: round6(map.longitude),
+          altitude: cmd.altitude ?? settings.defaultAltitude,
+          name: cmd.name || t("快捷指令位置"),
+        };
+        setSelectedTarget(target);
+        await startSession("send", target);
+        return;
+      }
+      if (cmd.kind === "favorite") {
+        const fav = findByName(loadFavorites(), cmd.query);
+        if (!fav) {
+          fireToast(t("未找到收藏：{0}", cmd.query));
+          return;
+        }
+        const target: PickTarget & { altitude: number } = {
+          latitude: fav.latitude,
+          longitude: fav.longitude,
+          altitude: fav.altitude,
+          name: fav.name,
+          address: fav.subtitle,
+        };
+        setSelectedTarget(target);
+        await startSession("send", target);
+        return;
+      }
+      if (cmd.kind === "route") {
+        const route = findByName(loadSavedRoutes(), cmd.query);
+        if (!route || route.points.length < 2) {
+          fireToast(t("未找到可用的收藏路线：{0}", cmd.query));
+          return;
+        }
+        handleLoadSavedRoute(route);
+        const driver = TrajectoryDriver.create({
+          points: route.points,
+          preset: route.preset,
+          speedMetersPerSecond: route.speedMetersPerSecond,
+          loopMode: route.loopMode,
+          realisticMotionEnabled: routePrefs.realisticMotion,
+          waitForStartLock: true,
+          initialProgress: 0,
+          targetTotalDistanceMeters: route.targetDistanceMeters ?? null,
+          targetLaps: route.targetLaps ?? null,
+          briefStopsEnabled: routePrefs.briefStops,
+        });
+        if (!driver) {
+          fireToast(t("路线太短，无法模拟"));
+          return;
+        }
+        await runMotion({ kind: "route", driver });
+      }
+    } catch (error) {
+      fireToast(t("快捷指令执行失败：{0}", describeError(error)));
+    }
+  }
+
+  function handleStartRoute() {
+    if (!plannedRoute || plannedRoute.points.length < 2) {
+      fireToast(t("请先规划路线（至少 2 个途经点或一段手绘）"));
+      return;
+    }
+    const driver = TrajectoryDriver.create({
+      points: plannedRoute.points,
+      preset: routePrefs.preset,
+      speedMetersPerSecond: currentSpeedMps(routePrefs),
+      loopMode: routePrefs.loopMode,
+      realisticMotionEnabled: routePrefs.realisticMotion,
+      waitForStartLock: true,
+      initialProgress: routePrefs.startProgress,
+      targetTotalDistanceMeters: routePrefs.goalKind === "distance" ? routePrefs.goalDistanceKm * 1000 : null,
+      targetLaps: routePrefs.goalKind === "laps" ? routePrefs.goalLaps : null,
+      briefStopsEnabled: routePrefs.briefStops,
+    });
+    if (!driver) {
+      fireToast(t("路线太短，无法模拟"));
+      return;
+    }
+    setDrawing(false);
+    void runMotion({ kind: "route", driver });
+  }
+
+  function handleStartJoystick() {
+    const session = sessionRef.current;
+    const start =
+      session && lastModeRef.current === "send" ? { ...session.locationBox.get(), speedKnots: 0, courseDegrees: 0 } : buildTargetWgs84(selectedTarget);
+    const driver = new JoystickDriver({
+      initialLocation: start,
+      maxSpeedMps: routePrefs.joystickSpeedKmh / 3.6,
+      realisticMotionEnabled: routePrefs.realisticMotion,
+      waitForStartLock: true,
+    });
+    void runMotion({ kind: "joystick", driver });
+  }
+
+  function handleChangeRoutePrefs(next: RoutePrefs) {
+    setRoutePrefs(next);
+    saveRoutePrefs(next);
+    const t = trajDriverRef.current;
+    if (t) {
+      t.setTargetSpeed(currentSpeedMps(next));
+      t.setPreset(next.preset);
+      t.setLoopMode(next.loopMode);
+      t.setRealisticMotionEnabled(next.realisticMotion);
+      t.setBriefStopsEnabled(next.briefStops);
+    }
+    const j = joyDriverRef.current;
+    if (j) {
+      j.setMaxSpeed(next.joystickSpeedKmh / 3.6);
+      j.setRealisticMotionEnabled(next.realisticMotion);
+    }
+  }
+
+  function rebuildFreehand(strokes: RoutePoint[][]) {
+    setFreehandStrokes(strokes);
+    if (strokes.length === 0) {
+      setPlannedRoute(null);
+      return;
+    }
+    const raw = strokes.flat();
+    const processed = FreehandRouteProcessor.processStroke(raw);
+    if (!processed) {
+      setPlannedRoute(null);
+      return;
+    }
+    const seq = ++planSeqRef.current;
+    const base: RoutePlanningResult = {
+      points: processed.points,
+      totalDistanceMeters: RouteGeometry.totalDistance(processed.points),
+      usedRoadRouting: false,
+      usedStraightFallback: false,
+      isClosedCircuit: processed.closed,
+    };
+    setPlannedRoute(base);
+    if (processed.closed) fireToast(t("已自动闭合为环线"));
+    void enrichElevationProfile(processed.points).then((pts) => {
+      if (seq === planSeqRef.current) setPlannedRoute({ ...base, points: pts });
+    });
+  }
+
+  function handleFreehandStroke(stroke: RoutePoint[]) {
+    setFixedPolyline(null);
+    setWaypoints([]);
+    const prev = freehandStrokes;
+    const tail = prev.length > 0 ? prev[prev.length - 1][prev[prev.length - 1].length - 1] : null;
+    // 起笔靠近上一段终点（≤ 40 m）则续画，否则重新开始
+    const next =
+      tail && RouteGeometry.distanceMeters(tail, stroke[0]) <= 40 ? [...prev, stroke].slice(-20) : [stroke];
+    rebuildFreehand(next);
+  }
+
+  function clearRoute() {
+    planSeqRef.current++;
+    setWaypoints([]);
+    setFreehandStrokes([]);
+    setFixedPolyline(null);
+    setPlannedRoute(null);
+    setPlanning(false);
+  }
+
+  function handleAddWaypoint(lat: number, lon: number) {
+    const resetFreehand = freehandStrokes.length > 0 || Boolean(fixedPolyline?.isFreehand);
+    if (resetFreehand) setFreehandStrokes([]);
+    setFixedPolyline(null);
+    setWaypoints((prev) => {
+      const base = resetFreehand ? [] : prev;
+      return [
+        ...base,
+        {
+          id: `wp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name: base.length === 0 ? t("起点") : t("途经点 {0}", base.length + 1),
+          latitude: lat,
+          longitude: lon,
+          altitude: selectedTarget.altitude ?? settings.defaultAltitude,
+        },
+      ];
+    });
+  }
+
+  function handleUndoRoute() {
+    if (freehandStrokes.length > 0) {
+      rebuildFreehand(freehandStrokes.slice(0, -1));
+      return;
+    }
+    if (fixedPolyline?.isFreehand) {
+      clearRoute();
+      return;
+    }
+    setFixedPolyline(null);
+    setWaypoints((prev) => prev.slice(0, -1));
+  }
+
+  function handleReverseRoute() {
+    if (freehandStrokes.length > 0) {
+      const flat = freehandStrokes.flat().reverse();
+      rebuildFreehand([flat]);
+      return;
+    }
+    if (fixedPolyline) {
+      setFixedPolyline({ ...fixedPolyline, points: [...fixedPolyline.points].reverse() });
+      setWaypoints((prev) => [...prev].reverse());
+      return;
+    }
+    setWaypoints((prev) => [...prev].reverse());
+  }
+
+  async function handleSaveRoute() {
+    if (!plannedRoute) return;
+    const isFreehand = freehandStrokes.length > 0 || Boolean(fixedPolyline?.isFreehand);
+    const defaultName = `${t(PRESETS[routePrefs.preset].title)} ${RouteGeometry.formatDistance(plannedRoute.totalDistanceMeters)}`;
+    const name = await Dialog.prompt({ title: t("保存路线"), message: t("为这条路线命名"), defaultValue: defaultName });
+    if (name == null) return;
+    const ends: RouteWaypoint[] =
+      waypoints.length >= 2
+        ? waypoints
+        : [plannedRoute.points[0], plannedRoute.points[plannedRoute.points.length - 1]].map((p, i) => ({
+            id: `end-${i}`,
+            name: i === 0 ? t("起点") : t("终点"),
+            ...p,
+          }));
+    setSavedRoutes(
+      addSavedRoute({
+        name: name.trim() || defaultName,
+        waypoints: ends,
+        points: plannedRoute.points,
+        preset: routePrefs.preset,
+        speedMetersPerSecond: currentSpeedMps(routePrefs),
+        loopMode: routePrefs.loopMode,
+        totalDistanceMeters: plannedRoute.totalDistanceMeters,
+        isFreehand,
+        targetDistanceMeters: routePrefs.goalKind === "distance" ? routePrefs.goalDistanceKm * 1000 : null,
+        targetLaps: routePrefs.goalKind === "laps" ? routePrefs.goalLaps : null,
+      }),
+    );
+    fireToast(t("已保存到收藏路线"));
+  }
+
+  function loadPolylineRoute(points: RoutePoint[], wps: RouteWaypoint[], isFreehand: boolean) {
+    planSeqRef.current++;
+    setFreehandStrokes([]);
+    setWaypoints(wps);
+    setFixedPolyline({ points, isFreehand });
+    setPlanning(false);
+    setPlannedRoute({
+      points,
+      totalDistanceMeters: RouteGeometry.totalDistance(points),
+      usedRoadRouting: !isFreehand,
+      usedStraightFallback: false,
+      isClosedCircuit: RouteGeometry.distanceMeters(points[0], points[points.length - 1]) <= 30,
+    });
+  }
+
+  function handleLoadSavedRoute(route: SavedRoute) {
+    const next: RoutePrefs = {
+      ...routePrefs,
+      controlMode: "route",
+      preset: route.preset,
+      loopMode: route.loopMode,
+      speedByPreset: { ...routePrefs.speedByPreset, [route.preset]: route.speedMetersPerSecond },
+      goalKind: route.targetDistanceMeters ? "distance" : route.targetLaps ? "laps" : "none",
+      goalDistanceKm: route.targetDistanceMeters ? Math.round(route.targetDistanceMeters / 100) / 10 : routePrefs.goalDistanceKm,
+      goalLaps: route.targetLaps ?? routePrefs.goalLaps,
+    };
+    handleChangeRoutePrefs(next);
+    if (route.points.length >= 2) loadPolylineRoute(route.points, route.waypoints, route.isFreehand);
+    else setWaypoints(route.waypoints);
+    fireToast(t("已载入路线：{0}", route.name));
+  }
+
+  async function handleImportGPX() {
+    try {
+      const files = await DocumentPicker.pickFiles({ types: ["public.xml", "public.data", "public.item"] as any });
+      if (!files || files.length === 0) return;
+      const xml = await FileManager.readAsString(files[0]);
+      const result = parseGPX(xml, settings.defaultAltitude);
+      handleChangeRoutePrefs({ ...routePrefs, controlMode: "route" });
+      if (result.isTrack) {
+        loadPolylineRoute(result.points, result.waypoints, true);
+      } else {
+        clearRoute();
+        setWaypoints(result.waypoints);
+      }
+      fireToast(t("已导入 GPX：{0}", describeImported(result)));
+    } catch (error) {
+      fireToast(t("GPX 导入失败：{0}", describeError(error)));
+    }
+  }
+
+  async function handleExportRoute(route: SavedRoute) {
+    try {
+      const data = Data.fromString(buildGPX(route));
+      if (!data) throw new Error(t("无法构建 GPX 数据"));
+      const safe = route.name.replace(/[\/:*?"<>|]/g, "_") || "reloc-route";
+      const saved = await DocumentPicker.exportFiles({ files: [{ data, name: `${safe}.gpx` }] });
+      fireToast(saved.length > 0 ? t("✓ 已导出 {0}.gpx", safe) : t("已取消导出"));
+    } catch (error) {
+      fireToast(t("导出失败：{0}", describeError(error)));
+    }
+  }
+
+  // 途经点 / 出行方式 / 循环模式变化后自动贴路规划（防抖 500 ms）
+  const directionsType = PRESETS[routePrefs.preset].directionsTransportType;
+  useEffect(() => {
+    if (freehandStrokes.length > 0 || fixedPolyline) return;
+    if (waypoints.length < 2) {
+      planSeqRef.current++;
+      setPlannedRoute(null);
+      setPlanning(false);
+      return;
+    }
+    const seq = ++planSeqRef.current;
+    setPlanning(true);
+    const timer = setTimeout(() => {
+      void RoadRoutePlanner.planRoute({
+        waypoints,
+        preset: routePrefs.preset,
+        loopMode: routePrefs.loopMode,
+        gcj02CorrectionEnabled: settings.gcj02CorrectionEnabled,
+        roadSnapping: routePrefs.roadSnapping,
+        isCancelled: () => seq !== planSeqRef.current,
+      }).then((res) => {
+        if (seq !== planSeqRef.current) return;
+        setPlannedRoute(res);
+        setPlanning(false);
+        if (routePrefs.roadSnapping && !res.usedRoadRouting) fireToast(t("未找到道路路线，已改用直线连接"));
+      });
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [waypoints, directionsType, routePrefs.loopMode, routePrefs.roadSnapping, freehandStrokes, fixedPolyline, settings.gcj02CorrectionEnabled]);
+
+  const motionProps: MotionProps = {
+    prefs: routePrefs,
+    onChangePrefs: handleChangeRoutePrefs,
+    activeMotion,
+    waypoints,
+    planned: plannedRoute,
+    planning,
+    isFreehand: freehandStrokes.length > 0 || Boolean(fixedPolyline?.isFreehand),
+    drawing,
+    savedRoutes,
+    trajProgress,
+    joyProgress,
+    onAddWaypoint: handleAddWaypoint,
+    onFreehandStroke: handleFreehandStroke,
+    onToggleDrawing: () => {
+      setDrawing((d) => !d);
+      fireToast(drawing ? t("已退出手绘，可拖动地图") : t("手绘模式：单指描画路线"));
+    },
+    onUndo: handleUndoRoute,
+    onClear: clearRoute,
+    onReverse: handleReverseRoute,
+    onSave: () => void handleSaveRoute(),
+    onLoadSaved: handleLoadSavedRoute,
+    onRenameSaved: (id, name) => setSavedRoutes(renameSavedRoute(id, name)),
+    onRemoveSaved: (id) => setSavedRoutes(removeSavedRoute(id)),
+    onExportSaved: (r) => void handleExportRoute(r),
+    onImportGPX: () => void handleImportGPX(),
+    onStartRoute: handleStartRoute,
+    onPauseToggle: () => {
+      const d = trajDriverRef.current;
+      if (!d) return;
+      d.setPaused(!d.paused);
+      setTrajProgress(d.initialProgress());
+      sessionRef.current?.requestWake();
+    },
+    onStartJoystick: handleStartJoystick,
+    onJoystickVector: (mag, heading) => {
+      const j = joyDriverRef.current;
+      if (!j) return;
+      if (j.setInput(mag, heading)) sessionRef.current?.requestWake();
+    },
+    onToggleCruise: () => {
+      const j = joyDriverRef.current;
+      if (!j) return;
+      j.setCruiseLocked(!j.cruise);
+      setJoyProgress(j.initialProgress());
+      sessionRef.current?.requestWake();
+      fireToast(j.cruise ? t("已锁定航向，后台持续巡航") : t("已解除巡航"));
+    },
+  };
 
   function handleUpdateSettings(next: AppSettings) {
     const prevLang = resolveLanguageCode(settings.language);
@@ -1231,6 +1765,16 @@ export function App(props: {
     void verifyConnectionIfNeeded(true);
   }, [isUnsupportedIPad, pairingStatus.isLoaded, pairingStatus.summaryID, settings.tunnelSource, settings.host, settings.remotePort]);
 
+  // 快捷指令命令：进入 App 后自动执行一次（定位到收藏 / 坐标、模拟收藏路线）
+  const commandHandledRef = useRef(false);
+  useEffect(() => {
+    const cmd = props.command;
+    if (!cmd || commandHandledRef.current || isUnsupportedIPad) return;
+    commandHandledRef.current = true;
+    const timer = setTimeout(() => void runCommand(cmd), 600);
+    return () => clearTimeout(timer);
+  }, []);
+
   useEffect(() => {
     if (isUnsupportedIPad) return;
     const onScene = (phase: string) => {
@@ -1303,6 +1847,8 @@ export function App(props: {
       fireToast(s.map.addedFavToast);
     },
     onRenameFavorite: (id: string, name: string) => setFavorites(renameFavorite(id, name)),
+    onUpdateFavorite: (id: string, patch: { name?: string; group?: string; note?: string }) =>
+      setFavorites(updateFavorite(id, patch)),
     onRemoveFavorite: (id: string) => {
       setFavorites(removeFavorite(id));
       fireToast(s.map.removedFavToast);
@@ -1329,6 +1875,7 @@ export function App(props: {
     },
     onToast: fireToast,
     onClose: canDismiss ? () => dismiss() : undefined,
+    motion: motionProps,
     homeTabSwitcher: isHomeScreen
       ? { currentTab: homeTab, onSelectTab: (tab: number) => tabSelection.setValue(tab) }
       : undefined,
