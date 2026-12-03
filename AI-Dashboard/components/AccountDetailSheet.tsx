@@ -8,7 +8,6 @@ import {
   Label,
   LabeledContent,
   NavigationStack,
-  ProgressView,
   Section,
   Spacer,
   Text,
@@ -52,21 +51,15 @@ import {
   saveEnvelopeToKeychain,
 } from "../utils/credential_store"
 import { getProviderMeta, localizeAccountName } from "../utils/providers_catalog"
-import {
-  formatShortDateTime,
-  formatWalletAmount,
-  formatWindowQuotaBreakdown,
-  formatWindowRemainingFraction,
-  formatWindowTitle,
-} from "../utils/quota_formatting"
+import { formatShortDateTime } from "../utils/quota_formatting"
 import {
   adaptiveProminentButtonStyle,
   adaptiveSecondaryButtonStyle,
   computeAccountOverallQuota,
   loginMethodBadgeText,
-  remainingQuotaColor,
   routeCategoryTitle,
 } from "../utils/theme"
+import { AccountDetailQuotaSection } from "./AccountDetailQuotaSection"
 import { ProviderCardBackground } from "./ProviderCardBackground"
 import { ProviderIconView } from "./ProviderIconView"
 import { DeviceCodeLoginSheet } from "./DeviceCodeLoginSheet"
@@ -136,6 +129,7 @@ export function AccountDetailSheet(props: {
   account: SubscriptionAccount
   state: AccountQuotaState
   isDemoMode: boolean
+  animationsEnabled: boolean
   codexResetStatus?: CodexResetStatus | null
   embedded?: boolean
   zoomNamespace?: any
@@ -760,66 +754,7 @@ export function AccountDetailSheet(props: {
         </Section>
 
         {snapshot ? (
-          <Section
-            header={<Text>{`${localize("最新采集额度明细")} (${snapshot.windows.length})`}</Text>}
-            footer={
-              <Text>
-                {localize(`采集时间：${formatShortDateTime(snapshot.collectedAt) ?? snapshot.collectedAt}`)}
-              </Text>
-            }
-          >
-            {snapshot.windows.map((win) => {
-              if (win.wallet) {
-                return (
-                  <LabeledContent
-                    key={win.id}
-                    title={localize(win.name)}
-                    value={formatWalletAmount(win.wallet.total, win.wallet)}
-                  />
-                )
-              }
-              const remFrac = formatWindowRemainingFraction(win)
-              const breakdown = formatWindowQuotaBreakdown(win)
-              const statusColor = remainingQuotaColor(
-                breakdown.remainingPercent,
-                win.isExhausted
-              )
-              return (
-                <VStack
-                  key={win.id}
-                  alignment="leading"
-                  spacing={6}
-                  frame={{ maxWidth: "infinity", alignment: "leading" }}
-                >
-                  <HStack>
-                    <Text font="subheadline">{localize(formatWindowTitle(win))}</Text>
-                    <Spacer />
-                    <Text
-                      font="caption"
-                      fontWeight="semibold"
-                      monospacedDigit={true}
-                      foregroundStyle={
-                        win.isUnlimited ? "systemGreen" : statusColor
-                      }
-                    >
-                      {localize(breakdown.primaryRemainingText)}
-                    </Text>
-                  </HStack>
-                  {remFrac !== null ? (
-                    <ProgressView
-                      value={remFrac}
-                      total={1}
-                      progressViewStyle="linear"
-                      tint={statusColor}
-                    />
-                  ) : null}
-                  <Text font="caption2" foregroundStyle="secondaryLabel">
-                    {localize(breakdown.secondaryUsedText)}
-                  </Text>
-                </VStack>
-              )
-            })}
-          </Section>
+          <AccountDetailQuotaSection snapshot={snapshot} animationsEnabled={props.animationsEnabled} />
         ) : null}
 
         <Section header={<Text>{localize("基本资料")}</Text>}>

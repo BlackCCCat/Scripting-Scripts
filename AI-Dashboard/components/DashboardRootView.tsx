@@ -980,6 +980,7 @@ export function DashboardRootView(props: {
         <AccountDetailSheet
           key={acc.id}
           account={acc}
+          animationsEnabled={settings.dashboardAnimationsEnabled}
           state={accountStates[acc.id] ?? { type: "idle" }}
           isDemoMode={settings.isDemoMode}
           codexResetStatus={codexResetStatus}
@@ -1144,6 +1145,7 @@ export function DashboardRootView(props: {
                   <AccountDetailSheet
                     key={selectedAccountForDetail.id}
                     account={selectedAccountForDetail}
+                    animationsEnabled={settings.dashboardAnimationsEnabled}
                     state={
                       accountStates[selectedAccountForDetail.id] ?? {
                         type: "idle",
