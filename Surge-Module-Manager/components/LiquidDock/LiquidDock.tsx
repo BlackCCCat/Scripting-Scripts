@@ -39,12 +39,12 @@ export const LiquidDockPreview=({controller,appearance,width,modeId,decorated=fa
  <DockFrame controller={getDockModel(controller)} mode={getDockModel(controller).mode(modeId)} width={width??getDockModel(controller).mode(modeId).width} appearance={resolveDockAppearance(appearance)} interactive={false} decorated={decorated}/>
 
 type FrameProps={controller:DockModel;mode:DockMode;width:number;appearance:DockAppearance;interactive:boolean;decorated:boolean;origin?:{current:Rect|null};interaction?:DockInteraction}
-export const DockSurface=({appearance,radius=dockMetrics.height/2}:{appearance:DockAppearance;radius?:number}):VirtualNode=>{
+export const DockSurface=({appearance,radius=dockMetrics.height/2,frosted=false}:{appearance:DockAppearance;radius?:number;frosted?:boolean}):VirtualNode=>{
  const glass=parseInt(Device.systemVersion,10)>=26
  // Glass samples the content below the rail. A second filled surface would
  // obscure that content before refraction and compound the same tint twice.
  return <RoundedRectangle cornerRadius={radius} fill={glass?"clear":appearance.surface} allowsHitTesting={false}
-   glassEffect={glass?{glass:UIGlass.clear().tint(appearance.surface),shape:{type:"rect",cornerRadius:radius}}:false}
+   glassEffect={glass?{glass:(frosted?UIGlass.regular():UIGlass.clear()).tint(appearance.surface),shape:{type:"rect",cornerRadius:radius}}:false}
    stroke={appearance.border}/>
 }
 const DockFrame=({controller,mode,width,appearance,interactive,decorated,origin,interaction}:FrameProps):VirtualNode=>{

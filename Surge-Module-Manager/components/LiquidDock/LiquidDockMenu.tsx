@@ -6,4 +6,4 @@ import { DockSurface } from "./LiquidDock"
 export type DockMenuPresentation = MenuPresentation
 export const LiquidDockMenu = ({ presentation, appearance, onDismiss }: {
   presentation: DockMenuPresentation | null; appearance?: Partial<DockAppearance>; onDismiss: () => void
-}): VirtualNode => <AnchoredMenu presentation={presentation} surface={<DockSurface radius={22} appearance={resolveDockAppearance(appearance)}/>} onDismiss={onDismiss}/>
+}): VirtualNode => <AnchoredMenu presentation={presentation} surface={<DockSurface radius={22} frosted appearance={resolveDockAppearance(appearance)}/>} onDismiss={onDismiss}/>
