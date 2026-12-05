@@ -48,7 +48,7 @@ function PhotoOverlay({ image, blocks, selecting, selected, onSelect, onTap }: {
   selecting: boolean
   selected: number[]
   onSelect: (index: number) => void
-  onTap: () => void
+  onTap?: () => void
 }) {
   return (
     <GeometryReader frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
@@ -61,24 +61,24 @@ function PhotoOverlay({ image, blocks, selecting, selected, onSelect, onTap }: {
         const top = (proxy.size.height - displayHeight) / 2
         return (
           <ZStack frame={{ width: proxy.size.width, height: proxy.size.height }}
-            contentShape="rect" clipped onTapGesture={onTap}>
+            contentShape={onTap ? "rect" : undefined} clipped onTapGesture={onTap}>
             <Image image={image} resizable
-              frame={{ width, height: displayHeight }}
-              position={{ x: proxy.size.width / 2, y: proxy.size.height / 2 }} />
+              frame={{ width, height: displayHeight }} />
             {selecting ? blocks.map((block, index) => {
               const box = block.box
-              const boxWidth = Math.max(28, box.width * width)
-              const boxHeight = Math.max(24, box.height * displayHeight)
               const centerX = left + (box.x + box.width / 2) * width
               const centerY = top + (1 - box.y - box.height / 2) * displayHeight
               const isSelected = selected.includes(index)
-              return <Rectangle key={index}
-                fill={isSelected ? "rgba(0,122,255,0.24)" : "rgba(0,122,255,0.08)"}
-                stroke={isSelected ? "accentColor" : "white"}
-                frame={{ width: boxWidth, height: boxHeight }}
+              return <Button key={index} buttonStyle="plain"
                 position={{ x: centerX, y: centerY }}
                 accessibilityLabel={`${isSelected ? "已选中" : "选择"}：${block.text}`}
-                onTapGesture={() => onSelect(index)} />
+                action={() => onSelect(index)}>
+                <Rectangle
+                  fill={isSelected ? "rgba(0,122,255,0.24)" : "rgba(0,122,255,0.08)"}
+                  stroke={isSelected ? "accentColor" : "white"}
+                  frame={{ width: box.width * width, height: box.height * displayHeight }}
+                  contentShape="rect" />
+              </Button>
             }) : null}
             {blocks.map((block, index) => {
               if (!block.translatedText.trim()) return null
@@ -401,7 +401,7 @@ export function PhotoTranslationView({ initialBatch = null, startInCamera = fals
       if (!decoded) throw new Error("无法读取相机交付的照片。")
       const prepared = preparePhotoImage(decoded)
       seenCaptureIds.current.add(batch.captureId)
-      void recognizeImage(prepared, Device.orientation, previewAspectRef.current)
+      void recognizeImage(prepared)
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error))
     }
@@ -585,7 +585,7 @@ export function PhotoTranslationView({ initialBatch = null, startInCamera = fals
     : message
   const statusText = status && !(image && busy)
     ? <Text foregroundStyle={showingCaptureSurface ? "white" : "label"}
-        background={image ? "regularMaterial" : undefined}
+        allowsHitTesting={false}
         padding={{ horizontal: 20, vertical: 8 }}>{status}</Text>
     : !camera && !image ? <Text foregroundStyle="secondaryLabel">拍照或从相册选择图片，再点选文字翻译。</Text> : null
   return (
@@ -635,9 +635,8 @@ export function PhotoTranslationView({ initialBatch = null, startInCamera = fals
             ? current.filter((id) => id !== index) : [...current, index])
           setMessage(SELECT_TEXT_MESSAGE)
         }}
-        onTap={() => {
-        if (result && !busy) setControlsVisible(!controlsVisible)
-      }} /> : null}
+        onTap={result && !busy ? () => setControlsVisible(!controlsVisible) : undefined}
+      /> : null}
       {image && busy ? (
         <VStack spacing={10} padding={16}
           glassEffect={useGlass ? { type: "rect", cornerRadius: 16 } : undefined}

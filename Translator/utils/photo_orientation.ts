@@ -1,4 +1,5 @@
 const MAX_IMAGE_DIMENSION = 2000
+const MAX_PIXEL_BUFFER_BYTES = 64 * 1024 * 1024
 const OCR_OPTIONS: RecognizeTextOptions = {
   recognitionLevel: "accurate",
   usesLanguageCorrection: true,
@@ -15,6 +16,20 @@ export function preparePhotoImage(image: UIImage) {
   }
 
   if (image.imageOrientation !== "up" && image.imageOrientation !== "unknown") {
+    // Bake EXIF orientation into the pixels so OCR and the displayed image agree.
+    const pixelLongSide = Math.max(image.width, image.height) * image.scale
+    if (typeof image.toPixels === "function" && typeof UIImage.fromPixels === "function") {
+      try {
+        const source = pixelLongSide > MAX_IMAGE_DIMENSION
+          ? image.preparingThumbnail({ width: MAX_IMAGE_DIMENSION, height: MAX_IMAGE_DIMENSION }) ?? image
+          : image
+        if (source.width * source.height * source.scale ** 2 * 4 <= MAX_PIXEL_BUFFER_BYTES) {
+          return UIImage.fromPixels({ ...source.toPixels({ dataType: "data" }), scale: 1 })
+        }
+      } catch {
+        // Fall back to rendering if pixel conversion fails.
+      }
+    }
     const normalized = image.renderedIn(size)
     if (!normalized) throw new Error("无法校正图片方向。")
     return normalized
@@ -56,7 +71,7 @@ function cropToPreview(image: UIImage, result: Recognition, aspect: number) {
       ? [{ ...candidate, boundingBox: { x: left, y: bottom, width: right - left, height: top - bottom } }]
       : []
   })
-  return { image: cropped, result: { ...result, candidates } }
+  return candidates.length ? { image: cropped, result: { ...result, candidates } } : { image, result }
 }
 
 export async function recognizePhotoText(
@@ -69,38 +84,38 @@ export async function recognizePhotoText(
   } = {}
 ) {
   const { orientation, previewAspect, outputRotation, isCurrent = () => true } = options
-  const matchesPreview = (candidate: UIImage) => previewAspect == null ||
+  let bestResult = await Vision.recognizeText(image, OCR_OPTIONS)
+  // Imported photos already have a display orientation; OCR must not change it.
+  if (previewAspect == null) return { image, result: bestResult }
+
+  const matchesPreview = (candidate: UIImage) =>
     Math.abs(candidate.width - candidate.height) < 1 ||
     (candidate.width >= candidate.height) === (previewAspect >= 1)
-  const finish = (candidate: UIImage, result: Recognition) => previewAspect == null
-    ? { image: candidate, result }
-    : cropToPreview(candidate, result, previewAspect)
+  const finish = (candidate: UIImage, result: Recognition) =>
+    matchesPreview(candidate)
+      ? cropToPreview(candidate, result, previewAspect)
+      : { image: candidate, result }
   const connectionAngle = outputRotation == null ? null : ((outputRotation % 360) + 360) % 360
-  if (previewAspect != null && !matchesPreview(image) && connectionAngle != null) {
-    const correction = Math.abs(connectionAngle - 90) < 1 ? 270
-      : Math.abs(connectionAngle - 270) < 1 ? 90 : null
-    if (correction != null) {
-      const corrected = image.rotated(correction)
-      const result = await Vision.recognizeText(corrected, OCR_OPTIONS)
-      return finish(corrected, result)
-    }
-  }
   let bestImage = image
-  let bestResult = await Vision.recognizeText(image, OCR_OPTIONS)
-  let bestScore = matchesPreview(image) ? recognitionScore(bestResult) : -Infinity
+  let bestScore = recognitionScore(bestResult)
   const characterCount = bestResult.candidates.reduce((count, item) => count + item.content.trim().length, 0)
 
   const sidewaysCapture = orientation === "landscapeLeft" || orientation === "landscapeRight" || orientation === "portraitUpsideDown"
-  // The screen direction wins over device orientation, which can stay portrait when rotation lock is on.
-  if (matchesPreview(image) && !sidewaysCapture && characterCount >= 24 && bestScore / characterCount >= 0.75) {
+  if (!sidewaysCapture && characterCount >= 24 && bestScore / characterCount >= 0.75) {
     return finish(bestImage, bestResult)
   }
 
-  for (const angle of rotationAngles(orientation)) {
+  // The capture angle orders retries, but the preview aspect must not reject readable text.
+  const angles = rotationAngles(orientation)
+  if (!matchesPreview(image) && connectionAngle != null) {
+    const correction = Math.abs(connectionAngle - 90) < 1 ? 270
+      : Math.abs(connectionAngle - 270) < 1 ? 90 : null
+    if (correction != null) angles.unshift(correction)
+  }
+  for (const angle of new Set(angles)) {
     if (!isCurrent()) break
     try {
       const rotated = image.rotated(angle)
-      if (!matchesPreview(rotated)) continue
       const result = await Vision.recognizeText(rotated, OCR_OPTIONS)
       const score = recognitionScore(result)
       if (score > bestScore * 1.15) {
