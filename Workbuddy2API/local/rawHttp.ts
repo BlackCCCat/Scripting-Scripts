@@ -3,6 +3,9 @@ import { newDiagnosticTrace, reportServerIssue, type DiagnosticTrace } from "./d
 
 const MAX_BODY = 8 * 1024 * 1024
 const MAX_HEADERS = 16 * 1024
+const HEADER_END = "\r\n\r\n"
+const MAX_WIRE_BODY = MAX_BODY + 64 * 1024
+const CHUNK_PAGE = 16 * 1024
 const REQUEST_IDLE_TIMEOUT = 60_000
 const RESPONSE_IDLE_TIMEOUT = 610_000
 
@@ -115,30 +118,74 @@ export class HttpReply {
   }
 }
 
-function chunkedBody(bytes: Buffer): Buffer | null {
-  const parts: Buffer[] = []
-  let offset = 0, size = 0
-  while (true) {
-    const end = bytes.indexOf("\r\n", offset)
-    if (end < 0) return null
-    const token = bytes.toString("ascii", offset, end).split(";", 1)[0]
-    if (!/^[\da-f]+$/i.test(token)) throw new Error("分块请求格式错误")
-    const length = Number.parseInt(token, 16)
-    if (!Number.isSafeInteger(length) || size + length > MAX_BODY) throw new Error("请求体超过 8 MB")
-    offset = end + 2
-    if (length === 0) {
-      if (bytes.length < offset + 2) return null
-      if (bytes.toString("ascii", offset, offset + 2) !== "\r\n") throw new Error("不支持请求尾部字段")
-      const result = Buffer.allocUnsafe(size)
-      let position = 0
-      for (const part of parts) { result.set(part, position); position += part.length }
-      return result
+type BodyReader = (incoming: Buffer) => Buffer | null
+
+function fixedBodyReader(length: number): BodyReader {
+  const body = Buffer.allocUnsafe(length)
+  let written = 0
+  return incoming => {
+    const count = Math.min(length - written, incoming.length)
+    if (count) body.set(incoming.subarray(0, count), written)
+    written += count
+    return written === length ? body : null
+  }
+}
+
+function chunkedBodyReader(): BodyReader {
+  // Fixed pages keep tiny HTTP chunks from retaining a separate Buffer view each.
+  const pages: Buffer[] = []
+  let size = 0, remaining = 0
+  let state: "size" | "data" | "dataEnd" | "finalEnd" = "size"
+  let hasDigit = false, extension = false, sawCR = false
+
+  return incoming => {
+    let offset = 0
+    while (offset < incoming.length) {
+      if (state === "data") {
+        const pageOffset = size % CHUNK_PAGE
+        if (pageOffset === 0) pages.push(Buffer.allocUnsafe(CHUNK_PAGE))
+        const count = Math.min(remaining, incoming.length - offset, CHUNK_PAGE - pageOffset)
+        pages[pages.length - 1].set(incoming.subarray(offset, offset + count), pageOffset)
+        offset += count
+        size += count
+        remaining -= count
+        if (remaining === 0) state = "dataEnd"
+        continue
+      }
+
+      const byte = incoming[offset++]
+      if (state === "dataEnd" || state === "finalEnd") {
+        if (byte !== (sawCR ? 10 : 13))
+          throw new Error(state === "finalEnd" ? "不支持请求尾部字段" : "分块请求格式错误")
+        sawCR = !sawCR
+        if (sawCR) continue
+        if (state === "finalEnd") {
+          const body = Buffer.allocUnsafe(size)
+          for (let position = 0; position < size; position += CHUNK_PAGE)
+            body.set(pages[position / CHUNK_PAGE].subarray(0, size - position), position)
+          return body
+        }
+        state = "size"
+      } else if (sawCR && byte === 10) {
+        state = remaining === 0 ? "finalEnd" : "data"
+        hasDigit = extension = sawCR = false
+      } else if (extension) {
+        sawCR = byte === 13
+      } else {
+        if (sawCR) throw new Error("分块请求格式错误")
+        if (hasDigit && byte === 13) sawCR = true
+        else if (hasDigit && byte === 59) extension = true
+        else {
+          const lower = byte | 32
+          const digit = byte >= 48 && byte <= 57 ? byte - 48 : lower >= 97 && lower <= 102 ? lower - 87 : -1
+          if (digit < 0) throw new Error("分块请求格式错误")
+          hasDigit = true
+          remaining = remaining * 16 + digit
+          if (size + remaining > MAX_BODY) throw new Error("请求体超过 8 MB")
+        }
+      }
     }
-    if (bytes.length < offset + length + 2) return null
-    if (bytes.toString("ascii", offset + length, offset + length + 2) !== "\r\n") throw new Error("分块请求格式错误")
-    parts.push(bytes.subarray(offset, offset + length))
-    size += length
-    offset += length + 2
+    return null
   }
 }
 
@@ -182,28 +229,38 @@ export class RawHttpServer {
     const reply = new HttpReply(socket, newDiagnosticTrace())
     const idle = (ms: number) => quietly(() => socket.setTimeout(ms, () => { reply.trace?.mark("socket.idle_timeout"); reply.destroy() }), error => reply.trace?.fail("socket.timeout", error))
     idle(REQUEST_IDLE_TIMEOUT)
-    let bytes = Buffer.alloc(0)
-    let headersEnd = -1
-    let bodyLength = 0
-    let chunked = false
+    let pendingHead: Buffer | null = null
+    let headLength = 0
+    let readBody: BodyReader | null = null
+    let wireBodyBytes = 0
     let method = "", path = "", received = false
     socket.on("end", () => { if (!received) reply.destroy() })
     socket.on("data", data => {
       if (received) return
-      const incoming = typeof data === "string" ? Buffer.from(data) : data
-      const combined = Buffer.allocUnsafe(bytes.length + incoming.length)
-      combined.set(bytes, 0)
-      combined.set(incoming, bytes.length)
-      bytes = combined
       try {
-        if (headersEnd < 0) {
-          headersEnd = bytes.indexOf("\r\n\r\n")
+        const incoming = typeof data === "string" ? Buffer.from(data) : data
+        let payload = incoming
+        if (!readBody) {
+          let head = incoming.subarray(0, MAX_HEADERS + HEADER_END.length)
+          let headersEnd = pendingHead ? -1 : head.indexOf(HEADER_END)
           if (headersEnd < 0) {
-            if (bytes.length > MAX_HEADERS) throw new Error("请求头过大")
-            return
+            pendingHead ??= Buffer.allocUnsafe(MAX_HEADERS + HEADER_END.length)
+            const count = Math.min(incoming.length, pendingHead.length - headLength)
+            pendingHead.set(incoming.subarray(0, count), headLength)
+            head = pendingHead.subarray(0, headLength + count)
+            headersEnd = head.indexOf(HEADER_END, Math.max(0, headLength - HEADER_END.length + 1))
+            if (headersEnd < 0) {
+              headLength += count
+              if (headLength > MAX_HEADERS && ![1, 2, 3].some(length => {
+                const start = headLength - length
+                return start <= MAX_HEADERS && head.toString("latin1", start) === HEADER_END.slice(0, length)
+              })) throw new Error("请求头过大")
+              return
+            }
           }
-          if (headersEnd > MAX_HEADERS) throw new Error("请求头过大")
-          const [first, ...lines] = bytes.toString("latin1", 0, headersEnd).split("\r\n")
+          payload = incoming.subarray(headersEnd + HEADER_END.length - headLength)
+          pendingHead = null
+          const [first, ...lines] = head.toString("latin1", 0, headersEnd).split("\r\n")
           const match = /^(GET|POST) (\/[^\s]*) HTTP\/1\.[01]$/.exec(first)
           if (!match) throw new Error("仅支持 HTTP/1.0 或 HTTP/1.1 GET/POST")
           method = match[1]
@@ -217,25 +274,27 @@ export class RawHttpServer {
             if (headers.has(name)) throw new Error("重复请求头不受支持")
             headers.set(name, line.slice(colon + 1).trim())
           }
-          chunked = headers.get("transfer-encoding")?.toLowerCase() === "chunked"
+          const chunked = headers.get("transfer-encoding")?.toLowerCase() === "chunked"
           if (headers.has("transfer-encoding") && !chunked || chunked && headers.has("content-length")) throw new Error("请求体编码不受支持")
           const length = headers.get("content-length") ?? "0"
           if (!chunked && !/^\d+$/.test(length)) throw new Error("Content-Length 无效")
-          bodyLength = chunked ? 0 : Number(length)
+          const bodyLength = chunked ? 0 : Number(length)
           if (!Number.isSafeInteger(bodyLength) || bodyLength > MAX_BODY) throw new Error("请求体超过 8 MB")
+          readBody = chunked ? chunkedBodyReader() : fixedBodyReader(bodyLength)
           if (headers.get("expect")?.toLowerCase() === "100-continue") socket.write("HTTP/1.1 100 Continue\r\n\r\n")
         }
-        const body = bytes.subarray(headersEnd + 4)
-        if (body.length > MAX_BODY + 64 * 1024) throw new Error("请求体超过 8 MB")
-        const complete = chunked ? chunkedBody(body) : body.length >= bodyLength ? body.subarray(0, bodyLength) : null
+        wireBodyBytes += payload.length
+        if (wireBodyBytes > MAX_WIRE_BODY) throw new Error("请求体超过 8 MB")
+        const complete = readBody(payload)
         if (!complete) return
         received = true
         idle(RESPONSE_IDLE_TIMEOUT)
-        bytes = Buffer.alloc(0)
+        readBody = null
         reply.trace?.mark("http.body", { bytes: complete.length })
         void this.handler({ method, path, body: complete.toString("utf8") }, reply).catch(error => { void reply.fail(error) })
       } catch (error) {
         received = true
+        readBody = pendingHead = null
         reply.trace?.fail("http.parse", error)
         void reply.json(400, { error: { message: error instanceof Error ? error.message : String(error), type: "invalid_request_error" } }).catch(() => reply.destroy())
       }
