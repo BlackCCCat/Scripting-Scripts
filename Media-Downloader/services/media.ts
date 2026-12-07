@@ -10,7 +10,8 @@ import {
   type DownloadProgressFn,
   type DownloadSuccess,
 } from "./douyin"
-import { formatBytes, formatEta, sanitizeFileName, sleep } from "../utils/common"
+import { extractFirstURL, formatBytes, formatEta, isCookieLoginRequiredError, sanitizeFileName, sleep } from "../utils/common"
+import { resolveXiaohongshuLoginRedirect, XIAOHONGSHU_DOMAINS } from "../utils/xiaohongshu"
 import { cancelBackgroundDownloads } from "./background-download"
 
 type ShellDownloadResult = {
@@ -157,10 +158,6 @@ function isTransientWebViewCleanupFailure(output: string | undefined): boolean {
   return /webview.*viewmodel.*cleanup|viewmodel.*cleanup/i.test(output || "")
 }
 
-function isCookieAuthProbeFailure(output: string | undefined): boolean {
-  return /cookies?|login|logged in|sign in|authentication|unauthori[sz]ed|forbidden|HTTP Error 40[13]|private video|members-only|not available/i.test(output || "")
-}
-
 function isTikTokWebpageUnexpectedFailure(output: string | undefined): boolean {
   return /ERROR:\s*\[TikTok\].*Unexpected response from webpage request/i.test(output || "")
 }
@@ -226,19 +223,23 @@ function serializeCookiesForYtDlp(cookies: Cookie[]): string {
 }
 
 export async function getDownloadSiteCookies(webView: WebViewController, url: string): Promise<Cookie[]> {
-  if (!isDouyinURL(url)) return webView.getCookies(url)
+  const host = hostFromURL(url)
+  const domains = isDouyinURL(url) ? ["douyin.com"]
+    : hostMatches(host, XIAOHONGSHU_DOMAINS) ? XIAOHONGSHU_DOMAINS
+    : null
+  if (!domains) return webView.getCookies(url)
   return (await webView.getAllCookies()).filter((cookie) =>
-    hostMatches(cookie.domain.toLowerCase().replace(/^\./, ""), ["douyin.com"]))
+    hostMatches(cookie.domain.toLowerCase().replace(/^\./, ""), domains))
 }
 
-async function writeYtDlpCookieFileForURL(url: string, log?: DownloadLogFn): Promise<string | undefined> {
+async function writeYtDlpCookieFileForURL(url: string, log?: DownloadLogFn, reportMissing = true): Promise<string | undefined> {
   try {
     await ensureTempDirectory()
-    const webView = new WebViewController()
+    const webView = new WebViewController({ ephemeral: false })
     try {
       const cookies = await getDownloadSiteCookies(webView, url)
       if (!cookies.length) {
-        log?.("未找到可用于当前站点的 WebView Cookie。")
+        if (reportMissing) log?.("未找到可用于当前站点的 WebView Cookie。")
         await removeIfExists(YTDLP_COOKIE_PATH)
         return undefined
       }
@@ -691,6 +692,7 @@ function platformLabel(url: string): string {
   if (hostMatches(host, ["twitch.tv"])) return "Twitch"
   if (hostMatches(host, ["reddit.com"])) return "Reddit"
   if (hostMatches(host, ["facebook.com", "fb.watch"])) return "Facebook"
+  if (hostMatches(host, XIAOHONGSHU_DOMAINS)) return "Xiaohongshu"
   return host || "Generic"
 }
 
@@ -700,7 +702,7 @@ export function detectMediaDownloadKind(url: string): MediaDownloadKind {
   if (isYouTubeURL(url)) return "youtube"
   if (isDouyinURL(url)) return "douyin"
   if (isHttpURL(url)) return "generic"
-  return "douyin"
+  throw new Error("请提供有效的 HTTP 或 HTTPS 下载链接。")
 }
 
 const YTDLP_VERSION_COMMANDS = [
@@ -1009,7 +1011,7 @@ async function probeYtDlpMedia(url: string, options: {
   let noCheckCertificate = false
   let effectiveURL = url
   let httpHeaders: Record<string, string> | undefined
-  let cookieFilePath: string | undefined
+  let cookieFilePath = await writeYtDlpCookieFileForURL(url, options.onLog, false)
   let extractorArgs: YtDlpExtractorArgs | undefined = options.platform === "TikTok" ? tiktokExtractorArgs() : undefined
   const runProbe = async (label: string): Promise<ShellExecutionResult> => {
     let attempt = await Shell.run(commandLine(buildYtDlpProbeArgs(effectiveURL, noCheckCertificate, httpHeaders, cookieFilePath, extractorArgs)), { timeout: 180 })
@@ -1031,10 +1033,21 @@ async function probeYtDlpMedia(url: string, options: {
     options.onProgress?.({ stage: `正在重试 ${options.platform} 媒体信息` })
     result = await runProbe(`yt-dlp ${options.platform} probe nocheckcertificate`)
   }
+  if (result.exitCode !== 0 && hostMatches(hostFromURL(url), XIAOHONGSHU_DOMAINS)) {
+    const contentURL = resolveXiaohongshuLoginRedirect(result.output || "")
+    if (contentURL && contentURL !== effectiveURL) {
+      effectiveURL = contentURL
+      httpHeaders = { "User-Agent": DESKTOP_BROWSER_UA, "Referer": "https://www.xiaohongshu.com/" }
+      cookieFilePath = cookieFilePath || await writeYtDlpCookieFileForURL(effectiveURL, options.onLog)
+      options.onLog?.("小红书短链跳转到登录页，改用 HTTPS 原作品地址并保留分享参数重试。")
+      options.onProgress?.({ stage: "正在重试 Xiaohongshu 媒体信息" })
+      result = await runProbe("yt-dlp Xiaohongshu probe content URL")
+    }
+  }
   if (result.exitCode !== 0 && options.platform === "Instagram" && isInstagramEmptyMediaResponse(result.output)) {
     effectiveURL = normalizeInstagramURL(url)
     httpHeaders = instagramBrowserHeaders(effectiveURL)
-    cookieFilePath = await writeYtDlpCookieFileForURL(effectiveURL, options.onLog)
+    cookieFilePath = cookieFilePath || await writeYtDlpCookieFileForURL(effectiveURL, options.onLog)
     options.onLog?.(`Instagram 返回空媒体数据，去除分享参数并使用浏览器 UA 重试：${effectiveURL}`)
     options.onProgress?.({ stage: "正在重试 Instagram 媒体信息" })
     result = await runProbe("yt-dlp Instagram probe browser headers")
@@ -1051,7 +1064,7 @@ async function probeYtDlpMedia(url: string, options: {
     options.onYtDlpStatus?.(true, updatedVersion)
     result = await runProbe("yt-dlp TikTok probe after update")
   }
-  if (result.exitCode !== 0 && !isTikTokWebpageUnexpectedFailure(result.output) && !cookieFilePath && isCookieAuthProbeFailure(result.output)) {
+  if (result.exitCode !== 0 && !isTikTokWebpageUnexpectedFailure(result.output) && !cookieFilePath && isCookieLoginRequiredError(result.output || "")) {
     options.onLog?.("媒体信息读取提示可能需要登录 Cookie，正在导出 WebView Cookie 后自动重试。")
     options.onProgress?.({ stage: `正在重试 ${options.platform} 媒体信息` })
     cookieFilePath = await writeYtDlpCookieFileForURL(effectiveURL, options.onLog)
@@ -1704,7 +1717,7 @@ async function downloadM3U8(
 }
 
 export async function downloadMedia(
-  sourceURL: string,
+  input: string,
   options?: {
     preferNoWatermark?: boolean
     onProgress?: DownloadProgressFn
@@ -1715,6 +1728,8 @@ export async function downloadMedia(
     onYtDlpStatus?: (ready: boolean, version: string | null) => void
   }
 ): Promise<DownloadSuccess> {
+  const sourceURL = extractFirstURL(input)
+  if (!sourceURL) throw new Error("请提供有效的 HTTP 或 HTTPS 下载链接。")
   if (options?.isCancelled?.()) throw new Error("下载已取消")
   const kind = detectMediaDownloadKind(sourceURL)
   if (kind === "youtube") return downloadGenericMedia(sourceURL, { ...options, platform: "YouTube" })

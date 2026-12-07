@@ -17,6 +17,7 @@ const ZH = {
   cancel: "取消",
   startDownload: "下载",
   emptyInput: "请先输入可下载链接。",
+  invalidURL: "请提供有效的 HTTP 或 HTTPS 下载链接。",
   emptyClipboard: "剪贴板中没有文本内容。",
   ready: "准备就绪。可粘贴抖音、YouTube、m3u8 或其它公开媒体链接后直接下载。",
   analyzing: "正在分析链接…",
@@ -94,6 +95,8 @@ const ZH = {
   canceled: "下载已取消",
   cookieLoginOpened: "请在内置浏览器登录，关闭后会保存 Cookie。",
   cookieLoginSaved: "已保存当前网站 Cookie",
+  cookieLoginEmpty: "未读取到该网站的 Cookie。请确认已在内置浏览器完成登录，并打开该网站的内容页面后再关闭。",
+  cookieLoginFailed: "读取网站 Cookie 失败",
   cookieLoginRetry: "该网站可能需要登录，关闭登录浏览器后会自动重试。",
 }
 
@@ -112,6 +115,7 @@ const EN: typeof ZH = {
   cancel: "Cancel",
   startDownload: "Download",
   emptyInput: "Enter a downloadable link first.",
+  invalidURL: "Enter a valid HTTP or HTTPS download link.",
   emptyClipboard: "The clipboard does not contain text.",
   ready: "Ready. Paste a Douyin, YouTube, m3u8, or other public media URL to start.",
   analyzing: "Analyzing link...",
@@ -189,6 +193,8 @@ const EN: typeof ZH = {
   canceled: "Download canceled",
   cookieLoginOpened: "Log in with the in-app browser. Cookies are saved when you close it.",
   cookieLoginSaved: "Cookies saved for this site",
+  cookieLoginEmpty: "No cookies were found for this site. Complete login in the in-app browser and open a content page before closing it.",
+  cookieLoginFailed: "Failed to read website cookies",
   cookieLoginRetry: "This site may require login. The download will retry after you close the login browser.",
 }
 
@@ -205,6 +211,7 @@ export function getI18n(mode: LanguageMode): I18n {
 }
 
 const RUNTIME_EN_REPLACEMENTS: Array<[RegExp, string]> = [
+  [/^请提供有效的 HTTP 或 HTTPS 下载链接。$/, "Enter a valid HTTP or HTTPS download link."],
   [/^准备开始$/, "Preparing"],
   [/^正在分析链接…?$/, "Analyzing link..."],
   [/^正在检查 yt-dlp$/, "Checking yt-dlp"],
@@ -227,6 +234,7 @@ const RUNTIME_EN_REPLACEMENTS: Array<[RegExp, string]> = [
   [/^yt-dlp 更新输出：(.+)$/, "yt-dlp update output: $1"],
   [/^本次 yt-dlp 下载将继续使用 nocheckcertificate。$/, "This yt-dlp download will continue using nocheckcertificate."],
   [/^媒体信息读取提示可能需要登录 Cookie，正在导出 WebView Cookie 后自动重试。$/, "Media info indicates cookies may be required. Exporting WebView cookies and retrying."],
+  [/^小红书短链跳转到登录页，改用 HTTPS 原作品地址并保留分享参数重试。$/, "The Xiaohongshu short link redirected to login. Retrying the original content URL over HTTPS with share parameters preserved."],
   [/^Instagram 返回空媒体数据，去除分享参数并使用浏览器 UA 重试：(.+)$/, "Instagram returned empty media data. Retrying without share parameters and with a browser UA: $1"],
   [/^yt-dlp 下载使用规范化链接：(.+)$/, "yt-dlp download is using normalized URL: $1"],
   [/^Instagram 返回空媒体数据。该内容在 yt-dlp 匿名访问下不可用，可能需要登录 cookies，或 Instagram 对当前网络\/设备触发了风控。$/, "Instagram returned empty media data. This content is unavailable to yt-dlp anonymously; it may require login cookies, or Instagram may be rate-limiting this network/device."],

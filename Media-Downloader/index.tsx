@@ -51,7 +51,7 @@ import {
   saveDownloadedFilesToPhotos,
 } from "./services/file-actions"
 import { getPreferences, persistPreferences, type LanguageMode, type Preferences, type SaveMode } from "./services/preferences"
-import { extractFirstURL, formatBytes, formatDate, sleep } from "./utils/common"
+import { extractFirstURL, formatBytes, formatDate, isCookieLoginRequiredError, sleep } from "./utils/common"
 import { getI18n } from "./utils/i18n"
 import { useMarkdownReleaseNotesSheet } from "./components/release-notes-sheet"
 import { downloadAccent, DownloadBackdrop, DownloadCardRow, DownloadIconButton, DownloadLogCard, DownloadPanel, DownloadTaskCard, supportsDownloadGlass } from "./components/download-task-card"
@@ -122,10 +122,6 @@ async function removeDownloadSuccessFiles(record: DownloadSuccess): Promise<numb
     }
   }
   return deletedCount
-}
-
-function isCookieLoginRequiredError(message: string): boolean {
-  return /需要登录|cookies|login|authentication|empty media response|匿名访问下不可用/i.test(message)
 }
 
 async function deleteHistoryRecordAndFiles(record: HistoryRecord): Promise<number> {
@@ -705,8 +701,7 @@ function View() {
   }
 
   const openCookieLoginBrowser = async (targetURL?: string, retryHint = false): Promise<boolean> => {
-    const rawTarget = (targetURL || extractFirstURL(inputURL) || inputURL).trim()
-    let loginURL = extractFirstURL(rawTarget) || rawTarget
+    let loginURL = extractFirstURL(targetURL || inputURL)
     if (!loginURL) {
       const prompted = await Dialog.prompt({
         title: t.loginCookies,
@@ -719,15 +714,17 @@ function View() {
         selectAll: true,
       })
       if (!prompted?.trim()) return false
-      loginURL = extractFirstURL(prompted.trim()) || prompted.trim()
+      loginURL = extractFirstURL(prompted.trim())
     }
-    if (!/^https?:\/\//i.test(loginURL)) {
-      loginURL = `https://${loginURL}`
+    if (!loginURL) {
+      setStatus(t.invalidURL)
+      showToast(t.invalidURL)
+      return false
     }
 
     setStatus(retryHint ? t.cookieLoginRetry : t.cookieLoginOpened)
     showToast(retryHint ? t.cookieLoginRetry : t.cookieLoginOpened)
-    const webView = new WebViewController()
+    const webView = new WebViewController({ ephemeral: false })
     try {
       webView.setCustomUserAgent(DESKTOP_BROWSER_UA)
       await webView.loadURL(loginURL)
@@ -735,11 +732,17 @@ function View() {
         navigationTitle: t.loginCookies,
         fullscreen: true,
       })
-      const cookies = await getDownloadSiteCookies(webView, loginURL)
-      const message = `${t.cookieLoginSaved}：${cookies.length}`
+      const cookieURL = extractFirstURL(webView.url || "") || loginURL
+      const cookies = await getDownloadSiteCookies(webView, cookieURL)
+      const message = cookies.length ? `${t.cookieLoginSaved}：${cookies.length}` : t.cookieLoginEmpty
       setStatus(message)
       showToast(message)
-      return true
+      return cookies.length > 0
+    } catch (error) {
+      const message = `${t.cookieLoginFailed}：${error instanceof Error ? error.message : String(error)}`
+      setStatus(message)
+      showToast(message)
+      return false
     } finally {
       webView.dispose()
     }
@@ -764,9 +767,10 @@ function View() {
 
   const handleDownload = async (overrideInput?: string, retriedAfterCookieLogin = false) => {
     const rawInput = (overrideInput ?? inputURL).trim()
-    const url = extractFirstURL(rawInput) || rawInput
+    const url = extractFirstURL(rawInput)
     if (!url) {
-      setStatus(t.emptyInput)
+      setStatus(rawInput ? t.invalidURL : t.emptyInput)
+      showToast(rawInput ? t.invalidURL : t.emptyInput)
       return
     }
     let retryAfterLoginInput: string | null = null

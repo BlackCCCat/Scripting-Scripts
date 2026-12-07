@@ -38,7 +38,13 @@ export function extractFirstURL(text: string): string | null {
   const urlRegex = /(https?:\/\/[a-zA-Z0-9\-_.~!*'();:@&=+$,/?#[\]%]+)/i
   const match = text.match(urlRegex)
 
-  return match?.[0] || null
+  const url = match?.[0]
+  return url && /^https?:\/\/[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d+)?(?:[/?#]|$)/i.test(url) ? url : null
+}
+
+export function isCookieLoginRequiredError(message: string): boolean {
+  if (/is not a valid URL|请提供有效的 HTTP 或 HTTPS 下载链接/.test(message)) return false
+  return /需要登录|fresh cookies|cookies?[^\r\n]*(?:needed|required|expired)|login|log in|logged in|sign in|authentication|unauthori[sz]ed|forbidden|HTTP Error 40[13]|private video|members-only|empty media response|匿名访问下不可用/i.test(message)
 }
 
 export function getString(value: unknown): string | null {
