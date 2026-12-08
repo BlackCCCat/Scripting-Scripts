@@ -1,43 +1,50 @@
 {
-  "contributors": [],
-  "localizedDescriptions": {
-    "en": "",
-    "it": "",
-    "es": "",
-    "pt": "",
-    "ru": "",
-    "de": "",
-    "zh": "",
-    "ja": "",
-    "fr": ""
+  "runInApp" : false,
+  "permissions" : null,
+  "name" : "Calendar Pomodoro",
+  "author" : {
+    "name" : "BlackCCCat",
+    "email" : null,
+    "homepage" : "https:\/\/github.com\/BlackCCCat"
   },
-  "localizedNames": {
-    "it": "",
-    "de": "",
-    "fr": "",
-    "zh": "",
-    "pt": "",
-    "en": "",
-    "ja": "",
-    "ru": "",
-    "es": ""
+  "intentInputTypes" : [
+
+  ],
+  "remoteDefinitionId" : null,
+  "description" : "",
+  "entry" : "index.tsx",
+  "color" : "rgba(252, 124, 93,1)",
+  "icon" : "calendar.badge.clock",
+  "contributors" : [
+
+  ],
+  "version" : "3.0.5",
+  "remoteResource" : {
+    "url" : "https:\/\/github.com\/BlackCCCat\/Scripting-Scripts\/tree\/main\/Calendar-Pomodoro",
+    "hash" : "a463fda175ed8720d713a12a2cac4281",
+    "autoUpdateInterval" : 86400
   },
-  "remoteResource": {
-    "url": "https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Calendar-Pomodoro",
-    "hash": "",
-    "autoUpdateInterval": 86400
+  "localizedDescriptions" : {
+    "ru" : "",
+    "es" : "",
+    "pt" : "",
+    "en" : "",
+    "fr" : "",
+    "zh" : "",
+    "it" : "",
+    "ja" : "",
+    "de" : ""
   },
-  "runInApp": false,
-  "author": {
-    "email": null,
-    "name": "BlackCCCat",
-    "homepage": "https://github.com/BlackCCCat"
-  },
-  "icon": "calendar.badge.clock",
-  "intentInputTypes": [],
-  "iconImage": "https://raw.githubusercontent.com/BlackCCCat/Scripting-Scripts/refs/heads/main/src/CalendarTomatoLogger.PNG",
-  "name": "Calendar Pomodoro",
-  "color": "rgba(252, 124, 93,1)",
-  "version": "3.0.4",
-  "description": ""
+  "iconImage" : "https:\/\/raw.githubusercontent.com\/BlackCCCat\/Scripting-Scripts\/refs\/heads\/main\/src\/CalendarTomatoLogger.PNG",
+  "localizedNames" : {
+    "it" : "",
+    "es" : "",
+    "de" : "",
+    "ja" : "",
+    "fr" : "",
+    "zh" : "",
+    "en" : "",
+    "pt" : "",
+    "ru" : ""
+  }
 }

@@ -45,7 +45,7 @@ export function TaskEditView(props: {
   const [selectedSourceIds, setSelectedSourceIds] = useState<string[]>([])
   // 账户筛选后的可写日历
   const [calendars, setCalendars] = useState<Calendar[]>([])
-  const [calendarIdx, setCalendarIdx] = useState(0)
+  const [calendarIdx, setCalendarIdx] = useState(props.initial ? -1 : 0)
   const initialSourceInjectedRef = useRef(false)
   // 计时选项：倒计时由主页底部时间轴临时决定，任务设置页只保留通知配置
   const [useNotification, setUseNotification] = useState(
@@ -56,7 +56,7 @@ export function TaskEditView(props: {
     const idx = NOTIFICATION_INTERVAL_OPTIONS.findIndex((opt) => opt.minutes === minutes)
     return idx >= 0 ? idx : 0
   })
-  const [appleHealthEnabled, setAppleHealthEnabled] = useState(true)
+  const [appleHealthEnabled, setAppleHealthEnabled] = useState(!Device.isMac)
   const [syncMindfulMinutes, setSyncMindfulMinutes] = useState(
     Boolean(props.initial?.syncMindfulMinutes ?? false)
   )
@@ -81,7 +81,7 @@ export function TaskEditView(props: {
         return
       }
     }
-    setCalendarIdx((idx) => (idx >= 0 && idx < calendars.length ? idx : 0))
+    setCalendarIdx(props.initial ? -1 : 0)
   }, [calendars, props.initial?.calendarId])
 
   useEffect(() => {
@@ -110,7 +110,7 @@ export function TaskEditView(props: {
       const list = Calendar.getSources?.() ?? []
       setSources(list)
       const data = await loadSettings()
-      setAppleHealthEnabled(data.linkAppleHealth)
+      setAppleHealthEnabled(!Device.isMac && data.linkAppleHealth)
       const availableIds = list.map((src) => src.identifier)
       const savedIds = data.selectedCalendarSourceIds ?? []
       const savedAvailableIds = savedIds.filter((id) => availableIds.includes(id))
@@ -195,7 +195,7 @@ export function TaskEditView(props: {
         navigationTransition={props.navigationTransition}
         navigationTitle={props.title}
         navigationBarTitleDisplayMode="inline"
-        toolbar={{
+        toolbar={Device.isMac ? undefined : {
           topBarTrailing: (
             <Button
               title="保存"
@@ -208,7 +208,8 @@ export function TaskEditView(props: {
         }}
       >
         {/* 表单分区：任务设置/计时选项 */}
-        <Form formStyle="grouped">
+        {Device.isMac && <Button title="保存" action={() => void onSave()} />}
+        <Form formStyle={Device.isMac ? "automatic" : "grouped"}>
           <Section header={<Text>任务设置与日历</Text>}>
             <TextField
               label={<Text>任务名称</Text>}
@@ -228,9 +229,10 @@ export function TaskEditView(props: {
                   setCalendarIdx(idx)
                 }}
               >
-                {calendars.map((cal, idx) => (
+                <Text tag={-1}>请选择本机日历</Text>
+                 {calendars.map((cal, idx) => (
                   <Text key={cal.identifier} tag={idx}>
-                    {cal.title}
+                    {cal.source?.title ? `${cal.source.title} · ${cal.title}` : cal.title}
                   </Text>
                 ))}
               </Picker>

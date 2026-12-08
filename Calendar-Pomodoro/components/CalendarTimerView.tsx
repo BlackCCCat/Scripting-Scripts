@@ -89,7 +89,7 @@ import {
 import { TaskEditView } from "./TaskEditView";
 // 任务统计页面
 import { TaskStatsView, loadCalendarEventsByChunks } from "./TaskStatsView";
-import { FocusHistoryChart } from "./FocusHistoryChart";
+import { FocusHistoryChart, useFocusHistory } from "./FocusHistoryChart";
 // 总体报告页
 import { OverallReportView } from "./OverallReportView";
 // 设置页
@@ -141,7 +141,7 @@ function NoteEditorPage(props: { title: string; content: string }) {
   );
 }
 
-function NoteCodeEditorPage(props: { title: string; content: string }) {
+function NoteCodeEditorPage(props: { title: string; content: string; onDone?: (value: string | null) => void }) {
   const dismiss = Navigation.useDismiss();
   const [controller] = useState(
     () =>
@@ -157,6 +157,20 @@ function NoteCodeEditorPage(props: { title: string; content: string }) {
       controller.dispose();
     };
   }, [controller]);
+
+  if (props.onDone) return (
+    <VStack spacing={8} padding={12} frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
+      <HStack>
+        <Button title="取消" action={() => props.onDone?.(null)} />
+        <Spacer />
+        <Text font="headline">{props.title}</Text>
+        <Spacer />
+        <Button title="保存" action={() => props.onDone?.(String(controller.content ?? ""))} />
+      </HStack>
+      <Editor controller={controller} scriptName="Calendar Pomodoro Note"
+        frame={{ minHeight: 180, maxWidth: "infinity", maxHeight: "infinity" }} />
+    </VStack>
+  );
 
   return (
     <NavigationStack presentationDetents={["large"]} presentationDragIndicator="visible">
@@ -531,7 +545,7 @@ function FocusStopButton(props: {
   const useGlass = Number.parseInt(Device.systemVersion, 10) >= 26;
   return (
     <Button
-      buttonStyle={useGlass ? "glassProminent" : "borderedProminent"}
+      buttonStyle={Device.isMac ? "plain" : useGlass ? "glassProminent" : "borderedProminent"}
       disabled={props.disabled}
       action={props.action}
       tint={props.tint as any}
@@ -540,8 +554,9 @@ function FocusStopButton(props: {
       <HStack
         spacing={10}
         frame={{ maxWidth: "infinity", minHeight: 62, alignment: "center" }}
-        background="rgba(0,0,0,0.001)"
-        contentShape="rect"
+        background={Device.isMac ? { style: props.tint as any, shape: "capsule" } : "rgba(0,0,0,0.001)"}
+        foregroundStyle={Device.isMac ? "white" : undefined}
+        contentShape={Device.isMac ? "capsule" : "rect"}
       >
         <Image systemName="stop.fill" imageScale="large" />
         <Text font="headline" fontWeight="bold">
@@ -563,8 +578,7 @@ function FocusProgressLine(props: {
   const progress = countsDown
     ? Math.min(1, elapsed / props.countdownTotalMs)
     : (elapsed % hourMs) / hourMs;
-  const width = Math.max(12, Device.screen.width - 44);
-  const filledWidth = width * progress;
+
   const leftLabel = countsDown
     ? `已进行 ${formatCompactDuration(Math.min(elapsed, props.countdownTotalMs))}`
     : `本小时 ${Math.floor((elapsed % hourMs) / 60000)} / 60 分钟`;
@@ -574,17 +588,25 @@ function FocusProgressLine(props: {
 
   return (
     <VStack spacing={10} frame={{ maxWidth: "infinity" }}>
-      <ZStack frame={{ width, height: 12 }}>
-        <Capsule fill="separator" frame={{ width, height: 3 }} position={{ x: width / 2, y: 6 }} />
-        {filledWidth > 0 ? (
-          <Capsule fill={props.tint as any} frame={{ width: filledWidth, height: 3 }} position={{ x: filledWidth / 2, y: 6 }} />
-        ) : null}
-        <Circle
-          fill={props.tint as any}
-          frame={{ width: 10, height: 10 }}
-          position={{ x: Math.max(5, Math.min(width - 5, filledWidth)), y: 6 }}
-        />
-      </ZStack>
+      <GeometryReader frame={{ height: 12, maxWidth: "infinity" }}>
+        {proxy => {
+          const width = Math.max(12, proxy.size.width);
+          const filledWidth = width * progress;
+          return (
+            <ZStack frame={{ width, height: 12 }}>
+              <Capsule fill="separator" frame={{ width, height: 3 }} position={{ x: width / 2, y: 6 }} />
+              {filledWidth > 0 ? (
+                <Capsule fill={props.tint as any} frame={{ width: filledWidth, height: 3 }} position={{ x: filledWidth / 2, y: 6 }} />
+              ) : null}
+              <Circle
+                fill={props.tint as any}
+                frame={{ width: 10, height: 10 }}
+                position={{ x: Math.max(5, Math.min(width - 5, filledWidth)), y: 6 }}
+              />
+            </ZStack>
+          );
+        }}
+      </GeometryReader>
       <HStack frame={{ maxWidth: "infinity" }}>
         <Text font="caption" foregroundStyle="secondaryLabel" monospacedDigit>{leftLabel}</Text>
         <Spacer />
@@ -684,6 +706,7 @@ function FocusNotePreview(props: {
 
 function FocusTimerPage(props: {
   task: Task;
+  history: ReturnType<typeof useFocusHistory>;
   noteDraft: string;
   timerFrom: Date;
   timerTo: Date;
@@ -705,15 +728,16 @@ function FocusTimerPage(props: {
   onNote: () => void;
 }) {
   const colorScheme = useColorScheme();
-  const [entered, setEntered] = useState(false);
+  const [entered, setEntered] = useState(Device.isMac);
   const modeTint = props.timerCountsDown ? "systemBlue" : props.themeColor;
   const badgeTint = props.timerCountsDown ? "#0A84FF" : props.themeColor;
   const glowOpacity = entered ? (props.paused ? 0.42 : 1) : 0;
-  const shortScreen = Device.screen.height < 820;
+  const shortScreen = Device.isMac || Device.screen.height < 820;
   const compactLayout = props.embeddedInNavigation || shortScreen;
   const noteMinHeight = props.embeddedInNavigation ? 84 : shortScreen ? 108 : 136;
 
   useEffect(() => {
+    if (Device.isMac) return;
     const timer = setTimeout(() => setEntered(true), 40);
     return () => clearTimeout(timer);
   }, []);
@@ -747,7 +771,7 @@ function FocusTimerPage(props: {
         >
           {/* 只用原生滚动容器隔离正文的高度分配，不开放滚动。 */}
           <ScrollView
-            scrollDisabled
+            scrollDisabled={!Device.isMac}
             scrollIndicator="hidden"
             defaultScrollAnchor="top"
             frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
@@ -797,7 +821,7 @@ function FocusTimerPage(props: {
                   to={props.timerTo}
                   pauseTime={props.timerPauseTime}
                   countsDown={props.timerCountsDown}
-                  font={Math.min(64, Math.max(48, (Device.screen.width - 44) / 5.6))}
+                  font={Device.isMac ? 52 : Math.min(64, Math.max(48, (Device.screen.width - 44) / 5.6))}
                   monospacedDigit
                   fontWeight="heavy"
                   foregroundStyle={modeTint as any}
@@ -816,7 +840,7 @@ function FocusTimerPage(props: {
                   onEdit={props.onNote}
                 />
                 <FocusMilestones elapsedMs={props.elapsedMs} tint={props.themeColor} paused={props.paused} />
-                <FocusHistoryChart task={props.task} tint={props.themeColor} compact={shortScreen} />
+                <FocusHistoryChart history={props.history} tint={props.themeColor} compact={shortScreen} />
               </VStack>
             </VStack>
           </ScrollView>
@@ -879,6 +903,9 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
   const [focusMinutes, setFocusMinutes] = useState(0);
   const [timelineTouched, setTimelineTouched] = useState(false);
   const [showFocusPage, setShowFocusPage] = useState(false);
+  const [restoringAtLaunch, setRestoringAtLaunch] = useState(Device.isMac);
+  const [macNoteMode, setMacNoteMode] = useState<"code" | "plain" | null>(null);
+  const [macPlainNote, setMacPlainNote] = useState("");
   const [focusModeText, setFocusModeText] = useState("正计时");
   const [taskDurations, setTaskDurations] = useState<TaskDurationMap>({});
   const [taskDurationsLoading, setTaskDurationsLoading] = useState(false);
@@ -975,7 +1002,9 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
   }, []);
   useEffect(() => {
     // 首次进入：加载任务
-    void refreshTasks();
+    void refreshTasks().finally(() => {
+      if (!tasksLoadedRef.current) setRestoringAtLaunch(false);
+    });
     void refreshSettings();
   }, []);
   useEffect(() => {
@@ -1006,7 +1035,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
     if (!tasksLoadedRef.current) return;
     if (restoreDoneRef.current) return;
     restoreDoneRef.current = true;
-    void restoreSessionIfNeeded();
+    void restoreSessionIfNeeded().finally(() => setRestoringAtLaunch(false));
   }, [tasks]);
 
   // 根据 activeTaskId 取出当前任务
@@ -1014,6 +1043,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
     if (!activeTaskId) return null;
     return tasks.find((t) => t.id === activeTaskId) ?? null;
   }, [tasks, activeTaskId]);
+  const focusHistory = useFocusHistory(activeTask);
 
   useEffect(() => {
     // 将关键状态同步到 ref，供 Live Activity 回调使用
@@ -1379,7 +1409,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
         (!savedSession || savedSession.sessionStartAt === Number(control.runId))
         ? control.session : savedSession;
       if (control?.runId === String(session?.sessionStartAt)) lastControlUpdateRef.current = control.updatedAt;
-      const activities = await collectLiveActivities();
+      const activities = Device.isMac ? [] : await collectLiveActivities();
 
       // 没有进行中的会话时，清理掉残留的 Live Activity，避免“幽灵计时”
       if (!session || (!session.running && !session.paused)) {
@@ -1401,7 +1431,8 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
       const sessionStart = new Date(session.sessionStartAt);
       sessionStartAtRef.current = sessionStart;
       activeTaskRef.current = task;
-      noteDraftRef.current = task.noteDraft ?? "";
+      noteDraftRef.current = control?.runId === String(session.sessionStartAt) ? control.note : (task.noteDraft ?? "");
+      setNoteDraft(noteDraftRef.current);
       const segmentStart = session.segmentStartAt
         ? new Date(session.segmentStartAt)
         : null;
@@ -1538,7 +1569,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
   }
 
   async function addTask() {
-    if (props.homeScreenMode) {
+    if (Device.isMac || props.homeScreenMode) {
       setHomeRoute({ kind: "add" });
       return;
     }
@@ -1564,7 +1595,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
       await Dialog.alert({ message: "请先结束当前任务再编辑" });
       return;
     }
-    if (props.homeScreenMode) {
+    if (Device.isMac || props.homeScreenMode) {
       setHomeRoute({ kind: "edit", task });
       return;
     }
@@ -1587,7 +1618,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
 
   async function openTaskStats(task: Task) {
     // 点击任务行时进入统计页；这里不改变当前计时状态。
-    if (props.homeScreenMode) {
+    if (Device.isMac || props.homeScreenMode) {
       setHomeRoute({ kind: "stats", task });
       return;
     }
@@ -1627,7 +1658,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
       const found = list.find((c) => c.identifier === task.calendarId) ?? null;
       if (!found) {
         await Dialog.alert({
-          message: `找不到日历：${task.calendarTitle}，请重新选择。`,
+          message: `无法开始计时：本机找不到任务绑定的日历「${task.calendarTitle}」。请在任务编辑页检查关联日历。`,
         });
         return null;
       }
@@ -1768,6 +1799,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
     now: Date,
     elapsed: number,
   ): Promise<string | null> {
+    if (Device.isMac) return null;
     // 启动 Live Activity
     const activity = await ensureLiveActivity(true);
     if (!activity) return null;
@@ -1872,7 +1904,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
     activityReadyRef.current = false;
   }
 
-  async function startTask(task: Task, options?: { initialElapsedMs?: number }) {
+  async function startTask(task: Task, options?: { initialElapsedMs?: number; openFocus?: boolean }) {
     // 已经在计时当前任务则忽略
     if (running && activeTaskId === task.id) return;
 
@@ -1936,6 +1968,8 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
     setCompletedSegments([]);
     setRunning(true);
     setPaused(false);
+
+    if (options?.openFocus) setShowFocusPage(true);
 
     // 通知与 Live Activity
     await scheduleNotifications(task);
@@ -2223,7 +2257,16 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
   }
 
   async function openNoteEditor() {
-    const next = await editNote(noteDraft, "笔记");
+    if (Device.isMac) {
+      const settings = await loadSettings().catch(() => null);
+      setMacPlainNote(noteDraft);
+      setMacNoteMode(settings?.useEditorForNotes ? "code" : "plain");
+      return;
+    }
+    await saveFocusNote(await editNote(noteDraft, "笔记"));
+  }
+
+  async function saveFocusNote(next: string) {
     noteDraftRef.current = next;
     setNoteDraft(next);
     if (sessionStartAtRef.current) {
@@ -2262,12 +2305,11 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
       countdownSeconds > 0 ? countdownSeconds : null;
     setFocusModeText(countdownSeconds > 0 ? "倒计时" : "正计时");
     void selectTask(selectedTask.id);
-    await startTask(taskForSession, { initialElapsedMs });
-    setShowFocusPage(true);
+    await startTask(taskForSession, { initialElapsedMs, openFocus: true });
   }
 
   function openOverallReport() {
-    if (props.homeScreenMode) {
+    if (Device.isMac || props.homeScreenMode) {
       setHomeRoute({ kind: "report" });
       return;
     }
@@ -2286,7 +2328,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
   }
 
   async function openSettings() {
-    if (props.homeScreenMode) {
+    if (Device.isMac || props.homeScreenMode) {
       setHomeRoute({ kind: "settings" });
       return;
     }
@@ -2427,6 +2469,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
   const focusPage = activeTask ? (
     <FocusTimerPage
       task={activeTask}
+      history={focusHistory}
       noteDraft={noteDraft}
       timerFrom={focusTimerFrom}
       timerTo={focusTimerTo}
@@ -2439,7 +2482,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
       statusText={running ? "计时中" : paused ? "已暂停" : "已停止"}
       paused={paused}
       saving={saving}
-      embeddedInNavigation={props.homeScreenMode}
+      embeddedInNavigation={Device.isMac || props.homeScreenMode}
       navigationTransition={homeZoom("home-start")}
       onHome={withButtonHaptic(returnToHomeFromFocusPage)}
       onCancel={withButtonHaptic(cancelFromFocusPage)}
@@ -2488,10 +2531,10 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
                 matchedTransitionSource={homeZoomNamespace ? { id: "home-menu", namespace: homeZoomNamespace } : undefined}
               />
             }>
-              <Button
+              {!Device.isMac && <Button
                 title="刷新实时活动"
                 action={withButtonHaptic(refreshLiveActivityManually)}
-              />
+              />}
               <Button
                 title="显示报告"
                 action={withButtonHaptic(openOverallReport)}
@@ -2530,10 +2573,10 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
           ) : (
             <HStack>
               <Menu title="" systemImage="ellipsis.circle">
-                <Button
+                {!Device.isMac && <Button
                   title="刷新实时活动"
                   action={withButtonHaptic(refreshLiveActivityManually)}
-                />
+                />}
                 <Button
                   title="显示报告"
                   action={withButtonHaptic(openOverallReport)}
@@ -2565,7 +2608,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
               }
             : undefined
         }
-        fullScreenCover={{
+        fullScreenCover={Device.isMac ? undefined : {
           isPresented: !props.homeScreenMode && showFocusPage && Boolean(activeTask),
           onChanged: (value: boolean) => setShowFocusPage(value),
           content: focusPage,
@@ -2699,5 +2742,42 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
     return content;
   }
 
-  return <NavigationStack>{content}</NavigationStack>;
+  async function finishMacNote(value: string | null) {
+    if (value !== null) await saveFocusNote(value);
+    setMacNoteMode(null);
+  }
+
+  return <NavigationStack>{restoringAtLaunch ? (
+    <Text frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>正在恢复计时…</Text>
+  ) : Device.isMac && showFocusPage && activeTask ? (
+    macNoteMode === "code" ? (
+      <NoteCodeEditorPage title="笔记" content={noteDraft} onDone={value => void finishMacNote(value)} />
+    ) : macNoteMode === "plain" ? (
+      <VStack spacing={12} padding={12} frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
+        <HStack>
+          <Button title="取消" action={() => void finishMacNote(null)} />
+          <Spacer />
+          <Button title="保存" action={() => void finishMacNote(macPlainNote)} />
+        </HStack>
+        <TextField title="笔记" axis="vertical" value={macPlainNote} onChanged={setMacPlainNote}
+          frame={{ minHeight: 180, maxWidth: "infinity", maxHeight: "infinity", alignment: "topLeading" }} />
+      </VStack>
+    ) : (
+      <VStack spacing={0} frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
+        <HStack padding={8}>
+          <Button title="返回首页" action={returnToHomeFromFocusPage} />
+          <Spacer />
+        </HStack>
+        {focusPage}
+      </VStack>
+    )
+  ) : Device.isMac && homeRoute ? (
+    <VStack frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
+      {homeRoute.kind !== "settings" && <HStack padding={8}>
+        <Button title="返回" action={() => setHomeRoute(null)} />
+        <Spacer />
+      </HStack>}
+      {homeRouteContent}
+    </VStack>
+  ) : content}</NavigationStack>;
 }

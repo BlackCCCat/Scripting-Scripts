@@ -20,9 +20,7 @@ function formatTotal(ms: number): string {
   return hours > 0 ? `${hours}小时${minutes % 60}分` : `${minutes}分钟`;
 }
 
-export function FocusHistoryChart(
-  props: { task: Task; tint: string; compact: boolean },
-) {
+export function useFocusHistory(task: Task | null) {
   const todayKey = new Date().toDateString();
   const days = useMemo(() => {
     const today = new Date();
@@ -36,14 +34,18 @@ export function FocusHistoryChart(
         ),
     );
   }, [todayKey]);
-  const [dailyMs, setDailyMs] = useState<number[] | null>(null);
-  const [loadFailed, setLoadFailed] = useState(false);
+  const key = task ? JSON.stringify([task.id, task.name, task.calendarId, todayKey]) : null;
+  const [result, setResult] = useState<{ key: string; dailyMs: number[] | null } | null>(null);
 
   // 只在任务或自然日变化时读日历，不跟随计时器的每秒刷新查询。
   useEffect(() => {
+    if (!key || !task) return;
+    const currentTask = task;
+    const requestKey = key;
     let cancelled = false;
-    setDailyMs(null);
-    setLoadFailed(false);
+    const timeout = setTimeout(() => {
+      if (!cancelled) setResult({ key: requestKey, dailyMs: null });
+    }, 5000);
 
     async function load() {
       try {
@@ -53,7 +55,7 @@ export function FocusHistoryChart(
           days[6].getDate() + 1,
         );
         const events = await loadTaskEventsInRange(
-          props.task,
+          currentTask,
           days[0],
           rangeEnd,
         );
@@ -80,18 +82,32 @@ export function FocusHistoryChart(
             );
           }
         }
-        if (!cancelled) setDailyMs(totals);
+        if (!cancelled) setResult({ key: requestKey, dailyMs: totals });
       } catch (error) {
         console.warn("[Calendar Pomodoro] focus history unavailable", error);
-        if (!cancelled) setLoadFailed(true);
+        if (!cancelled) setResult({ key: requestKey, dailyMs: null });
+      } finally {
+        clearTimeout(timeout);
       }
     }
 
     void load();
     return () => {
       cancelled = true;
+      clearTimeout(timeout);
     };
-  }, [props.task.id, props.task.name, props.task.calendarId, todayKey]);
+  }, [key]);
+
+  const current = result?.key === key ? result : null;
+  return { days, dailyMs: current?.dailyMs ?? null, loadFailed: current !== null && current.dailyMs === null };
+}
+
+export function FocusHistoryChart(props: {
+  history: ReturnType<typeof useFocusHistory>;
+  tint: string;
+  compact: boolean;
+}) {
+  const { days, dailyMs, loadFailed } = props.history;
 
   const totalMs = dailyMs?.reduce((sum, value) => sum + value, 0) ?? 0;
   const chartHeight = props.compact ? 56 : 92;

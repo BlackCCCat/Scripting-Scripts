@@ -10,6 +10,8 @@ import {
   Navigation,
   NavigationStack,
   Section,
+  ScrollView,
+  Divider,
   Spacer,
   Text,
   Toggle,
@@ -103,6 +105,64 @@ export function SettingsView(props: { embeddedInNavigation?: boolean; navigation
     await persist({ ...settings, linkAppleHealth })
   }
 
+  const done = () => props.onDone ? props.onDone() : dismiss(settings)
+
+  if (Device.isMac) {
+    const content = (
+      <VStack spacing={0} frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "topLeading" }}>
+        <HStack padding={{ horizontal: 18, vertical: 12 }}>
+          <Text font="headline">设置</Text>
+          <Spacer />
+          <Button title="完成" action={done} />
+        </HStack>
+        <Divider />
+        <ScrollView frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "topLeading" }}>
+          <VStack spacing={18} frame={{ maxWidth: "infinity", alignment: "leading" }} padding={18}>
+            <VStack spacing={8} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+              <Text font="headline">外观</Text>
+              <HStack spacing={12}>
+                <Text>主题色</Text>
+                <Spacer />
+                <ColorPicker title="主题色" labelsHidden value={settings.themeColor as any}
+                  supportsOpacity={false} onChanged={value => void updateThemeColor(String(value))} />
+                <Button title="恢复默认" action={() => void updateThemeColor(DEFAULT_THEME_COLOR)} />
+              </HStack>
+            </VStack>
+            <Divider />
+            <VStack spacing={8} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+              <Text font="headline">笔记</Text>
+              <HStack spacing={12}>
+                <Text>使用编辑器编辑笔记</Text>
+                <Spacer />
+                <Toggle title="使用编辑器编辑笔记" labelsHidden toggleStyle="switch"
+                  value={settings.useEditorForNotes} onChanged={value => void updateUseEditorForNotes(value)} />
+              </HStack>
+            </VStack>
+            <Divider />
+            <VStack spacing={8} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+              <HStack>
+                <Button title="日历账户" systemImage={sourcesExpanded ? "chevron.down" : "chevron.right"}
+                  buttonStyle="plain" action={() => setSourcesExpanded(!sourcesExpanded)} />
+                <Spacer />
+                <Text font="caption" foregroundStyle="secondaryLabel">已选 {settings.selectedCalendarSourceIds.length}/{sources.length}</Text>
+              </HStack>
+              {sourcesExpanded && (sources.length ? sources.map(src => (
+                <HStack key={src.identifier} spacing={12} padding={{ vertical: 4 }}>
+                  <Text lineLimit={2}>{src.title}</Text>
+                  <Spacer />
+                  <Toggle title={src.title} labelsHidden toggleStyle="switch"
+                    value={settings.selectedCalendarSourceIds.includes(src.identifier)}
+                    onChanged={value => void toggleSource(src.identifier, value)} />
+                </HStack>
+              )) : <Text foregroundStyle="secondaryLabel">暂无日历账户</Text>)}
+            </VStack>
+          </VStack>
+        </ScrollView>
+      </VStack>
+    )
+    return props.embeddedInNavigation ? content : <NavigationStack>{content}</NavigationStack>
+  }
+
   const content = (
       <VStack
         navigationTransition={props.navigationTransition}
@@ -110,7 +170,7 @@ export function SettingsView(props: { embeddedInNavigation?: boolean; navigation
         navigationBarTitleDisplayMode="inline"
         toolbar={{
           topBarTrailing: (
-            <Button title="完成" action={() => props.onDone ? props.onDone() : dismiss(settings)} />
+            <Button title="完成" action={done} />
           ),
         }}
       >
@@ -138,7 +198,7 @@ export function SettingsView(props: { embeddedInNavigation?: boolean; navigation
             </Toggle>
           </Section>
 
-          <Section header={<Text>Apple Health</Text>}>
+          <Section header={<Text>Apple Health</Text>}> 
             <Toggle
               value={settings.linkAppleHealth}
               onChanged={(value: boolean) => void updateLinkAppleHealth(value)}
