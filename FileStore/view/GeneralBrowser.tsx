@@ -414,7 +414,10 @@ function FileRowLink({
         allowsFullSwipe: false,
         // 不设 destructive role：该角色会让 SwiftUI 将滑动动作按“立即删除”处理，
         // 即使随后弹出确认框，取消后再次滑动也会触发原生状态崩溃。
-        actions: [<Button title="删除" action={handleSwipeDelete} />, <Button title="简介" action={handleShowInfo} />],
+        actions: [
+          <Button title="删除" tint="systemRed" action={handleSwipeDelete} />,
+          <Button title="简介" tint="systemOrange" action={handleShowInfo} />,
+        ],
       }}
       leadingSwipeActions={isGrid ? undefined : {
         allowsFullSwipe: false,

@@ -470,8 +470,8 @@ export function SftpFolderPage({
       trailingSwipeActions={asGrid || onChoose || status ? undefined : {
         allowsFullSwipe: false,
         actions: [
-          <Button title="删除" action={() => remove(file)} />,
-          <Button title="简介" action={() => showInfo(file)} />,
+          <Button title="删除" tint="systemRed" action={() => remove(file)} />,
+          <Button title="简介" tint="systemOrange" action={() => showInfo(file)} />,
         ],
       }}
       listRowBackground={!asGrid && dropTarget === file.path ? <Rectangle fill="systemBlue" opacity={0.16} /> : undefined}
