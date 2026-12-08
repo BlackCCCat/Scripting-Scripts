@@ -2,6 +2,7 @@ import {
   Button,
   DirectoryBrowserView,
   Divider,
+  EmptyView,
   HStack,
   Image,
   Intent,
@@ -467,8 +468,13 @@ function HistoryRow(props: {
   }
 
   return (
-    <DownloadCardRow
+    <VStack
       key={item.id}
+      frame={{ maxWidth: "infinity", alignment: "leading" }}
+      listRowInsets={{ leading: 16, trailing: 16, top: 6, bottom: 6 }}
+      listRowBackground={<EmptyView />}
+      listRowSeparator="hidden"
+      contentShape="rect"
       onTapGesture={openActions}
       trailingSwipeActions={{
         allowsFullSwipe: false,
@@ -500,7 +506,7 @@ function HistoryRow(props: {
           <Image systemName="ellipsis" foregroundStyle="secondaryLabel" />
         </HStack>
       </DownloadPanel>
-    </DownloadCardRow>
+    </VStack>
   )
 }
 

@@ -19,7 +19,6 @@ import {
   useRef,
   useState,
   type Color,
-  type CommonViewProps,
   type VirtualNode,
 } from "scripting"
 import type { DownloadMediaInfo, DownloadProgress } from "../services/douyin"
@@ -44,16 +43,13 @@ export function DownloadBackdrop() {
   )
 }
 
-export function DownloadCardRow(props: { children: VirtualNode } & Pick<CommonViewProps, "onTapGesture" | "trailingSwipeActions">) {
+export function DownloadCardRow(props: { children: VirtualNode }) {
   return (
     <VStack
       frame={{ maxWidth: "infinity", alignment: "leading" }}
       listRowInsets={{ leading: 16, trailing: 16, top: 6, bottom: 6 }}
       listRowBackground={<EmptyView />}
       listRowSeparator="hidden"
-      contentShape={props.onTapGesture ? "rect" : undefined}
-      onTapGesture={props.onTapGesture}
-      trailingSwipeActions={props.trailingSwipeActions}
     >
       {props.children}
     </VStack>
