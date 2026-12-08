@@ -1,4 +1,4 @@
-import { accounts, credential, localClaimTimes, recordLocalClaim, rememberCheckinStatus, saveCredential, saveModelCatalog, todayInChina, updateAccount, type Account, type Credential, type ModelEntry, type Site } from "./store"
+import { accounts, credential, localClaimTimes, rememberCheckinStatus, saveCredential, saveModelCatalog, todayInChina, updateAccount, type Account, type Credential, type ModelEntry, type Site } from "./store"
 
 // Keep site and client versions together: the upstream's login and chat code changes these independently.
 const SITES: Record<Site, { api: string; origin: string }> = {
@@ -111,11 +111,6 @@ export async function pollLogin(session: LoginSession, expectedUid?: string): Pr
 
 const refreshing = new Map<string, Promise<Credential>>()
 const checkingIn = new Map<string, Promise<boolean>>()
-
-async function stableId(uid: string, purpose: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`wb2a:${purpose}:${uid}`))
-  return Array.from(new Uint8Array(digest)).slice(0, 18).map(byte => byte.toString(16).padStart(2, "0")).join("")
-}
 
 function randomHex(bytes = 16): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), byte => byte.toString(16).padStart(2, "0")).join("")
@@ -421,7 +416,9 @@ function mergeTaskSources(main: GrowthTask[], extra: GrowthTask[]): GrowthTask[]
   const merged = new Map(main.map(task => [task.task_code, task]))
   for (const task of extra) {
     const previous = merged.get(task.task_code)
-    if (!previous || (task.claimable && (!previous.claimable || !previous.miniprogram)) || (previous.locked && !task.locked)) merged.set(task.task_code, task)
+    if (!previous || !previous.claimed && (task.claimed || (task.claimable && (!previous.claimable || !previous.miniprogram)) || (previous.locked && !task.locked))) {
+      merged.set(task.task_code, task)
+    }
   }
   return [...merged.values()]
 }
@@ -577,19 +574,23 @@ function alreadyClaimed(error: unknown): boolean {
 export async function acceptTask(uid: string, task: GrowthTask): Promise<void> {
   const account = await freshCredential(uid)
   if (account.site !== "cn" || account.enterpriseId) throw new Error("该账号任务只支持查看")
-  await accountJSON(uid, "/v2/activity/growth/tasks/accept", "POST", { task_codes: [task.task_code] }, growthHeaders(task.miniprogram))
+  const data = await accountJSON(uid, "/v2/activity/growth/tasks/accept", "POST", { task_codes: [task.task_code] }, growthHeaders(task.miniprogram))
+  const result = Array.isArray(data?.results) ? data.results.find((item: any) => item?.task_code === task.task_code) : undefined
+  if (typeof result?.status === "string" && !["accepted", "already_accepted"].includes(result.status)) {
+    throw new UpstreamError(String(result.message || result.status).slice(0, 180), 200)
+  }
 }
 
-export async function claimTask(uid: string, task: GrowthTask): Promise<void> {
+// The caller verifies the claimed state before writing a local claim timestamp.
+export async function claimTask(uid: string, task: GrowthTask): Promise<boolean> {
   const account = await freshCredential(uid)
   if (account.site !== "cn" || account.enterpriseId) throw new Error("该账号任务只支持查看")
   if (task.miniprogram) {
     try {
       const result = await accountJSON(uid, `/activity/growth/tasks/${encodeURIComponent(task.task_code)}/claim`, "POST", {}, growthHeaders(true))
-      if (result?.already_claimed !== true) recordLocalClaim(uid, task.task_code)
-      return
+      return result?.already_claimed !== true
     } catch (error) {
-      if (alreadyClaimed(error)) return
+      if (alreadyClaimed(error)) return false
       if (!(error instanceof UpstreamError && error.status === 400)) throw error
     }
   }
@@ -605,8 +606,8 @@ export async function claimTask(uid: string, task: GrowthTask): Promise<void> {
         ...(token.enterpriseId ? { "X-Enterprise-Id": token.enterpriseId, "X-Tenant-Id": token.enterpriseId } : {}),
       },
     })
-    if (result?.already_claimed !== true) recordLocalClaim(uid, task.task_code)
-  } catch (error) { if (!alreadyClaimed(error)) throw error }
+    return result?.already_claimed !== true
+  } catch (error) { if (alreadyClaimed(error)) return false; throw error }
 }
 
 const text = (error: unknown) => error instanceof Error ? error.message : String(error)
@@ -672,43 +673,6 @@ export async function refreshModelCatalog(): Promise<ModelEntry[]> {
   return list
 }
 
-export async function reportChatActivity(uid: string, modelId = "deepseek-v4.1-flash", modelName = "DeepSeek-V4.1-Flash"): Promise<void> {
-  const account = await freshCredential(uid)
-  const conversationId = timeOrderedId()
-  const requestId = timeOrderedId().replace(/-/g, "")
-  const now = Date.now()
-  const [machineId, sessionId, qimei36] = await Promise.all([
-    stableId(uid, "machine"), stableId(uid, "session"), account.site === "cn" ? stableId(uid, "qimei") : Promise.resolve(""),
-  ])
-  const version = account.site === "cn" ? "5.9.3" : "5.8.4"
-  const event = {
-    timezone: "Asia/Shanghai", reportDelay: 2000, userId: uid, username: account.nickname, userNickname: account.nickname,
-    product: "SaaS", releaseDate: account.site === "cn" ? 1793093056315 : 1792063084107,
-    commit: account.site === "cn" ? "d46924219e79332f49c37ccebf27292f87001b19" : "73952edb48da46bd0b244661efe22f4f247c4977",
-    ideName: "WorkBuddy", ideType: "WorkBuddy", ideVersion: version, machineId, sessionId,
-    extName: "workbuddy-desktop", extVersion: version, os: "win32", arch: "x64", osVersion: "10.0.28000",
-    cpuModel: "11th Gen Intel(R) Core(TM) i5-11320H @ 3.20GHz", cpuCores: 8, memorySize: 16,
-    timestamp: now, presentAt: now, ...(qimei36 ? { qimei36 } : {}),
-    eventCode: "chat_request_send", mode: "craft", conversationId, requestId, inputLength: 12,
-    requestModelId: modelId, requestModelName: modelName,
-    isPlan: false, isAutoExecuteTerminal: false, isAutoModify: false, codebaseEnable: false, isMaxMode: true, source: "work",
-    mentionContexts: [], knowledgeId: [], knowledgeName: [], codebaseId: "", mentionContextCount: 0,
-    command: "", inputAttemptId: timeOrderedId(), recommendId: "", skillId: "",
-    traceId: randomHex(), rootRequestId: requestId, parentConversationId: conversationId, agentName: "cli", agentType: "main",
-    vcsType: "unknown", vcsRepo: "", vcsBranchName: "", vcsRevId: "", buddyId: "", buddyName: "",
-    "codebuddy.session_id": conversationId, "codebuddy.conversation_request_id": requestId,
-  }
-  await envelope(`${chatBase(account)}/v2/report`, {
-    method: "POST", body: [event],
-    headers: {
-      Accept: "application/json, text/plain, */*", "Content-Type": "application/json;charset=UTF-8",
-      "X-Requested-With": "XMLHttpRequest", "X-Request-ID": randomHex(), "X-Product": "SaaS",
-      "User-Agent": CHAT_UA[account.site], Authorization: `Bearer ${account.accessToken}`,
-      "X-User-Id": uid, "X-Domain": hostFrom(chatBase(account)),
-    },
-  })
-}
-
 export async function reportGrowthEvents(uid: string, events: Record<string, unknown>[]): Promise<void> {
   const account = await freshCredential(uid)
   if (account.site !== "cn" || account.enterpriseId) throw new Error("该账号不能上报国内成长任务")
@@ -727,12 +691,66 @@ export async function reportGrowthEvents(uid: string, events: Record<string, unk
   if (!raw.trim()) return
   let payload: any
   try { payload = JSON.parse(raw) } catch { throw new UpstreamError("任务事件上报返回无法解析的内容", response.status) }
-  if (payload?.code !== 0) throw new UpstreamError(String(payload?.msg ?? payload?.message ?? "任务事件上报被拒绝").slice(0, 180), response.status, Number(payload?.code))
+  if (payload?.code !== 0 && payload?.code !== "0") throw new UpstreamError(String(payload?.msg ?? payload?.message ?? "任务事件上报被拒绝").slice(0, 180), response.status, Number(payload?.code))
+}
+
+async function buddyJSON(uid: string, action: string, body?: unknown): Promise<any> {
+  const path = `/activity/growth/buddy/${action}`
+  const method = body === undefined ? "GET" : "POST"
+  try { return await accountJSON(uid, `/v2${path}`, method, body, growthHeaders()) }
+  catch (error) {
+    if (!(error instanceof UpstreamError && [404, 405].includes(error.status))) throw error
+    return accountJSON(uid, path, method, body, growthHeaders())
+  }
+}
+
+export async function readBuddyPresence(uid: string): Promise<boolean> {
+  try {
+    const data = await accountJSON(uid, "/v2/activity/growth/buddy/visible", "GET", undefined, growthHeaders())
+    if (typeof data?.has_buddy === "boolean") return data.has_buddy
+  } catch (error) {
+    if (!(error instanceof UpstreamError && [404, 405].includes(error.status))) throw error
+  }
+  const data = await buddyJSON(uid, "info")
+  if (data && Object.hasOwn(data, "buddy")) return !!data.buddy && typeof data.buddy === "object" && Object.keys(data.buddy).length > 0
+  throw new Error("上游未返回 Buddy 实例状态")
 }
 
 export async function adoptFirstBuddy(uid: string): Promise<void> {
-  await accountJSON(uid, "/activity/growth/buddy/agreement", "POST", { agree: true })
-  await accountJSON(uid, "/activity/growth/buddy/first", "POST", {})
+  await buddyJSON(uid, "agreement", { agree: true })
+  await buddyJSON(uid, "first", {})
+}
+
+export async function requestTaskConversation(uid: string, model: string, prompt: string): Promise<{ conversationId: string; frames: string; sentAt: number }> {
+  const account = await freshCredential(uid)
+  const base = chatBase(account)
+  const headers = { ...billingHeaders(account), ...growthHeaders(), "Content-Type": "application/json" }
+  const path = "/console/webchat/conversations"
+  const post = (path: string, body: unknown, timeout = 20, accept = "application/json") => fetch(base + path, {
+    method: "POST", timeout, headers: { ...headers, Accept: accept }, body: JSON.stringify(body),
+  })
+  const created = await post(path, { name: `WorkBuddy2API-${timeOrderedId()}` })
+  const meta = await created.json().catch(() => null) as { code?: number | string; data?: { conversationId?: unknown }; msg?: string } | null
+  if (!created.ok || meta?.code != null && meta.code !== 0 && meta.code !== "0") {
+    throw new UpstreamError(meta?.msg || `创建任务会话失败（HTTP ${created.status}）`, created.status, Number(meta?.code))
+  }
+  const conversationId = meta?.data?.conversationId
+  if (typeof conversationId !== "string" || !conversationId.trim()) throw new Error("上游未返回任务会话 ID")
+  try {
+    const sentAt = Date.now()
+    const response = await post("/console/chat/completions", {
+      conversationId, model, stream: true, messages: [{ role: "user", content: prompt }],
+    }, 90, "text/event-stream")
+    if (!response.ok) throw new UpstreamError(`任务对话失败（HTTP ${response.status}）`, response.status)
+    return { conversationId, frames: await response.text(), sentAt }
+  } finally {
+    try {
+      const stopped = await post(`${path}/${encodeURIComponent(conversationId)}/stop`, {})
+      const result = await stopped.json().catch(() => null) as { code?: number | string } | null
+      if (!stopped.ok || result?.code != null && result.code !== 0 && result.code !== "0")
+        console.warn("任务会话结束请求未获确认", stopped.status, result?.code)
+    } catch (error) { console.warn("任务会话结束请求未获确认", error instanceof UpstreamError ? error.status : undefined) }
+  }
 }
 
 export function accountBase(uid: string): string {

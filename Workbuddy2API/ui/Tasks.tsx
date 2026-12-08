@@ -75,7 +75,7 @@ export function TasksPage({ revision }: { revision: number }) {
           push({ uid: account.uid, code: "", title: "账号任务", status: message.startsWith("任务读取失败") ? "failed" : "skipped", message })
           continue
         }
-        const hasActions = account.site === "cn" && own.some(task => canAutoProcessTask(task, true))
+        const hasActions = account.site === "cn" && own.some(task => !task.miniprogram || canAutoProcessTask(task, true))
         let before: number | undefined
         if (hasActions) {
           try { before = (await refreshBalance(account.uid)).credits }
@@ -139,7 +139,7 @@ export function TasksPage({ revision }: { revision: number }) {
             <Metric label={t("可领奖")} value={String(runnable.filter(task => task.claimable).length)} valueFirst />
           </HStack>
           <Divider />
-          <Hint>{t("跳过需手动完成的任务。首只 Buddy 会同意领养协议；GLM-5.2 对话可能消耗额度。")}</Hint>
+          <Hint>{t("首只 Buddy 会同意领养协议。任务对话会调用模型，可能消耗额度。")}</Hint>
           {activeSince !== null && <Hint>{t`开始于 ${new Date(activeSince).toLocaleTimeString(currentLanguage())}`}</Hint>}
           {busy && <Busy text={activeSince ? t("正在执行任务…") : t("正在读取任务…")} />}
           {!!error && <Failure error={error} />}
@@ -199,22 +199,35 @@ export function AccountTasksPage({ account }: { account: Account }) {
   }
   useEffect(() => { void refresh() }, [account.uid])
   const [result, setResult] = useState("")
+  const [creditChange, setCreditChange] = useState<{ before: number; after: number } | null>(null)
   async function action(task: GrowthTask) {
     if (busy) return
-    setBusy(true); setError(""); setResult("")
+    setBusy(true); setError(""); setResult(""); setCreditChange(null)
+    const readsBalance = canAutoProcessTask(task, account.site === "cn" && !account.enterpriseId)
+    let before: number | undefined
     try {
+      if (readsBalance) before = await refreshBalance(account.uid).then(value => value.credits).catch(() => undefined)
       setResult((await processTask(account.uid, task)).message)
-      if (canAutoProcessTask(task, account.site === "cn" && !account.enterpriseId)) {
-        try { await refreshBalance(account.uid) } catch (cause) { setError(`余额刷新失败：${cause instanceof Error ? cause.message : String(cause)}`) }
-      }
       setTasks(await listTasks(account.uid, setWarning))
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
-    finally { setBusy(false) }
+    finally {
+      if (readsBalance) {
+        try {
+          const after = (await refreshBalance(account.uid)).credits
+          if (before != null && before >= 0 && after != null && after >= 0) setCreditChange({ before, after })
+        } catch (cause) {
+          const message = `余额刷新失败：${cause instanceof Error ? cause.message : String(cause)}`
+          setError(previous => previous ? `${previous}\n${message}` : message)
+        }
+      }
+      setBusy(false)
+    }
   }
   const pendingTasks = tasks.filter(task => !task.claimed)
   const availableTasks = pendingTasks.filter(task => canAutoProcessTask(task, account.site === "cn" && !account.enterpriseId))
   return <List navigationTitle={t`${account.nickname}的任务`} toolbar={{ topBarTrailing: <Button title={t("刷新")} systemImage="arrow.clockwise" disabled={busy} action={() => void refresh()} /> }}>
     {busy && <Busy />}{!!result && <Text>{localizeMessage(result)}</Text>}{!!error && <Failure error={error} retry={() => void refresh()} />}
+    {creditChange && <Hint>{t`上游积分余额：${formatCredit(creditChange.before)} → ${formatCredit(creditChange.after)}`}</Hint>}
     {!!warning && <Hint>{localizeMessage(warning)}</Hint>}
     {account.site !== "cn" && <Hint>{t("国际区任务当前只支持查询；接受、推进和领奖需在官方客户端操作。")}</Hint>}
     {loaded && <Section title={t("任务明细")}>
