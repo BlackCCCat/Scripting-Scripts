@@ -91,6 +91,8 @@ function buildTaskLookup(tasks: Task[]) {
   return byTitle;
 }
 
+import { matchTaskCalendar } from "../utils/calendarBinding";
+
 function resolveTaskForEvent(
   event: CalendarEvent,
   byTitle: Map<string, Task[]>,
@@ -102,13 +104,17 @@ function resolveTaskForEvent(
   const calendarId = String(event.calendar?.identifier ?? "");
   return (
     candidates.find((task) => !task.calendarId || task.calendarId === calendarId) ??
-    candidates[0] ??
+    candidates.find(task => !task.calendarSourceTitle) ??
     null
   );
 }
 
 async function loadAllTaskRecords(tasks: Task[]): Promise<AggregateRecord[]> {
-  const byTitle = buildTaskLookup(tasks);
+  const calendars = await Calendar.forEvents();
+  const byTitle = buildTaskLookup(tasks.flatMap(task => {
+    const calendar = matchTaskCalendar(task, calendars);
+    return calendar ? [{ ...task, calendarId: calendar.identifier }] : task.calendarSourceTitle ? [] : [task];
+  }));
   const result = new Map<string, AggregateRecord>();
   const now = new Date();
   const start = new Date(now.getFullYear() - 8, 0, 1);

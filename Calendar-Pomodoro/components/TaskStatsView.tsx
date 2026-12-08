@@ -27,6 +27,7 @@ import {
 
 // 任务结构
 import type { Task } from "../types";
+import { resolveTaskCalendar } from "../utils/calendarBinding";
 import { isSameTaskRecord } from "../utils/taskCalendarEvents";
 // 时间格式化工具
 import { formatDateTime, formatDuration } from "../utils/time";
@@ -202,6 +203,9 @@ function buildWeekdayColorScale() {
 
 export async function loadCalendarEventsByChunks(task: Task): Promise<CalendarEvent[]> {
   // 避免一次性查询跨 20 多年区间导致系统返回空结果，这里按季度分片拉取。
+  const calendar = await resolveTaskCalendar(task);
+  if (!calendar) return [];
+  const boundTask = { ...task, calendarId: calendar.identifier };
   const results = new Map<string, CalendarEvent>();
   const now = new Date();
   const start = new Date(now.getFullYear() - 8, 0, 1);
@@ -216,7 +220,7 @@ export async function loadCalendarEventsByChunks(task: Task): Promise<CalendarEv
     );
     const events = await CalendarEvent.getAll(cursor, chunkEnd);
     for (const event of events ?? []) {
-      if (!isSameTaskRecord(event, task)) continue;
+      if (!isSameTaskRecord(event, boundTask)) continue;
       results.set(event.identifier, event);
     }
     cursor = chunkEnd;

@@ -1,6 +1,7 @@
 import type { Task, TimerActivityState } from "../types";
 import type { TimerSession, TimerSessionSegment } from "./session";
 import { formatDateTime, formatDuration } from "./time";
+import { resolveTaskCalendar } from "./calendarBinding";
 import { loadSettings } from "./settings";
 import { COUNT_UP_WINDOW_MS } from "../constants";
 
@@ -44,7 +45,7 @@ export async function saveCompletedSession(task: Task, session: TimerSession, no
   savedSegmentEnds?: Record<number, number>;
   onSegmentSaved?: (index: number, endAt: number) => void;
 }) {
-  const calendar = (await Calendar.forEvents()).find(item => item.identifier === task.calendarId);
+  const calendar = await resolveTaskCalendar(task);
   if (!calendar?.isForEvents || !calendar.allowsContentModifications) throw new Error("关联日历不可写，计时尚未结束");
   const { total, segments } = completedSession(session, now);
   const overallStart = segments[0]?.startAt ?? session.sessionStartAt;

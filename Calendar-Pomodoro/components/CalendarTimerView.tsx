@@ -89,6 +89,7 @@ import {
 import { TaskEditView } from "./TaskEditView";
 // 任务统计页面
 import { TaskStatsView, loadCalendarEventsByChunks } from "./TaskStatsView";
+import { rememberTaskCalendar, resolveTaskCalendar } from "../utils/calendarBinding";
 import { FocusHistoryChart, useFocusHistory } from "./FocusHistoryChart";
 // 总体报告页
 import { OverallReportView } from "./OverallReportView";
@@ -1562,9 +1563,11 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
     setTasks(next);
     try {
       await saveTasks(next);
+      return true;
     } catch (e: any) {
       await Dialog.alert({ message: String(e?.message ?? e) });
       await refreshTasks();
+      return false;
     }
   }
 
@@ -1585,7 +1588,8 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
       await Dialog.alert({ message: "任务名称已存在" });
       return false;
     }
-    await persistTasks([...tasks, task]);
+    if (!await persistTasks([...tasks, task])) return false;
+    rememberTaskCalendar(task);
     return true;
   }
 
@@ -1612,7 +1616,9 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
       return false;
     }
     const next = tasks.map((t) => (t.id === task.id ? updated : t));
-    await persistTasks(next);
+    if (!await persistTasks(next)) return false;
+    rememberTaskCalendar(updated);
+    void refreshTaskDurations(next);
     return true;
   }
 
@@ -1654,8 +1660,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
   async function resolveCalendar(task: Task): Promise<Calendar | null> {
     // 根据任务保存的日历 ID 找到可写日历
     try {
-      const list = await Calendar.forEvents();
-      const found = list.find((c) => c.identifier === task.calendarId) ?? null;
+      const found = await resolveTaskCalendar(task);
       if (!found) {
         await Dialog.alert({
           message: `无法开始计时：本机找不到任务绑定的日历「${task.calendarTitle}」。请在任务编辑页检查关联日历。`,

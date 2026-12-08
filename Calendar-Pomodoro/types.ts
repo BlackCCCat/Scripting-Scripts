@@ -6,6 +6,8 @@ export type Task = {
   name: string
   // 关联日历 ID
   calendarId: string
+  calendarSourceTitle?: string
+  calendarSourceType?: CalendarSourceType
   // 关联日历名称（用于展示）
   calendarTitle: string
   // 是否使用倒计时

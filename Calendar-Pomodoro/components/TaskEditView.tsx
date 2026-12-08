@@ -4,6 +4,10 @@
 import {
   Button,
   Form,
+  Divider,
+  HStack,
+  ScrollView,
+  Spacer,
   Navigation,
   NavigationStack,
   Picker,
@@ -13,7 +17,6 @@ import {
   Toggle,
   VStack,
   useEffect,
-  useRef,
   useState,
   type CommonViewProps,
 } from "scripting"
@@ -24,6 +27,7 @@ import { NOTIFICATION_INTERVAL_OPTIONS } from "../constants"
 import type { Task } from "../types"
 // 读取本地设置（用于按设置页中的日历账户筛选日历）
 import { loadSettings } from "../utils/settings"
+import { calendarBinding, matchTaskCalendar } from "../utils/calendarBinding"
 
 function newTaskId(): string {
   // 简单的本地唯一 ID（时间戳 + 随机数）
@@ -46,7 +50,7 @@ export function TaskEditView(props: {
   // 账户筛选后的可写日历
   const [calendars, setCalendars] = useState<Calendar[]>([])
   const [calendarIdx, setCalendarIdx] = useState(props.initial ? -1 : 0)
-  const initialSourceInjectedRef = useRef(false)
+  const [initialCalendarId, setInitialCalendarId] = useState<string | undefined>(undefined)
   // 计时选项：倒计时由主页底部时间轴临时决定，任务设置页只保留通知配置
   const [useNotification, setUseNotification] = useState(
     Boolean(props.initial?.useNotification ?? false)
@@ -75,34 +79,14 @@ export function TaskEditView(props: {
     if (!calendars.length) return
     if (props.initial?.calendarId) {
       // 编辑时优先定位到原任务的日历
-      const idx = calendars.findIndex((c) => c.identifier === props.initial?.calendarId)
+      const idx = calendars.findIndex(c => c.identifier === initialCalendarId)
       if (idx >= 0) {
         setCalendarIdx(idx)
         return
       }
     }
     setCalendarIdx(props.initial ? -1 : 0)
-  }, [calendars, props.initial?.calendarId])
-
-  useEffect(() => {
-    if (initialSourceInjectedRef.current) return
-    if (!props.initial?.calendarId) return
-    if (!sources.length) return
-    // 编辑任务时，确保原任务所属账户在勾选列表中
-    void (async () => {
-      try {
-        const list = await Calendar.forEvents()
-        const found = list.find((c) => c.identifier === props.initial?.calendarId)
-        const sourceId = found?.source?.identifier
-        if (!sourceId) return
-        if (!selectedSourceIds.includes(sourceId)) {
-          setSelectedSourceIds((prev) => [...prev, sourceId])
-        }
-      } finally {
-        initialSourceInjectedRef.current = true
-      }
-    })()
-  }, [props.initial?.calendarId, sources, selectedSourceIds])
+  }, [calendars, initialCalendarId, props.initial?.calendarId])
 
   async function loadSources() {
     try {
@@ -127,16 +111,9 @@ export function TaskEditView(props: {
 
   async function loadCalendars() {
     try {
-      if (!selectedSourceIds.length) {
-        setCalendars([])
-        return
-      }
-      // 仅加载勾选账户下可写的事件日历
-      const selectedSources = sources.filter((src) => selectedSourceIds.includes(src.identifier))
-      const lists = await Promise.all(
-        selectedSources.map((src) => src.getCalendars("event"))
-      )
-      const merged = (lists ?? []).flat().filter(Boolean)
+      const merged = await Calendar.forEvents()
+      const initial = props.initial && matchTaskCalendar(props.initial, merged)
+      setInitialCalendarId(initial?.identifier)
       const seen = new Set<string>()
       const unique = merged.filter((cal) => {
         if (!cal?.identifier) return false
@@ -144,7 +121,9 @@ export function TaskEditView(props: {
         seen.add(cal.identifier)
         return true
       })
-      const writable = unique.filter((c) => c.isForEvents && c.allowsContentModifications)
+      const writable = unique.filter(c => c.isForEvents && c.allowsContentModifications && (
+        c.identifier === initial?.identifier || !selectedSourceIds.length || selectedSourceIds.includes(c.source?.identifier)
+      ))
       setCalendars(writable)
     } catch {
       setCalendars([])
@@ -174,8 +153,7 @@ export function TaskEditView(props: {
     const task: Task = {
       id: props.initial?.id ?? newTaskId(),
       name: trimmedName,
-      calendarId: picked.identifier,
-      calendarTitle: picked.title,
+      ...calendarBinding(picked),
       useNotification: useNotification,
       notificationIntervalMinutes: notificationMinutes,
       noteDraft: props.initial?.noteDraft ?? "",
@@ -190,12 +168,59 @@ export function TaskEditView(props: {
     }
   }
 
+  if (Device.isMac) {
+    const content = (
+      <VStack spacing={0} frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "topLeading" }}>
+        <HStack padding={{ horizontal: 18, vertical: 12 }}>
+          <Text font="headline">{props.title}</Text>
+          <Spacer />
+          <Button title="保存" action={() => void onSave()} />
+        </HStack>
+        <Divider />
+        <ScrollView frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
+          <VStack spacing={14} padding={18} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+            <Text font="headline">任务与日历</Text>
+            <TextField title="任务名称" value={name} onChanged={setName} prompt="例如：读书" />
+            <HStack>
+              <Text>关联日历</Text>
+              <Spacer />
+              {calendars.length ? (
+                <Picker title="关联日历" labelsHidden pickerStyle="menu" value={calendarIdx} onChanged={setCalendarIdx}>
+                  <Text tag={-1}>请选择日历</Text>
+                  {calendars.map((calendar, idx) => (
+                    <Text key={calendar.identifier} tag={idx}>{calendar.source?.title} · {calendar.title}</Text>
+                  ))}
+                </Picker>
+              ) : <Text foregroundStyle="secondaryLabel">暂无可写日历</Text>}
+            </HStack>
+            {props.initial && calendarIdx < 0 && <Text font="caption" foregroundStyle="secondaryLabel">请确认原记录所在的日历及账户。</Text>}
+            <Divider />
+            <Text font="headline">通知</Text>
+            <HStack>
+              <Text>使用通知</Text>
+              <Spacer />
+              <Toggle title="使用通知" labelsHidden toggleStyle="switch" value={useNotification} onChanged={setUseNotification} />
+            </HStack>
+            {useNotification && <HStack>
+              <Text>通知频率</Text>
+              <Spacer />
+              <Picker title="通知频率" labelsHidden pickerStyle="menu" value={notificationIdx} onChanged={setNotificationIdx}>
+                {NOTIFICATION_INTERVAL_OPTIONS.map((opt, idx) => <Text key={opt.minutes} tag={idx}>{opt.label}</Text>)}
+              </Picker>
+            </HStack>}
+          </VStack>
+        </ScrollView>
+      </VStack>
+    )
+    return props.embeddedInNavigation ? content : <NavigationStack>{content}</NavigationStack>
+  }
+
   const content = (
       <VStack
         navigationTransition={props.navigationTransition}
         navigationTitle={props.title}
         navigationBarTitleDisplayMode="inline"
-        toolbar={Device.isMac ? undefined : {
+        toolbar={{
           topBarTrailing: (
             <Button
               title="保存"
@@ -208,8 +233,7 @@ export function TaskEditView(props: {
         }}
       >
         {/* 表单分区：任务设置/计时选项 */}
-        {Device.isMac && <Button title="保存" action={() => void onSave()} />}
-        <Form formStyle={Device.isMac ? "automatic" : "grouped"}>
+        <Form formStyle="grouped">
           <Section header={<Text>任务设置与日历</Text>}>
             <TextField
               label={<Text>任务名称</Text>}

@@ -1,3 +1,4 @@
+import { resolveTaskCalendar } from "./calendarBinding";
 import type { Task } from "../types";
 
 function normalizeText(value: string | null | undefined): string {
@@ -19,6 +20,8 @@ export async function loadTaskEventsInRange(
   start: Date,
   end: Date,
 ): Promise<CalendarEvent[]> {
+  const calendar = await resolveTaskCalendar(task);
+  if (!calendar) return [];
   const events = await CalendarEvent.getAll(start, end);
-  return (events ?? []).filter((event) => isSameTaskRecord(event, task));
+  return (events ?? []).filter((event) => isSameTaskRecord(event, { ...task, calendarId: calendar.identifier }));
 }
