@@ -1,4 +1,4 @@
-import { PathShape, Text } from "scripting"
+import { PathShape, Text, ZStack } from "scripting"
 import type { Color, Path2D, Size } from "scripting"
 import type { WidgetBarStyle } from "../../utils/widget_progress_style"
 
@@ -42,24 +42,22 @@ function drawDigits(path: Path2D, size: Size, digits: string) {
   path.addEllipse({ ...point(0.41, 0.65), width: dot, height: dot })
 }
 
-export function WidgetProgressNumber({ value, font, color, style = "capsule" }: {
+export function WidgetProgressNumber({ value, font, color, style = "capsule", inList = false }: {
   value: string
   font: number
   color: Color
   style?: WidgetBarStyle
+  inList?: boolean
 }) {
   const digits = style === "pulse" ? /^(\d{1,3})%$/.exec(value)?.[1] : undefined
-  if (digits) {
-    const height = font * 0.82
-    return (
-      <PathShape fill={color} draw={(path, size) => drawDigits(path, size, digits)}
-        frame={{ minWidth: height, idealWidth: (digits.length + 1) * glyphAdvance * height,
-          maxWidth: (digits.length + 1) * glyphAdvance * height, minHeight: height, maxHeight: height }}
-        padding={{ vertical: font * 0.09 }}
-        accessibilityElement={true} accessibilityLabel={value} layoutPriority={1} />
-    )
-  }
-  return (
+  const height = font * 0.82
+  const number = digits ? (
+    <PathShape fill={color} draw={(path, size) => drawDigits(path, size, digits)}
+      frame={{ minWidth: height, idealWidth: (digits.length + 1) * glyphAdvance * height,
+        maxWidth: (digits.length + 1) * glyphAdvance * height, minHeight: height, maxHeight: height }}
+      padding={{ vertical: font * 0.09 }}
+      accessibilityElement={true} accessibilityLabel={value} layoutPriority={1} />
+  ) : (
     <Text font={font} foregroundStyle={color} lineLimit={1} minScaleFactor={0.55} layoutPriority={1}
       fontWeight={style === "needle" ? "light" : style === "segmented" ? "bold" : "heavy"}
       fontDesign={style === "capsule" ? "rounded" : style === "segmented" || style === "pulse" ? "monospaced" : "default"}
@@ -67,5 +65,13 @@ export function WidgetProgressNumber({ value, font, color, style = "capsule" }: 
       monospacedDigit={true}>
       {value}
     </Text>
+  )
+  if (!inList) return number
+
+  // Text and path glyphs have different intrinsic sizes. Reserve the same space for every percentage.
+  return (
+    <ZStack alignment="trailing" layoutPriority={1} frame={{ width: Math.ceil(font * 3), height: Math.ceil(font * 1.2) }}>
+      {number}
+    </ZStack>
   )
 }

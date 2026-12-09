@@ -9,6 +9,7 @@ import { WidgetProgressNumber } from "./WidgetProgressNumber"
 import { WidgetProgressTrack } from "./WidgetProgressTrack"
 import { WidgetCurrencyMetrics } from "./WidgetCurrencyMetrics"
 import { WidgetQuotaDial } from "./WidgetQuotaDial"
+import { fitWidgetQuotaRow, WidgetMetricRows } from "./WidgetMetricRows"
 
 function metricColor(metric: WidgetMetric) {
   if (metric.kind === "quota") return remainingQuotaColor(metric.percent)
@@ -34,47 +35,64 @@ function DetailLine({ label, value, compact }: WidgetMetricDetail & { compact: b
 
 function MetricList({ metrics, compact, style }: { metrics: WidgetMetric[]; compact: boolean; style: WidgetBarStyle }) {
   const dense = metrics.length >= 4
-  const titleFont = compact ? (dense ? 8.5 : 10.5) : (dense ? 10 : 13)
-  return (
-    <VStack alignment="leading" spacing={dense ? 3 : 6} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-      {metrics.map((metric) => (
-        <VStack key={metric.id} alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-          <HStack alignment="firstTextBaseline" spacing={4}>
-            <Text font={titleFont} fontWeight="semibold" foregroundStyle="label" lineLimit={1} minScaleFactor={0.72}>
-              {metric.title}
+  const preferredFont = compact ? (dense ? 8.5 : 10.5) : (dense ? 10 : 13)
+  const hasDetails = metrics.some((metric) => metric.countdown || (metric.kind === "quota" && metric.count))
+
+  const renderRow = (metric: WidgetMetric, rowHeight?: number) => {
+    const detailsBelow = !dense && (rowHeight === undefined || rowHeight >= 34)
+    const hasRowDetails = Boolean(metric.countdown || (metric.kind === "quota" && metric.count))
+    // Reserve a detail line across the list so its presence cannot move individual bars.
+    const reserveDetails = detailsBelow && (rowHeight === undefined ? hasRowDetails : hasDetails)
+    const { font: titleFont, barHeight, spacing } = fitWidgetQuotaRow(
+      (rowHeight ?? Infinity) - (reserveDetails ? 12 : 0), preferredFont, dense ? 4 : 7, 2,
+    )
+    return (
+      <VStack key={metric.id} alignment="leading" spacing={spacing} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+        <HStack alignment={metric.kind === "quota" ? "center" : "firstTextBaseline"} spacing={4}>
+          <Text font={titleFont} fontWeight="semibold" foregroundStyle="label" lineLimit={1} minScaleFactor={0.72}>
+            {metric.title}
+          </Text>
+          {!detailsBelow && metric.countdown ? (
+            <Text font={8} foregroundStyle="secondaryLabel" lineLimit={1} minScaleFactor={0.75}>{metric.countdown}</Text>
+          ) : null}
+          <Spacer minLength={0} />
+          {!detailsBelow && metric.kind === "quota" && metric.count ? (
+            <Text font={8} foregroundStyle="secondaryLabel" monospacedDigit={true}
+              lineLimit={1} minScaleFactor={0.65}>{metric.count}</Text>
+          ) : null}
+          {metric.kind === "quota" ? (
+            <WidgetProgressNumber value={metric.value} style={style} font={titleFont} color={metricColor(metric)} inList />
+          ) : (
+            <Text font={titleFont} fontWeight="bold" foregroundStyle={metricColor(metric)}
+              monospacedDigit={true} lineLimit={1} minScaleFactor={0.7} layoutPriority={1}>
+              {metric.value}
             </Text>
-            {dense && metric.countdown ? (
-              <Text font={8} foregroundStyle="secondaryLabel" lineLimit={1} minScaleFactor={0.75}>{metric.countdown}</Text>
+          )}
+        </HStack>
+        {metric.kind === "quota" ? <WidgetProgressTrack percent={metric.percent} height={barHeight} style={style} /> : null}
+        {reserveDetails ? (
+          <HStack spacing={5} frame={rowHeight === undefined ? undefined : { height: 10 }}>
+            {metric.countdown ? (
+              <Text font={8} foregroundStyle="secondaryLabel" lineLimit={1} minScaleFactor={0.72}>{metric.countdown}</Text>
             ) : null}
             <Spacer minLength={0} />
-            {dense && metric.kind === "quota" && metric.count ? (
+            {metric.kind === "quota" && metric.count ? (
               <Text font={8} foregroundStyle="secondaryLabel" monospacedDigit={true}
-                lineLimit={1} minScaleFactor={0.65}>{metric.count}</Text>
+                lineLimit={1} minScaleFactor={0.72} layoutPriority={1}>{metric.count}</Text>
             ) : null}
-            {metric.kind === "quota" ? (
-              <WidgetProgressNumber value={metric.value} style={style} font={titleFont} color={metricColor(metric)} />
-            ) : (
-              <Text font={titleFont} fontWeight="bold" foregroundStyle={metricColor(metric)}
-                monospacedDigit={true} lineLimit={1} minScaleFactor={0.7} layoutPriority={1}>
-                {metric.value}
-              </Text>
-            )}
           </HStack>
-          {metric.kind === "quota" ? <WidgetProgressTrack percent={metric.percent} height={dense ? 4 : 7} style={style} /> : null}
-          {!dense && (metric.countdown || (metric.kind === "quota" && metric.count)) ? (
-            <HStack spacing={5}>
-              {metric.countdown ? (
-                <Text font={8} foregroundStyle="secondaryLabel" lineLimit={1} minScaleFactor={0.72}>{metric.countdown}</Text>
-              ) : null}
-              <Spacer minLength={0} />
-              {metric.kind === "quota" && metric.count ? (
-                <Text font={8} foregroundStyle="secondaryLabel" monospacedDigit={true}
-                  lineLimit={1} minScaleFactor={0.72} layoutPriority={1}>{metric.count}</Text>
-              ) : null}
-            </HStack>
-          ) : null}
-        </VStack>
-      ))}
+        ) : null}
+      </VStack>
+    )
+  }
+
+  if (metrics.some(({ kind }) => kind === "quota")) {
+    return <WidgetMetricRows items={metrics} renderRow={renderRow} />
+  }
+
+  return (
+    <VStack alignment="leading" spacing={dense ? 3 : 6} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+      {metrics.map((metric) => renderRow(metric))}
     </VStack>
   )
 }

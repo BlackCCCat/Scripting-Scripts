@@ -23,11 +23,12 @@ function drawCells(path: Path2D, { width, height }: Size, fraction: number, puls
 }
 
 function drawNeedleBase(path: Path2D, { width, height }: Size) {
-  const inset = height * 0.28
-  const length = Math.max(0, width - inset * 2)
-  path.addRoundedRect({ rect: { x: inset, y: height * 0.32, width: length, height: 1.2 }, cornerRadius: 0.6 })
+  const inset = Math.min(height * 0.28, width / 2)
+  const length = width - inset * 2
+  if (length <= 0 || height <= 0) return
+  path.addRoundedRect({ rect: { x: inset, y: height / 2 - 0.6, width: length, height: 1.2 }, cornerRadius: 0.6 })
   for (let i = 0; i <= 10; i += 1) {
-    path.addRect({ x: inset + length * i / 10 - 0.4, y: height * 0.67, width: 0.8, height: height * 0.32 })
+    path.addRect({ x: inset + length * i / 10 - 0.4, y: height * 0.8, width: 0.8, height: height * 0.2 })
   }
 }
 
@@ -35,7 +36,7 @@ function drawNeedleFill(path: Path2D, { width, height }: Size, fraction: number)
   if (height <= 0 || width <= 0) return
   const radius = Math.min(height * 0.28, width / 2)
   const x = radius + (width - radius * 2) * fraction
-  const y = height * 0.35
+  const y = height / 2
   if (fraction > 0) path.addRect({ x: radius, y: y - 0.65, width: x - radius, height: 1.3 })
   path.addEllipse({ x: x - radius, y: y - radius, width: radius * 2, height: radius * 2 })
 }
@@ -48,12 +49,11 @@ export function WidgetProgressTrack({ percent, height, style = "capsule" }: {
   const fraction = clamp(percent / 100)
   const track = getProgressBarTrackColor()
   const color = remainingQuotaColor(percent)
-
-  if (style === "capsule") {
-    return (
-      <GeometryReader frame={{ height }} accessibilityHidden={true}>
-        {({ size }) => {
-          const width = size.width
+  return (
+    <GeometryReader frame={{ height }} accessibilityHidden={true}>
+      {({ size }) => {
+        const width = size.width
+        if (style === "capsule") {
           const fillWidth = fraction > 0 ? Math.min(width, Math.max(height, width * fraction)) : 0
           return (
             <ZStack alignment="leading" frame={{ width, height }}>
@@ -61,27 +61,27 @@ export function WidgetProgressTrack({ percent, height, style = "capsule" }: {
               {fillWidth > 0 ? <Capsule fill={color} frame={{ width: fillWidth, height }} /> : null}
             </ZStack>
           )
-        }}
-      </GeometryReader>
-    )
-  }
+        }
 
-  if (style === "needle") {
-    return (
-      <ZStack frame={{ maxWidth: "infinity", idealHeight: height, maxHeight: height }} accessibilityHidden={true}>
-        <PathShape fill={track} draw={drawNeedleBase} />
-        <PathShape fill={color} draw={(path, size) => drawNeedleFill(path, size, fraction)} />
-      </ZStack>
-    )
-  }
+        if (style === "needle") {
+          return (
+            <ZStack frame={{ width, height }}>
+              <PathShape fill={track} draw={drawNeedleBase} />
+              <PathShape fill={color} draw={(path, size) => drawNeedleFill(path, size, fraction)} />
+            </ZStack>
+          )
+        }
 
-  const pulse = style === "pulse"
-  return (
-    <ZStack frame={{ maxWidth: "infinity", idealHeight: height, maxHeight: height }} accessibilityHidden={true}>
-      <PathShape fill={track} draw={(path, size) => drawCells(path, size, 1, pulse)} />
-      {fraction > 0 ? (
-        <PathShape fill={color} draw={(path, size) => drawCells(path, size, fraction, pulse)} />
-      ) : null}
-    </ZStack>
+        const pulse = style === "pulse"
+        return (
+          <ZStack frame={{ width, height }}>
+            <PathShape fill={track} draw={(path, size) => drawCells(path, size, 1, pulse)} />
+            {fraction > 0 ? (
+              <PathShape fill={color} draw={(path, size) => drawCells(path, size, fraction, pulse)} />
+            ) : null}
+          </ZStack>
+        )
+      }}
+    </GeometryReader>
   )
 }

@@ -18,6 +18,7 @@ export function QuotaProgressBar(props: {
   compact?: boolean
   inline?: boolean
   barHeight?: number
+  rowSpacing?: number
   hideLabel?: boolean
   showCountdown?: boolean
   titleFont?: number
@@ -29,6 +30,7 @@ export function QuotaProgressBar(props: {
     compact = false,
     inline = false,
     barHeight: customBarHeight,
+    rowSpacing = compact ? 2 : 4,
     hideLabel = false,
     showCountdown = true,
     titleFont: customTitleFont,
@@ -81,7 +83,7 @@ export function QuotaProgressBar(props: {
     )
   }
   const track = <WidgetProgressTrack percent={percent} height={barHeight} style={style} />
-  const number = <WidgetProgressNumber value={metric.value} font={valueFontSize} color={barColor} style={style} />
+  const number = <WidgetProgressNumber value={metric.value} font={valueFontSize} color={barColor} style={style} inList />
 
   // 单行排版：[模型名称(可选)] [==== 剩余进度条 ====] [剩余百分比]
   if (inline) {
@@ -122,7 +124,7 @@ export function QuotaProgressBar(props: {
   // 双行标准排版：上方名称+刷新时间与剩余数值，下方加粗剩余进度条（铺满卡片全宽）
 
   return (
-    <VStack alignment="leading" spacing={compact ? 2 : 4} frame={{ maxWidth: "infinity" }}>
+    <VStack alignment="leading" spacing={rowSpacing} frame={{ maxWidth: "infinity" }}>
       <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
         {!hideLabel ? (
           <HStack alignment="center" spacing={4}>
