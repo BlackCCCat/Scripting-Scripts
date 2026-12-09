@@ -10,7 +10,6 @@ import {
   Divider,
   DonutChart,
   HStack,
-  List,
   Markdown,
   Navigation,
   NavigationStack,
@@ -28,6 +27,7 @@ import {
 // 任务结构
 import type { Task } from "../types";
 import { resolveTaskCalendar } from "../utils/calendarBinding";
+import { GroupedPage } from "./GroupedPage";
 import { isSameTaskRecord } from "../utils/taskCalendarEvents";
 // 时间格式化工具
 import { formatDateTime, formatDuration } from "../utils/time";
@@ -471,11 +471,10 @@ export function TaskStatsView(props: { task: Task; embeddedInNavigation?: boolea
   }, [summary]);
 
   const content = (
-      <List
+      <GroupedPage
         navigationTransition={props.navigationTransition}
         navigationTitle={`${props.task.name} 统计`}
         navigationBarTitleDisplayMode="inline"
-        listStyle="insetGroup"
         toolbar={{
           cancellationAction: props.embeddedInNavigation ? undefined : (
             <Button title="完成" action={() => dismiss()} />
@@ -678,7 +677,7 @@ export function TaskStatsView(props: { task: Task; embeddedInNavigation?: boolea
             <Text foregroundStyle="secondaryLabel">没有可显示的记录。</Text>
           )}
         </Section>
-      </List>
+      </GroupedPage>
   );
   return props.embeddedInNavigation ? content : <NavigationStack>{content}</NavigationStack>;
 }

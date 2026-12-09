@@ -10,7 +10,6 @@ import {
   Navigation,
   NavigationStack,
   Section,
-  ScrollView,
   Divider,
   Spacer,
   Text,
@@ -116,10 +115,8 @@ export function SettingsView(props: { embeddedInNavigation?: boolean; navigation
           <Button title="完成" action={done} />
         </HStack>
         <Divider />
-        <ScrollView frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "topLeading" }}>
-          <VStack spacing={18} frame={{ maxWidth: "infinity", alignment: "leading" }} padding={18}>
-            <VStack spacing={8} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-              <Text font="headline">外观</Text>
+        <Form formStyle="grouped" frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
+            <Section header={<Text>外观</Text>}>
               <HStack spacing={12}>
                 <Text>主题色</Text>
                 <Spacer />
@@ -127,21 +124,18 @@ export function SettingsView(props: { embeddedInNavigation?: boolean; navigation
                   supportsOpacity={false} onChanged={value => void updateThemeColor(String(value))} />
                 <Button title="恢复默认" action={() => void updateThemeColor(DEFAULT_THEME_COLOR)} />
               </HStack>
-            </VStack>
-            <Divider />
-            <VStack spacing={8} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-              <Text font="headline">笔记</Text>
+            </Section>
+            <Section header={<Text>笔记</Text>}> 
               <HStack spacing={12}>
                 <Text>使用编辑器编辑笔记</Text>
                 <Spacer />
                 <Toggle title="使用编辑器编辑笔记" labelsHidden toggleStyle="switch"
                   value={settings.useEditorForNotes} onChanged={value => void updateUseEditorForNotes(value)} />
               </HStack>
-            </VStack>
-            <Divider />
-            <VStack spacing={8} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+            </Section>
+            <Section header={<Text>日历账户</Text>}> 
               <HStack>
-                <Button title="日历账户" systemImage={sourcesExpanded ? "chevron.down" : "chevron.right"}
+                <Button title="可用账户" systemImage={sourcesExpanded ? "chevron.down" : "chevron.right"}
                   buttonStyle="plain" action={() => setSourcesExpanded(!sourcesExpanded)} />
                 <Spacer />
                 <Text font="caption" foregroundStyle="secondaryLabel">已选 {settings.selectedCalendarSourceIds.length}/{sources.length}</Text>
@@ -155,9 +149,8 @@ export function SettingsView(props: { embeddedInNavigation?: boolean; navigation
                     onChanged={value => void toggleSource(src.identifier, value)} />
                 </HStack>
               )) : <Text foregroundStyle="secondaryLabel">暂无日历账户</Text>)}
-            </VStack>
-          </VStack>
-        </ScrollView>
+            </Section>
+        </Form>
       </VStack>
     )
     return props.embeddedInNavigation ? content : <NavigationStack>{content}</NavigationStack>

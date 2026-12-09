@@ -6,7 +6,6 @@ import {
   Form,
   Divider,
   HStack,
-  ScrollView,
   Spacer,
   Navigation,
   NavigationStack,
@@ -177,9 +176,8 @@ export function TaskEditView(props: {
           <Button title="保存" action={() => void onSave()} />
         </HStack>
         <Divider />
-        <ScrollView frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
-          <VStack spacing={14} padding={18} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-            <Text font="headline">任务与日历</Text>
+        <Form formStyle="grouped" frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
+          <Section header={<Text>任务与日历</Text>}>
             <TextField title="任务名称" value={name} onChanged={setName} prompt="例如：读书" />
             <HStack>
               <Text>关联日历</Text>
@@ -194,8 +192,8 @@ export function TaskEditView(props: {
               ) : <Text foregroundStyle="secondaryLabel">暂无可写日历</Text>}
             </HStack>
             {props.initial && calendarIdx < 0 && <Text font="caption" foregroundStyle="secondaryLabel">请确认原记录所在的日历及账户。</Text>}
-            <Divider />
-            <Text font="headline">通知</Text>
+          </Section>
+          <Section header={<Text>通知</Text>}>
             <HStack>
               <Text>使用通知</Text>
               <Spacer />
@@ -208,8 +206,8 @@ export function TaskEditView(props: {
                 {NOTIFICATION_INTERVAL_OPTIONS.map((opt, idx) => <Text key={opt.minutes} tag={idx}>{opt.label}</Text>)}
               </Picker>
             </HStack>}
-          </VStack>
-        </ScrollView>
+          </Section>
+        </Form>
       </VStack>
     )
     return props.embeddedInNavigation ? content : <NavigationStack>{content}</NavigationStack>

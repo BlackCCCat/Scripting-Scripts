@@ -6,7 +6,6 @@ import {
   HeatMapChart,
   HStack,
   LineChart,
-  List,
   NavigationStack,
   Picker,
   ProgressView,
@@ -91,6 +90,7 @@ function buildTaskLookup(tasks: Task[]) {
   return byTitle;
 }
 
+import { GroupedPage } from "./GroupedPage";
 import { matchTaskCalendar } from "../utils/calendarBinding";
 
 function resolveTaskForEvent(
@@ -452,11 +452,10 @@ export function OverallReportView(props: {
   const weekdayAxisLabels = useMemo(() => buildWeekdayAxisLabels(), []);
 
   const content = (
-      <List
+      <GroupedPage
         navigationTransition={props.navigationTransition}
         navigationTitle="报告"
         navigationBarTitleDisplayMode="inline"
-        listStyle="insetGroup"
         toolbar={{
           topBarLeading: props.embeddedInNavigation ? undefined : (
             <Button
@@ -641,7 +640,7 @@ export function OverallReportView(props: {
             <Text foregroundStyle="secondaryLabel">当前范围内暂无任务占比数据。</Text>
           )}
         </Section>
-      </List>
+      </GroupedPage>
   );
   return props.embeddedInNavigation ? content : <NavigationStack>{content}</NavigationStack>;
 }
