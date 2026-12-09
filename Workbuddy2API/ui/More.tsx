@@ -206,7 +206,7 @@ export function MorePage({ onAccountsChanged }: { onAccountsChanged: () => void 
 function AboutPage() {
   useLanguage()
   return <List navigationTitle={t("开源与关于")}>
-    <Section title={t("项目")}><Text>WorkBuddy2API for Scripting</Text><Hint>{t("界面与功能参考 chenyynx 的 wb2api-ios；账号与任务协议参考 workbuddy2api-panel，成长任务流程参考 L0NE-6 的 WorkBuddy-Daily 及 jichie 的 magpie-workbuddy-tasks。感谢各项目作者及维护者。")}</Hint></Section>
+    <Section title={t("项目")}><Text>WorkBuddy2API for Scripting</Text><Hint>{t("界面参考 wb2api-ios，账号协议参考 workbuddy2api-panel。感谢 WorkBuddy-Daily 和 magpie-workbuddy-tasks 提供的参考，以及各项目的作者和维护者。")}</Hint></Section>
     <Section title={t("原项目")}>
       <Link url="https://github.com/chenyynx/wb2api-ios"><HStack spacing={9}><Image systemName="iphone" foregroundStyle="systemBlue" /><Text>{t("wb2api-ios · iOS 原项目")}</Text></HStack></Link>
       <Link url="https://github.com/misakano7545/workbuddy2api-panel"><HStack spacing={9}><Image systemName="server.rack" foregroundStyle="systemGreen" /><Text>{t("workbuddy2api-panel · 上游后端")}</Text></HStack></Link>

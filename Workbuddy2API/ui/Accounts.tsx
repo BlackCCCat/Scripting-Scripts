@@ -4,7 +4,6 @@ import { useLanguage } from "./useLanguage"
 import { accounts, checkinStatusNeedsRefresh, removeAccount, restoreSyncedAccounts, saveCredential, todayInChina, updateAccount, type Account, type Site } from "../local/store"
 import { beginLogin, checkin, parseKeychainWorkBuddy, pollLogin, refreshBalance, refreshCheckinStatus, type LoginSession } from "../local/upstream"
 import { alertError, barFill, Busy, Failure, glass, hideTopSeparator, Hint, PageBackdrop, pageMargins, primaryButton, StatusDot, SymbolTile } from "./Shared"
-import { AccountTasksPage } from "./Tasks"
 
 const credits = (value?: number) => value == null ? "—" : value < 0 ? t("不限量") : value.toLocaleString("zh-CN")
 function CreditBalance({ account }: { account: Account }) {
@@ -145,7 +144,6 @@ function AccountPage({ account, onChanged }: { account: Account; onChanged: () =
       {current.site === "cn" && !current.enterpriseId && <Button title={checking ? t("查询签到状态…") : current.checkedIn === todayInChina() ? t("今日已签到") : statusUnavailable ? t("状态未确认，尝试签到") : current.checkinActive === false ? t("签到活动未开启") : t("签到")}
         systemImage={current.checkedIn === todayInChina() ? "checkmark.seal.fill" : "checkmark.seal"}
         disabled={busy || checking || current.checkedIn === todayInChina() || current.checkinActive === false && !statusUnavailable} action={() => void run("checkin")} />}
-      <NavigationLink destination={<AccountTasksPage account={current} />}><HStack><Image systemName="checklist" /><Text>{t("账号任务")}</Text></HStack></NavigationLink>
       <NavigationLink destination={<LoginPage site={current.site} expectedUid={current.uid} onChanged={() => { setCurrent(accounts().find(item => item.uid === current.uid) ?? current); onChanged() }} />}><HStack><Image systemName="arrow.triangle.2.circlepath" /><Text>{t("重新授权")}</Text></HStack></NavigationLink>
     </Section>
     <Section><Button title={t("移除账号")} systemImage="trash" role="destructive" action={() => void remove()} /></Section>

@@ -21,7 +21,7 @@ function modelLimit(detail: string): { until: number; reason: string; estimated:
   return { until: estimated ? Date.now() + (code === "14003" ? 60_000 : 600_000) : parsed, reason, estimated }
 }
 
-export function aggregateSSE(frames: string, requestedModel: string): Record<string, unknown> {
+function aggregateSSE(frames: string, requestedModel: string): Record<string, unknown> {
   let id = "", model = requestedModel, created = Math.floor(Date.now() / 1000), content = "", reasoning = ""
   let finishReason = "stop", usage: Usage | undefined, sawChoice = false, sawDone = false, sawFinish = false
   const tools = new Map<number, ToolCall>()
@@ -100,17 +100,17 @@ function markExhausted(uid: string) {
   exhaustedUntil.set(uid, { until, at: now })
 }
 
-function candidates(model: string, onlyUid?: string, preferredUid = ""): string[] {
+function candidates(model: string, preferredUid = ""): string[] {
   const realm = model.startsWith("global:") ? "global" : model.startsWith("cn:") ? "cn" : ""
   const bareModel = model.replace(/^(cn|global):/, "")
   const now = Date.now()
   const locked = new Set(modelLocks().filter(item => item.model === bareModel).map(item => item.uid))
   const listed = modelCatalog().filter(item => item.id === bareModel && (!realm || item.realm === realm))
   const eligible = listed.length ? new Set(listed.flatMap(item => item.uids)) : null
-  const pool = accounts().filter(item => (onlyUid || item.enabled !== false) &&
+  const pool = accounts().filter(item => item.enabled !== false &&
     (!realm || realm === "cn" && item.site === "cn" || realm === "global" && item.site !== "cn") &&
     (!eligible || eligible.has(item.uid)))
-  if (!onlyUid && !accountRotationEnabled()) {
+  if (!accountRotationEnabled()) {
     const fixed = fixedAccountUid()
     const account = accounts().find(item => item.uid === fixed)
     if (!account) throw new Error("固定账号不存在，请在更多页面重新选择")
@@ -127,7 +127,7 @@ function candidates(model: string, onlyUid?: string, preferredUid = ""): string[
   const available = [...pool.slice(start), ...pool.slice(0, start)].filter(item => {
     const exhausted = exhaustedUntil.get(item.uid)
     if (exhausted && (exhausted.until <= now || (item.updatedAt ?? 0) > exhausted.at && (item.credits ?? 0) > 0)) exhaustedUntil.delete(item.uid)
-    return (!onlyUid || item.uid === onlyUid) && (onlyUid || item.credits !== 0 && !exhaustedUntil.has(item.uid))
+    return item.credits !== 0 && !exhaustedUntil.has(item.uid)
       && (coolUntil.get(item.uid) ?? 0) < now && !locked.has(item.uid)
   }).map(item => item.uid)
   if (preferredUid && available.includes(preferredUid)) return [preferredUid, ...available.filter(uid => uid !== preferredUid)]
@@ -140,7 +140,7 @@ function validateChat(request: ChatRequest): string {
   return request.model.replace(/^(cn|global):/, "")
 }
 
-async function requestChat(uid: string, request: ChatRequest, bareModel: string, session: ChatSession, agentType: "main" | "auxiliary", signal?: AbortSignal, trace?: DiagnosticTrace | null): Promise<Response> {
+async function requestChat(uid: string, request: ChatRequest, bareModel: string, session: ChatSession, signal?: AbortSignal, trace?: DiagnosticTrace | null): Promise<Response> {
   trace?.mark("credential.check")
   const account: Credential = await freshCredential(uid)
   trace?.mark("credential.ready")
@@ -155,7 +155,7 @@ async function requestChat(uid: string, request: ChatRequest, bareModel: string,
   let response: Response
   try {
     response = await fetch(`${accountBase(uid)}/v2/chat/completions`, {
-      method: "POST", timeout: 600, signal, headers: chatHeaders(account, conversationId, agentType), body: requestBody,
+      method: "POST", timeout: 600, signal, headers: chatHeaders(account, conversationId), body: requestBody,
     })
   } catch (error) { trace?.fail("upstream.connect", error); throw error }
   trace?.mark("upstream.headers", { status: response.status })
@@ -195,21 +195,21 @@ function retryAfterError(uid: string, bareModel: string, error: unknown): boolea
   return false
 }
 
-export async function completeChat(request: ChatRequest, onlyUid?: string, agentType: "main" | "auxiliary" = "main", trace?: DiagnosticTrace | null, signal?: AbortSignal): Promise<Record<string, unknown>> {
+export async function completeChat(request: ChatRequest, trace?: DiagnosticTrace | null, signal?: AbortSignal): Promise<Record<string, unknown>> {
   const bareModel = validateChat(request)
   const session = await chatSession(request)
   const routeKey = session.routeKey ? `${request.model.startsWith("global:") ? "global" : "cn"}:${session.routeKey}` : ""
-  const preferredUid = !onlyUid && accountRotationEnabled() && routeKey ? boundAccount(routeKey) : ""
-  const uids = candidates(request.model, onlyUid, preferredUid)
+  const preferredUid = accountRotationEnabled() && routeKey ? boundAccount(routeKey) : ""
+  const uids = candidates(request.model, preferredUid)
   trace?.mark("route.candidates", { count: uids.length, bound: !!preferredUid, rotation: accountRotationEnabled() })
   if (!uids.length) throw new Error("没有可用账号，请检查账号启用状态、额度和模型权限")
   let lastError: Error | null = null
   for (const uid of uids) {
     trace?.mark("route.selected", { ...diagnosticAccount(uid), attempt: uids.indexOf(uid) + 1 })
-    if (!onlyUid && accountRotationEnabled() && uid !== preferredUid) lastPicked.set(request.model, uid)
+    if (accountRotationEnabled() && uid !== preferredUid) lastPicked.set(request.model, uid)
     const startedAt = Date.now()
     try {
-      const response = await requestChat(uid, request, bareModel, session, agentType, signal, trace)
+      const response = await requestChat(uid, request, bareModel, session, signal, trace)
       let text: string
       try { text = await response.text() }
       catch (error) { trace?.fail("upstream.read", error); throw error }
@@ -220,7 +220,7 @@ export async function completeChat(request: ChatRequest, onlyUid?: string, agent
       const message = (result.choices as Array<{ message?: { content?: string; reasoning_content?: string } }>)[0]?.message
       trace?.mark("upstream.completed", { reasoningChars: message?.reasoning_content?.length ?? 0, answerChars: message?.content?.length ?? 0 })
       recordSuccess(uid, bareModel, startedAt, result, trace)
-      if (routeKey && !onlyUid && accountRotationEnabled()) bindAccount(routeKey, uid)
+      if (routeKey && accountRotationEnabled()) bindAccount(routeKey, uid)
       return result
     } catch (error) {
       trace?.fail("chat.attempt_failed", error)
@@ -355,7 +355,7 @@ export async function streamChat(request: ChatRequest, onEvent: (event: unknown)
   const session = await chatSession(request)
   const routeKey = session.routeKey ? `${request.model.startsWith("global:") ? "global" : "cn"}:${session.routeKey}` : ""
   const preferredUid = accountRotationEnabled() && routeKey ? boundAccount(routeKey) : ""
-  const uids = candidates(request.model, undefined, preferredUid)
+  const uids = candidates(request.model, preferredUid)
   trace?.mark("route.candidates", { count: uids.length, bound: !!preferredUid, rotation: accountRotationEnabled() })
   if (!uids.length) throw new Error("没有可用账号，请检查账号启用状态、额度和模型权限")
   const includeUsage = (request.stream_options as { include_usage?: boolean } | undefined)?.include_usage === true
@@ -367,7 +367,7 @@ export async function streamChat(request: ChatRequest, onEvent: (event: unknown)
     const startedAt = Date.now()
     let emitted = false
     try {
-      const response = await requestChat(uid, request, bareModel, session, "main", signal, trace)
+      const response = await requestChat(uid, request, bareModel, session, signal, trace)
       const result = await forwardEvents(response, bareModel, includeUsage, async event => { await onEvent(event); emitted = true }, signal, trace)
       recordSuccess(uid, bareModel, startedAt, result, trace)
       if (routeKey && accountRotationEnabled()) bindAccount(routeKey, uid)

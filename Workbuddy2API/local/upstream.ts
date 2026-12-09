@@ -1,4 +1,5 @@
-import { accounts, credential, localClaimTimes, rememberCheckinStatus, saveCredential, saveModelCatalog, todayInChina, updateAccount, type Account, type Credential, type ModelEntry, type Site } from "./store"
+import { accounts, credential, rememberCheckinStatus, saveCredential, saveModelCatalog, todayInChina, updateAccount, type Account, type Credential, type ModelEntry, type Site } from "./store"
+import { beijingDateTime, creditPackages, creditSchedule, type CreditSchedule, type CreditSnapshot } from "./creditDetails"
 
 // Keep site and client versions together: the upstream's login and chat code changes these independently.
 const SITES: Record<Site, { api: string; origin: string }> = {
@@ -10,7 +11,6 @@ const LOGIN_VERSION = "2.176.0"
 const LOGIN_UA = `CLI/${LOGIN_VERSION} CodeBuddy/${LOGIN_VERSION}`
 const CHAT_CN = "https://www.workbuddy.cn"
 const BILLING_CN = "https://www.workbuddy.cn"
-const MP_UA = "Mozilla/5.0 (Linux; Android 14; MicroMessenger/8.0.49 WeChat/0.8.0 MiniProgramEnv/android; wkbrowser xweb)"
 const CLI_VERSION = "2.165.0"
 const CHAT_UA: Record<Site, string> = {
   cn: `WorkBuddy/5.9.3 WorkBuddy/5.9.3 CLI/${CLI_VERSION}`,
@@ -19,29 +19,6 @@ const CHAT_UA: Record<Site, string> = {
 }
 
 export type LoginSession = { site: Site; state: string; url: string; startedAt: number }
-export type GrowthTask = {
-  task_code: string; title: string; task_desc: string; description: string
-  task_type?: string; jump_url?: string
-  current?: number; target?: number; accept_status: string; claimed: boolean
-  claimable: boolean; has_reward: boolean; locked: boolean; miniprogram: boolean
-  completedAt?: number; claimedAt?: number; rewardCredit?: number; rewardEnergy?: number
-}
-
-export type CampaignTask = {
-  code: string; title: string; current: number; target: number; credit: number
-  completedAt?: string; claimedAt?: string; jumpUrl?: string; kind?: string
-}
-export type CampaignActivity = {
-  code: string; title: string; pagePath: string; tasks: CampaignTask[]; error?: string
-}
-export type StreakStatus = {
-  days?: number; makeupCards?: number; lotteryChances?: number
-  tiers?: Array<{ name: string; status: string; credit?: number; energy?: number; cards?: number; chances?: number }>
-  nextTier?: string; nextTierRemaining?: number
-  heatmap: Array<{ date: string; score: number | null }>
-  today?: string; todayActive?: boolean; error?: string
-}
-
 export class UpstreamError extends Error {
   constructor(message: string, readonly status: number, readonly code?: number) { super(message) }
 }
@@ -256,9 +233,9 @@ function billingHeaders(account: Credential): Record<string, string> {
   }
 }
 
-async function accountJSON(uid: string, path: string, method = "GET", body?: unknown, headers?: Record<string, string>, kind: "chat" | "billing" = "chat"): Promise<any> {
+async function billingJSON(uid: string, path: string, method = "GET", body?: unknown): Promise<any> {
   const account = await freshCredential(uid)
-  return envelope(`${kind === "billing" ? billingBase(account) : chatBase(account)}${path}`, { method, body, headers: { ...billingHeaders(account), ...headers } })
+  return envelope(`${billingBase(account)}${path}`, { method, body, headers: billingHeaders(account) })
 }
 
 function amount(value: unknown): number { const n = Number(value); return Number.isFinite(n) ? Math.max(0, Math.trunc(n)) : 0 }
@@ -276,14 +253,14 @@ export async function refreshBalance(uid: string): Promise<Account> {
   try {
     let remain = 0, total = 0, totalKnown = true
     if (account.enterpriseId) {
-      const data = await accountJSON(uid, "/v2/billing/meter/get-enterprise-user-usage", "POST", {}, undefined, "billing")
+      const data = await billingJSON(uid, "/v2/billing/meter/get-enterprise-user-usage", "POST", {})
       const limit = Number(data?.limitNum ?? data?.limit_num)
       const used = Number(data?.credit ?? data?.used_num)
       if (!Number.isFinite(limit) || !Number.isFinite(used)) throw new Error("企业额度格式异常")
       total = limit < 0 ? -1 : Math.max(0, Math.round(limit))
       remain = limit < 0 ? -1 : Math.max(0, total - Math.round(used))
     } else if (account.site !== "cn") {
-      const data = await accountJSON(uid, "/billing/meter/get-user-resource-summary", "POST", {}, undefined, "billing")
+      const data = await billingJSON(uid, "/billing/meter/get-user-resource-summary", "POST", {})
       if (!Array.isArray(data?.Packages)) throw new Error("国际版额度格式异常")
       for (const item of data.Packages) {
         const size = capacity(item.CycleTotalCapacity) ?? 0
@@ -299,7 +276,7 @@ export async function refreshBalance(uid: string): Promise<Account> {
         PackageEndTimeRangeBegin: now.toISOString().slice(0, 19).replace("T", " "),
         PackageEndTimeRangeEnd: new Date(now.getTime() + 100 * 365 * 86400000).toISOString().slice(0, 19).replace("T", " "),
       }
-      const data = await accountJSON(uid, "/v2/billing/meter/get-user-resource", "POST", body, undefined, "billing")
+      const data = await billingJSON(uid, "/v2/billing/meter/get-user-resource", "POST", body)
       if (!Array.isArray(data?.Response?.Data?.Accounts)) throw new Error("国内版额度格式异常")
       for (const item of data.Response.Data.Accounts) {
         const cycleSize = capacity(item.CycleCapacitySizePrecise, item.CycleCapacitySize) ?? 0
@@ -325,10 +302,101 @@ export async function refreshBalance(uid: string): Promise<Account> {
   return accounts().find(item => item.uid === uid)!
 }
 
+type BillingRead = (path: string, body: unknown) => Promise<any>
+
+async function readCreditSchedule(read: BillingRead, now: number): Promise<CreditSchedule> {
+  const paths = ["/billing/meter/get-user-resource", "/v2/billing/meter/get-user-resource"]
+  let path = paths[0]
+  const rows: unknown[] = []
+  const seenPages = new Set<string>()
+  const pageSize = 100
+  const query = {
+    PageSize: pageSize, ProductCode: "p_tcaca", Status: [0, 3],
+    PackageEndTimeRangeBegin: beijingDateTime(now),
+    PackageEndTimeRangeEnd: beijingDateTime(now + 101 * 365 * 86_400_000),
+  }
+  async function pageAt(page: number) {
+    const data = await read(path, { ...query, PageNumber: page })
+    const resources = data?.Response?.Data ?? data
+    if (!Array.isArray(resources?.Accounts)) throw new UpstreamError("上游未返回积分批次", 200)
+    return resources as { Accounts: unknown[]; TotalCount?: string | number }
+  }
+  for (let page = 1; page <= 20; page++) {
+    let data
+    try { data = await pageAt(page) }
+    catch (error) {
+      if (page > 1 && rows.length) return creditSchedule(rows, true, now, false)
+      const unavailable = error instanceof UpstreamError && ([404, 405].includes(error.status)
+        || error.status >= 200 && error.status < 300 && !Number.isFinite(error.code))
+      if (!unavailable) throw error
+      path = paths[1]
+      data = await pageAt(page)
+    }
+    const signature = JSON.stringify(data.Accounts)
+    if (seenPages.has(signature)) return creditSchedule(rows, true, now, false)
+    seenPages.add(signature)
+    rows.push(...data.Accounts)
+    const count = data.TotalCount == null || data.TotalCount === "" ? NaN : Number(data.TotalCount)
+    if (Number.isSafeInteger(count) && count >= 0) {
+      if (rows.length >= count) return creditSchedule(rows, true, now)
+      if (!data.Accounts.length) return creditSchedule(rows, true, now, false)
+    } else if (data.Accounts.length < pageSize) return creditSchedule(rows, true, now)
+  }
+  return creditSchedule(rows, true, now, false)
+}
+
+const creditError = (error: unknown) => error instanceof UpstreamError && error.status === 403
+  ? "HTTP 403" + (Number.isFinite(error.code) ? ` / ${error.code}` : "")
+  : error instanceof Error ? error.message : String(error)
+const creditRestricted = (error: unknown) => error instanceof UpstreamError && (error.status === 403 || error.code === 11140)
+
+export async function readCreditDetails(uid: string): Promise<CreditSnapshot> {
+  const now = Date.now()
+  const snapshot: CreditSnapshot = { updatedAt: now }
+  try {
+    const account = await freshCredential(uid)
+    const read: BillingRead = (path, body) => envelope(billingBase(account) + path, {
+      method: "POST", body, headers: billingHeaders(account),
+    })
+    if (account.enterpriseId) {
+      const data = await read("/v2/billing/meter/get-enterprise-user-usage", {})
+      const limit = Number(data?.limitNum ?? data?.limit_num)
+      const used = capacity(data?.credit, data?.used_num)
+      if (!Number.isFinite(limit)) throw new Error("企业额度格式异常")
+      if (limit < 0) snapshot.unlimited = true
+      else if (used != null) snapshot.remaining = Math.max(0, limit - used)
+      else throw new Error("企业额度格式异常")
+      return snapshot
+    }
+
+    try {
+      const data = await read("/billing/meter/get-user-resource-summary", {})
+      if (!Array.isArray(data?.Packages)) throw new Error("上游未返回积分套餐")
+      snapshot.packages = creditPackages(data.Packages)
+      if (snapshot.packages.every(item => item.remaining != null))
+        snapshot.remaining = snapshot.packages.reduce((sum, item) => sum + (item.remaining ?? 0), 0)
+      if (account.site !== "cn") snapshot.schedule = creditSchedule(data.Packages, false, now)
+    } catch (error) {
+      snapshot.balanceError = creditError(error)
+      if (creditRestricted(error)) { snapshot.restricted = true; return snapshot }
+      if (error instanceof UpstreamError && error.status === 401) return snapshot
+    }
+
+    if (account.site === "cn") {
+      try { snapshot.schedule = await readCreditSchedule(read, now) }
+      catch (error) { snapshot.expiryError = creditError(error) }
+    }
+  } catch (error) {
+    snapshot.balanceError = creditError(error)
+    if (creditRestricted(error)) snapshot.restricted = true
+  }
+  return snapshot
+}
+
 export async function checkin(uid: string): Promise<void> {
   const account = await freshCredential(uid)
   if (account.site !== "cn" || account.enterpriseId) throw new Error("该账号不支持国内版个人签到")
-  try { await accountJSON(uid, "/v2/billing/meter/daily-checkin", "POST", {}, undefined, "billing") }
+  try { await billingJSON(uid, "/v2/billing/meter/daily-checkin", "POST", {}) }
   catch (error) {
     if (!(error instanceof UpstreamError && /已签到|already/i.test(error.message))) throw error
   }
@@ -344,7 +412,7 @@ export async function refreshCheckinStatus(uid: string, force = false): Promise<
   const request = (async () => {
     const account = await freshCredential(uid)
     if (account.site !== "cn" || account.enterpriseId) throw new Error("该账号不支持国内版个人签到")
-    const data = await accountJSON(uid, "/v2/billing/meter/checkin-activity-status", "POST", {}, undefined, "billing")
+    const data = await billingJSON(uid, "/v2/billing/meter/checkin-activity-status", "POST", {})
     if (typeof data?.today_checked_in !== "boolean") throw new Error("上游未返回今日签到状态")
     // The status read can lag behind a confirmed check-in POST.
     const done = data.today_checked_in || accounts().some(item => item.uid === uid && item.checkedIn === todayInChina())
@@ -362,7 +430,7 @@ export type GiftStatus = { active: boolean; claimed: boolean; creditNum: number;
 export type Voucher = { code: string; prizeName: string; validTo: string; grantedAt: string }
 
 export async function giftStatus(uid: string): Promise<GiftStatus> {
-  const data = await accountJSON(uid, "/billing/meter/check-gift-claimed", "POST", {}, undefined, "billing")
+  const data = await billingJSON(uid, "/billing/meter/check-gift-claimed", "POST", {})
   if (!data || typeof data !== "object") throw new Error("上游礼包状态格式异常")
   return { active: data.active === true, claimed: data.claimed === true, creditNum: amount(data.credit_num), endTime: String(data.end_time || "") }
 }
@@ -370,7 +438,7 @@ export async function giftStatus(uid: string): Promise<GiftStatus> {
 export async function claimGift(uid: string): Promise<number> {
   const status = await giftStatus(uid)
   if (!status.active || status.claimed || status.creditNum <= 0) throw new Error("当前没有可领取的礼包")
-  const result = await accountJSON(uid, "/billing/meter/claim-gift", "POST", {}, undefined, "billing")
+  const result = await billingJSON(uid, "/billing/meter/claim-gift", "POST", {})
   const received = amount(result?.credit)
   if (!received) throw new Error("上游未返回领取积分，请刷新礼包状态确认结果")
   return received
@@ -379,235 +447,11 @@ export async function claimGift(uid: string): Promise<number> {
 export async function vouchers(uid: string): Promise<Voucher[]> {
   const account = await freshCredential(uid)
   if (account.site !== "cn" || account.enterpriseId) return []
-  const data = await accountJSON(uid, "/portal/activity/school/vouchers", "GET", undefined, undefined, "billing")
+  const data = await billingJSON(uid, "/portal/activity/school/vouchers", "GET")
   if (!Array.isArray(data?.items)) throw new Error("上游券码列表格式异常")
   return data.items.filter((item: any) => typeof item?.code === "string" && item.code).map((item: any) => ({
     code: item.code, prizeName: String(item.prize_name || "券码"), validTo: String(item.valid_to || ""), grantedAt: String(item.granted_at || ""),
   }))
-}
-
-function taskProgress(value: unknown): number | undefined {
-  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return undefined
-  const number = Number(value)
-  return Number.isFinite(number) && number >= 0 ? number : undefined
-}
-
-function parseTasks(data: any, miniprogram: boolean): GrowthTask[] {
-  if (!Array.isArray(data?.tasks)) throw new Error("上游任务列表格式异常")
-  return data.tasks.flatMap((raw: any) => {
-    const code = raw?.task_code || raw?.code
-    if (typeof code !== "string" || !code) return []
-    const progress = raw.progress && typeof raw.progress === "object" ? raw.progress : raw
-    const current = taskProgress(progress.current)
-    const target = taskProgress(progress.target)
-    const claimed = raw.claimed === true || raw.claimed === "true" || raw.accept_status === "claimed"
-    const status = String(raw.accept_status || raw.status || "未接受")
-    const completedAt = typeof raw.completed_at === "string" ? Date.parse(raw.completed_at) : NaN
-    return [{ task_code: code, title: String(raw.title || raw.task_title || raw.task_name || code), task_desc: String(raw.task_desc || ""),
-      description: String(raw.description || ""), task_type: String(raw.task_type || ""), jump_url: String(raw.jump_url || ""), current, target, accept_status: status,
-      claimed, claimable: !claimed && ((target != null && target > 0 && current != null && current >= target) || ((target == null || target === 0) && status === "completed")),
-      has_reward: raw.has_reward === true, locked: raw.locked === true || raw.locked === "true", miniprogram,
-      completedAt: Number.isFinite(completedAt) ? completedAt : undefined,
-      rewardCredit: taskProgress(raw.reward_credit), rewardEnergy: taskProgress(raw.reward_energy) }]
-  })
-}
-
-function mergeTaskSources(main: GrowthTask[], extra: GrowthTask[]): GrowthTask[] {
-  const merged = new Map(main.map(task => [task.task_code, task]))
-  for (const task of extra) {
-    const previous = merged.get(task.task_code)
-    if (!previous || !previous.claimed && (task.claimed || (task.claimable && (!previous.claimable || !previous.miniprogram)) || (previous.locked && !task.locked))) {
-      merged.set(task.task_code, task)
-    }
-  }
-  return [...merged.values()]
-}
-
-function growthHeaders(miniprogram = false): Record<string, string> {
-  return {
-    Origin: CHAT_CN, Referer: `${CHAT_CN}/profile/growth-center`,
-    "User-Agent": miniprogram ? MP_UA : CHAT_UA.cn,
-    ...(miniprogram ? { "X-Client-Platform": "miniprogram" } : {}),
-  }
-}
-
-export async function listTasks(uid: string, onWarning?: (message: string) => void): Promise<GrowthTask[]> {
-  const account = await freshCredential(uid)
-  if (account.enterpriseId) throw new Error("企业账号没有个人成长任务")
-  const sources = account.site === "cn" ? [
-    { name: "桌面", path: "/v2/activity/growth/tasks", headers: growthHeaders(), miniprogram: false },
-    { name: "小程序", path: "/v2/activity/growth/tasks", headers: growthHeaders(true), miniprogram: true },
-    { name: "等级", path: "/activity/growth/tasks", headers: undefined, miniprogram: false },
-  ] : [{ name: "国际", path: "/v2/activity/growth/tasks", headers: undefined, miniprogram: false }]
-  let merged: GrowthTask[] = [], succeeded = 0
-  const failures: string[] = []
-  for (const source of sources) {
-    try {
-      const data = await accountJSON(uid, source.path, "GET", undefined, source.headers)
-      merged = mergeTaskSources(merged, parseTasks(data, source.miniprogram))
-      succeeded++
-    } catch (error) { failures.push(`${source.name}任务读取失败：${error instanceof Error ? error.message : String(error)}`) }
-  }
-  if (!succeeded) throw new Error(failures.join("；"))
-  if (failures.length) onWarning?.(failures.join("；"))
-  return withClaimTimes(uid, merged)
-}
-
-const CAMPAIGNS = [
-  { code: "campaign_starbucks_2026", title: "星巴克协作", pagePath: "subpackages/secondary/starbucks-activity-428/index",
-    names: { ai_chat: "与 AI 对话 3 次", expert: "召唤专家并对话", app: "解锁 App 能力" },
-    kinds: { ai_chat: "chat", expert: "expert", app: "app" }, times: { ai_chat: 3 } },
-  { code: "campaign_reporter_2026", title: "记者节福利活动", pagePath: "subpackages/journalist-benefit/index",
-    names: { expert_chat: "体验媒体工作助理专家", skill_use: "体验采访素材整理技能", desktop_same: "体验内容发布排期灵感" },
-    kinds: { expert_chat: "expert", skill_use: "skill", desktop_same: "desktop" }, times: {} },
-] as const
-
-let extraReadTail: Promise<void> = Promise.resolve()
-let lastExtraReadAt = 0
-function pacedExtraRead<T>(run: () => Promise<T>): Promise<T> {
-  const result = extraReadTail.then(async () => {
-    const delay = Math.max(0, 1050 - (Date.now() - lastExtraReadAt))
-    if (delay) await new Promise<void>(resolve => setTimeout(resolve, delay))
-    lastExtraReadAt = Date.now()
-    return run()
-  })
-  extraReadTail = result.then(() => undefined, () => undefined)
-  return result
-}
-
-export async function fetchCampaignActivities(uid: string): Promise<CampaignActivity[]> {
-  const account = await freshCredential(uid)
-  if (account.site !== "cn" || account.enterpriseId) return []
-  const result: CampaignActivity[] = []
-  for (const spec of CAMPAIGNS) {
-    try {
-      // 运营活动是计费域的独立清单，不能从成长任务列表推断。
-      const data = await pacedExtraRead(() => envelope(`https://www.codebuddy.cn/portal/activity/tasks?activity_code=${encodeURIComponent(spec.code)}`, {
-        headers: { ...billingHeaders(account), Origin: "https://www.codebuddy.cn", Referer: "https://www.codebuddy.cn/",
-          "X-Requested-With": "XMLHttpRequest", "X-Product": "SaaS", "X-CodeBuddy-Request": "1" },
-      }))
-      if (!Array.isArray(data?.tasks)) throw new Error("上游未返回活动任务列表")
-      const progress = new Map<string, any>((Array.isArray(data.progress) ? data.progress : [])
-        .filter((item: any) => typeof item?.task_code === "string").map((item: any) => [item.task_code, item]))
-      const tasks: CampaignTask[] = data.tasks.flatMap((raw: any) => {
-        const code = raw?.task_code
-        if (typeof code !== "string" || !code) return []
-        const done = progress.get(code) ?? {}
-        const names = spec.names as Record<string, string>
-        const kinds = spec.kinds as Record<string, string>
-        const times = spec.times as Record<string, number>
-        return [{ code, title: String(raw.title || raw.task_title || names[code] || code),
-          current: taskProgress(done.progress) ?? 0, target: taskProgress(raw.target_count) || times[code] || 1,
-          credit: taskProgress(raw.reward_credit) ?? 0, completedAt: String(done.completed_at || "") || undefined,
-          claimedAt: String(done.claimed_at || "") || undefined, jumpUrl: typeof raw.jump_url === "string" ? raw.jump_url : undefined,
-          kind: String(raw.kind || kinds[code] || "") || undefined }]
-      })
-      result.push({ code: spec.code, title: spec.title, pagePath: spec.pagePath, tasks })
-    } catch (error) {
-      result.push({ code: spec.code, title: spec.title, pagePath: spec.pagePath, tasks: [],
-        error: error instanceof Error ? error.message : String(error) })
-    }
-  }
-  return result
-}
-
-export async function fetchStreakStatus(uid: string): Promise<StreakStatus> {
-  const account = await freshCredential(uid)
-  if (account.site !== "cn" || account.enterpriseId) return { heatmap: [] }
-  const state: StreakStatus = { heatmap: [] }
-  const errors: string[] = []
-  try {
-    const data = await pacedExtraRead(() => accountJSON(uid, "/activity/growth/streak"))
-    state.days = taskProgress(data?.streak?.days)
-    state.makeupCards = taskProgress(data?.makeup_cards?.balance ?? data?.makeup_cards)
-    const redemption = data?.redemption_status ?? {}
-    const tierRows = Array.isArray(redemption?.tiers) ? redemption.tiers : []
-    state.tiers = (["7d", "14d", "28d"] as const).map(name => {
-      const row = tierRows.find((item: any) => item?.tier === name || item?.name === name) ?? {}
-      return { name, status: String(redemption[`tier_${name}_status`] ?? redemption[name] ?? row.status ?? "未提供"),
-        credit: taskProgress(row.credit), energy: taskProgress(row.energy),
-        cards: taskProgress(row.cards), chances: taskProgress(row.chances) }
-    })
-    state.nextTier = typeof data?.streak?.next_tier === "string" ? data.streak.next_tier : undefined
-    state.nextTierRemaining = taskProgress(data?.streak?.next_tier_remaining)
-  } catch (error) { errors.push(`连登状态：${error instanceof Error ? error.message : String(error)}`) }
-  try {
-    const data = await pacedExtraRead(() => accountJSON(uid, "/activity/growth/heatmap"))
-    const cells = Array.isArray(data) ? data : [data?.cells, data?.days, data?.heatmap].find(Array.isArray) ?? []
-    state.heatmap = cells.flatMap((raw: any) => {
-      const date = String(raw?.date ?? raw?.day ?? "")
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return []
-      const value = raw?.score
-      const score = (typeof value === "number" || typeof value === "string" && value.trim()) && value != null && Number.isFinite(Number(value))
-        ? Number(value) : null
-      return [{ date, score }]
-    }).sort((a: { date: string }, b: { date: string }) => a.date.localeCompare(b.date))
-    state.today = typeof data?.today?.date === "string" ? data.today.date : undefined
-    state.todayActive = typeof data?.today?.is_active === "boolean" ? data.today.is_active : undefined
-  } catch (error) { errors.push(`连登日历：${error instanceof Error ? error.message : String(error)}`) }
-  try {
-    const data = await pacedExtraRead(() => accountJSON(uid, "/activity/growth/lottery/summary"))
-    const chances = taskProgress(data?.chances)
-    if (chances == null) throw new Error("上游未返回抽奖次数")
-    state.lotteryChances = chances
-  } catch {
-    try {
-      const data = await pacedExtraRead(() => accountJSON(uid, "/activity/growth/lottery/chances"))
-      const chances = taskProgress(data?.balance)
-      if (chances == null) throw new Error("上游未返回抽奖次数")
-      state.lotteryChances = chances
-    } catch (error) { errors.push(`抽奖次数：${error instanceof Error ? error.message : String(error)}`) }
-  }
-  if (errors.length) state.error = errors.join("；")
-  return state
-}
-
-function withClaimTimes(uid: string, tasks: GrowthTask[]): GrowthTask[] {
-  const times = localClaimTimes()
-  return tasks.map(task => task.claimed ? { ...task, claimedAt: times[`${uid}:${task.task_code}`] } : task)
-}
-
-function alreadyClaimed(error: unknown): boolean {
-  return error instanceof UpstreamError && /\balready[\s_-]*claimed\b|已领取|已领过/i.test(error.message)
-}
-
-export async function acceptTask(uid: string, task: GrowthTask): Promise<void> {
-  const account = await freshCredential(uid)
-  if (account.site !== "cn" || account.enterpriseId) throw new Error("该账号任务只支持查看")
-  const data = await accountJSON(uid, "/v2/activity/growth/tasks/accept", "POST", { task_codes: [task.task_code] }, growthHeaders(task.miniprogram))
-  const result = Array.isArray(data?.results) ? data.results.find((item: any) => item?.task_code === task.task_code) : undefined
-  if (typeof result?.status === "string" && !["accepted", "already_accepted"].includes(result.status)) {
-    throw new UpstreamError(String(result.message || result.status).slice(0, 180), 200)
-  }
-}
-
-// The caller verifies the claimed state before writing a local claim timestamp.
-export async function claimTask(uid: string, task: GrowthTask): Promise<boolean> {
-  const account = await freshCredential(uid)
-  if (account.site !== "cn" || account.enterpriseId) throw new Error("该账号任务只支持查看")
-  if (task.miniprogram) {
-    try {
-      const result = await accountJSON(uid, `/activity/growth/tasks/${encodeURIComponent(task.task_code)}/claim`, "POST", {}, growthHeaders(true))
-      return result?.already_claimed !== true
-    } catch (error) {
-      if (alreadyClaimed(error)) return false
-      if (!(error instanceof UpstreamError && error.status === 400)) throw error
-    }
-  }
-  const token = await freshCredential(uid)
-  try {
-    const result = await envelope(`https://www.workbuddy.cn/activity/growth/tasks/${encodeURIComponent(task.task_code)}/claim`, {
-      method: "POST", body: {}, headers: {
-        Authorization: `Bearer ${token.accessToken}`, Accept: "application/json, text/plain, */*",
-        "Content-Type": "application/json", Origin: "https://www.workbuddy.cn",
-        Referer: "https://www.workbuddy.cn/profile/growth-center", "X-Client-Platform": "web",
-        "User-Agent": CHAT_UA[token.site], "X-User-Id": token.uid,
-        "X-Domain": token.domain || hostFrom(billingBase(token)),
-        ...(token.enterpriseId ? { "X-Enterprise-Id": token.enterpriseId, "X-Tenant-Id": token.enterpriseId } : {}),
-      },
-    })
-    return result?.already_claimed !== true
-  } catch (error) { if (alreadyClaimed(error)) return false; throw error }
 }
 
 const text = (error: unknown) => error instanceof Error ? error.message : String(error)
@@ -673,86 +517,6 @@ export async function refreshModelCatalog(): Promise<ModelEntry[]> {
   return list
 }
 
-export async function reportGrowthEvents(uid: string, events: Record<string, unknown>[]): Promise<void> {
-  const account = await freshCredential(uid)
-  if (account.site !== "cn" || account.enterpriseId) throw new Error("该账号不能上报国内成长任务")
-  const response = await fetch(`${chatBase(account)}/v2/report`, {
-    method: "POST", timeout: 30, body: JSON.stringify(events),
-    headers: {
-      Accept: "application/json, text/plain, */*", "Content-Type": "application/json;charset=UTF-8",
-      "X-Requested-With": "XMLHttpRequest", "X-Request-ID": randomHex(), "X-Product": "SaaS",
-      "User-Agent": CHAT_UA.cn, Authorization: `Bearer ${account.accessToken}`,
-      "X-User-Id": uid, "X-Domain": hostFrom(chatBase(account)),
-    },
-  })
-  const raw = await response.text()
-  if (!response.ok) throw new UpstreamError(`任务事件上报失败（HTTP ${response.status}）`, response.status)
-  // 桌面事件接口也可能以空响应体确认传输成功；最终是否计入任务仍以回读进度为准。
-  if (!raw.trim()) return
-  let payload: any
-  try { payload = JSON.parse(raw) } catch { throw new UpstreamError("任务事件上报返回无法解析的内容", response.status) }
-  if (payload?.code !== 0 && payload?.code !== "0") throw new UpstreamError(String(payload?.msg ?? payload?.message ?? "任务事件上报被拒绝").slice(0, 180), response.status, Number(payload?.code))
-}
-
-async function buddyJSON(uid: string, action: string, body?: unknown): Promise<any> {
-  const path = `/activity/growth/buddy/${action}`
-  const method = body === undefined ? "GET" : "POST"
-  try { return await accountJSON(uid, `/v2${path}`, method, body, growthHeaders()) }
-  catch (error) {
-    if (!(error instanceof UpstreamError && [404, 405].includes(error.status))) throw error
-    return accountJSON(uid, path, method, body, growthHeaders())
-  }
-}
-
-export async function readBuddyPresence(uid: string): Promise<boolean> {
-  try {
-    const data = await accountJSON(uid, "/v2/activity/growth/buddy/visible", "GET", undefined, growthHeaders())
-    if (typeof data?.has_buddy === "boolean") return data.has_buddy
-  } catch (error) {
-    if (!(error instanceof UpstreamError && [404, 405].includes(error.status))) throw error
-  }
-  const data = await buddyJSON(uid, "info")
-  if (data && Object.hasOwn(data, "buddy")) return !!data.buddy && typeof data.buddy === "object" && Object.keys(data.buddy).length > 0
-  throw new Error("上游未返回 Buddy 实例状态")
-}
-
-export async function adoptFirstBuddy(uid: string): Promise<void> {
-  await buddyJSON(uid, "agreement", { agree: true })
-  await buddyJSON(uid, "first", {})
-}
-
-export async function requestTaskConversation(uid: string, model: string, prompt: string): Promise<{ conversationId: string; frames: string; sentAt: number }> {
-  const account = await freshCredential(uid)
-  const base = chatBase(account)
-  const headers = { ...billingHeaders(account), ...growthHeaders(), "Content-Type": "application/json" }
-  const path = "/console/webchat/conversations"
-  const post = (path: string, body: unknown, timeout = 20, accept = "application/json") => fetch(base + path, {
-    method: "POST", timeout, headers: { ...headers, Accept: accept }, body: JSON.stringify(body),
-  })
-  const created = await post(path, { name: `WorkBuddy2API-${timeOrderedId()}` })
-  const meta = await created.json().catch(() => null) as { code?: number | string; data?: { conversationId?: unknown }; msg?: string } | null
-  if (!created.ok || meta?.code != null && meta.code !== 0 && meta.code !== "0") {
-    throw new UpstreamError(meta?.msg || `创建任务会话失败（HTTP ${created.status}）`, created.status, Number(meta?.code))
-  }
-  const conversationId = meta?.data?.conversationId
-  if (typeof conversationId !== "string" || !conversationId.trim()) throw new Error("上游未返回任务会话 ID")
-  try {
-    const sentAt = Date.now()
-    const response = await post("/console/chat/completions", {
-      conversationId, model, stream: true, messages: [{ role: "user", content: prompt }],
-    }, 90, "text/event-stream")
-    if (!response.ok) throw new UpstreamError(`任务对话失败（HTTP ${response.status}）`, response.status)
-    return { conversationId, frames: await response.text(), sentAt }
-  } finally {
-    try {
-      const stopped = await post(`${path}/${encodeURIComponent(conversationId)}/stop`, {})
-      const result = await stopped.json().catch(() => null) as { code?: number | string } | null
-      if (!stopped.ok || result?.code != null && result.code !== 0 && result.code !== "0")
-        console.warn("任务会话结束请求未获确认", stopped.status, result?.code)
-    } catch (error) { console.warn("任务会话结束请求未获确认", error instanceof UpstreamError ? error.status : undefined) }
-  }
-}
-
 export function accountBase(uid: string): string {
   const saved = credential(uid)
   if (!saved) throw new Error("账号不存在")
@@ -774,7 +538,7 @@ function identityHeaders(account: Credential): Record<string, string> {
   return headers
 }
 
-export function chatHeaders(account: Credential, conversationId: string, agentType: "main" | "auxiliary" = "main"): Record<string, string> {
+export function chatHeaders(account: Credential, conversationId: string): Record<string, string> {
   const version = account.site === "cn" ? "5.9.3" : "5.8.4"
   const brand = account.site === "cn" ? "WorkBuddy" : "workbuddy-ai"
   const messageId = timeOrderedId().replace(/-/g, "")
@@ -793,7 +557,7 @@ export function chatHeaders(account: Credential, conversationId: string, agentTy
     "X-Conversation-Message-ID": messageId, "X-Request-ID": messageId, "X-Root-Request-ID": requestId,
     "X-Trace-ID": trace, "X-B3-TraceId": trace, "X-B3-SpanId": span, "X-B3-ParentSpanId": parent,
     "X-B3-Sampled": "1", b3: `${trace}-${span}-1-${parent}`, traceparent: `00-${trace}-${span}-01`,
-    "X-Agent-Type": agentType, "X-Agent-Intent": "craft", "X-Stainless-Lang": "js",
+    "X-Agent-Type": "main", "X-Agent-Intent": "craft", "X-Stainless-Lang": "js",
     "X-Stainless-Package-Version": "6.25.0", "X-Stainless-OS": "Windows", "X-Stainless-Arch": "x64",
     "X-Stainless-Runtime": "node", "X-Stainless-Runtime-Version": "v22.21.1", "X-Stainless-Retry-Count": "0",
     "X-Agent-Runtime": "local-agent", "acp-connection-id": timeOrderedId(),

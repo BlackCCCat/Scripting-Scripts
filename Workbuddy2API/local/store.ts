@@ -47,7 +47,6 @@ const CATALOG_ACCOUNTS = "wb2api.local.catalog-accounts"
 const HIDDEN_MODELS = "wb2api.local.hidden-models"
 const HOST = "wb2api.local.host"
 const PORT = "wb2api.local.port"
-const CLAIMED_LOCAL = "wb2api.local.claimed-local"
 const RELEASE_NOTES = "wb2api.local.release-notes-hash"
 const MODEL_LOCKS = "wb2api.local.model-locks"
 const CHECKIN_STATUS = "wb2api.local.checkin-status"
@@ -519,13 +518,6 @@ export function addressHost(fallback: string): string { return Storage.get<strin
 export function setAddressHost(value: string) {
   if (value.trim() && !/^[A-Za-z0-9.-]+$/.test(value.trim())) throw new Error("地址只能填写主机名或 IPv4 地址")
   if (!Storage.set(HOST, value.trim())) throw new Error("地址保存失败")
-}
-
-export function localClaimTimes(): Record<string, number> { return Storage.get<Record<string, number>>(CLAIMED_LOCAL) ?? {} }
-
-export function recordLocalClaim(uid: string, code: string) {
-  const saved = localClaimTimes()
-  Storage.set(CLAIMED_LOCAL, { ...saved, [`${uid}:${code}`]: Date.now() })
 }
 
 function releaseNotesHash(content: string): string {

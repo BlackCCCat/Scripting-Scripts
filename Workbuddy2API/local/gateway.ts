@@ -138,7 +138,7 @@ async function handleApi(request: HttpInput, reply: HttpReply): Promise<void> {
       try { await streamChat(payload, event => reply.event(event), reply.signal, trace) }
       finally { clearInterval(heartbeat) }
       await reply.endEvents()
-    } else await reply.json(200, await completeChat(payload, undefined, "main", trace, reply.signal))
+    } else await reply.json(200, await completeChat(payload, trace, reply.signal))
   } catch (error) {
     trace?.fail("gateway.error", error)
     if (reply.signal.aborted) return
