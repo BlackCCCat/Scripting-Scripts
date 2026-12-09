@@ -7,7 +7,7 @@ import {
   VStack,
 } from "scripting"
 import { MediumAccountCard } from "./MediumWidgetView"
-import type { WidgetRenderData } from "../types"
+import type { WidgetViewData } from "../types"
 
 /**
  * 超大号小组件视图 (iPad 特大尺寸)
@@ -16,9 +16,10 @@ import type { WidgetRenderData } from "../types"
  * - 填入参数时：优先将匹配的供应商（支持单供应商多账号自动合并成对，如 WorkBuddy 前 6 个账号）置顶拼接展示。
  */
 export function ExtraLargeWidgetView(props: {
-  data: WidgetRenderData
+  data: WidgetViewData
+  preview?: boolean
 }) {
-  const { data } = props
+  const { data, preview } = props
   const accounts = data.accounts
 
   if (!accounts || accounts.length === 0) {
@@ -52,7 +53,7 @@ export function ExtraLargeWidgetView(props: {
         alignment="leading"
         spacing={0}
         frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
-        widgetURL="ai-dashboard://overview"
+        widgetURL={preview ? undefined : "ai-dashboard://overview"}
       >
         <MediumAccountCard
           account={accounts[0]}
@@ -60,6 +61,7 @@ export function ExtraLargeWidgetView(props: {
           heightMode="normal"
           showUpdatedAt={true}
           adaptTransparent={adaptTransparent}
+          preview={preview}
         />
       </VStack>
     )
@@ -71,7 +73,7 @@ export function ExtraLargeWidgetView(props: {
         alignment="leading"
         spacing={0}
         frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
-        widgetURL="ai-dashboard://overview"
+        widgetURL={preview ? undefined : "ai-dashboard://overview"}
       >
         <MediumAccountCard
           account={accounts[0]}
@@ -79,6 +81,7 @@ export function ExtraLargeWidgetView(props: {
           heightMode="normal"
           showUpdatedAt={true}
           adaptTransparent={adaptTransparent}
+          preview={preview}
         />
         <Divider />
         <MediumAccountCard
@@ -86,6 +89,7 @@ export function ExtraLargeWidgetView(props: {
           heightMode="normal"
           showUpdatedAt={false}
           adaptTransparent={adaptTransparent}
+          preview={preview}
         />
       </VStack>
     )
@@ -97,7 +101,7 @@ export function ExtraLargeWidgetView(props: {
       alignment="leading"
       spacing={0}
       frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
-      widgetURL="ai-dashboard://overview"
+      widgetURL={preview ? undefined : "ai-dashboard://overview"}
     >
       <MediumAccountCard
         account={accounts[0]}
@@ -105,6 +109,7 @@ export function ExtraLargeWidgetView(props: {
         heightMode="normal"
         showUpdatedAt={true}
         adaptTransparent={adaptTransparent}
+        preview={preview}
       />
       <Divider />
       <MediumAccountCard
@@ -112,6 +117,7 @@ export function ExtraLargeWidgetView(props: {
         heightMode="normal"
         showUpdatedAt={false}
         adaptTransparent={adaptTransparent}
+        preview={preview}
       />
       <Divider />
       <MediumAccountCard
@@ -119,6 +125,7 @@ export function ExtraLargeWidgetView(props: {
         heightMode="normal"
         showUpdatedAt={false}
         adaptTransparent={adaptTransparent}
+        preview={preview}
       />
     </VStack>
   )

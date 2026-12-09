@@ -51,7 +51,6 @@ import {
   saveEnvelopeToKeychain,
 } from "../utils/credential_store"
 import { getProviderMeta, localizeAccountName } from "../utils/providers_catalog"
-import { formatShortDateTime } from "../utils/quota_formatting"
 import {
   adaptiveProminentButtonStyle,
   adaptiveSecondaryButtonStyle,
@@ -59,6 +58,8 @@ import {
   loginMethodBadgeText,
   routeCategoryTitle,
 } from "../utils/theme"
+import { ProviderWidgetPreviewSection, ProviderWidgetStyleSection, useProviderWidgetStyleDraft } from "./ProviderWidgetStyleSection"
+import type { WidgetStyleSelection } from "../utils/widget_progress_style"
 import { AccountDetailQuotaSection } from "./AccountDetailQuotaSection"
 import { ProviderCardBackground } from "./ProviderCardBackground"
 import { ProviderIconView } from "./ProviderIconView"
@@ -137,7 +138,8 @@ export function AccountDetailSheet(props: {
   onClose: () => void
   onUpdateAccount: (
     updated: SubscriptionAccount,
-    newEnvelope?: ProviderCredentialEnvelope
+    newEnvelope?: ProviderCredentialEnvelope,
+    widgetStyle?: WidgetStyleSelection,
   ) => void
   onDeleteAccount: (accountId: string) => void
   onRefreshAccount: (account: SubscriptionAccount) => void
@@ -153,6 +155,7 @@ export function AccountDetailSheet(props: {
     onRefreshAccount,
   } = props
 
+  const widgetStyle = useProviderWidgetStyleDraft(account.provider)
   const isEnglish = getDashboardLanguage() === "en"
   const meta = getProviderMeta(account.provider)
   const existingEnvelope = !isDemoMode
@@ -271,11 +274,9 @@ export function AccountDetailSheet(props: {
   const snapshot =
     state.type === "loaded"
       ? state.snapshot
-      : state.type === "loading"
-        ? state.previous
-        : state.type === "failed"
-          ? state.previous
-          : undefined
+      : state.type === "idle"
+        ? undefined
+        : state.previous
 
   const overall = computeAccountOverallQuota(snapshot)
 
@@ -351,7 +352,7 @@ export function AccountDetailSheet(props: {
         widgetOrder: parsedOrder !== undefined && !isNaN(parsedOrder) && parsedOrder > 0 ? parsedOrder : undefined,
       }
 
-      onUpdateAccount(updatedAccount, updatedEnvelope)
+      onUpdateAccount(updatedAccount, updatedEnvelope, widgetStyle.change)
       if (!isDemoMode) {
         if (targetKey !== account.credentialKeychainKey) {
           removeEnvelopeFromKeychain(account.credentialKeychainKey, account.preferssynchronizableKeychain)
@@ -392,9 +393,14 @@ export function AccountDetailSheet(props: {
       HapticFeedback.notificationError()
       return
     }
-    HapticFeedback.notificationSuccess()
-    onUpdateAccount(account, newEnvelope)
-    onClose()
+    try {
+      onUpdateAccount(account, newEnvelope, widgetStyle.change)
+      HapticFeedback.notificationSuccess()
+      onClose()
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "保存修改失败")
+      HapticFeedback.notificationError()
+    }
   }
 
   const handleGoogleOAuthRelogin = async () => {
@@ -780,6 +786,20 @@ export function AccountDetailSheet(props: {
             onChanged={setIsEnabled}
           />
         </Section>
+
+        <ProviderWidgetStyleSection
+          value={widgetStyle.value}
+          onChanged={widgetStyle.onChanged}
+          previewFamily={widgetStyle.previewFamily}
+          onPreviewFamilyChanged={widgetStyle.setPreviewFamily}
+        />
+        <ProviderWidgetPreviewSection
+          account={account}
+          snapshot={snapshot}
+          isDemoMode={isDemoMode}
+          value={widgetStyle.value}
+          family={widgetStyle.previewFamily}
+        />
 
         {meta.requiresGatewayAddress ? (
           <Section header={<Text>{localize("网关地址")}</Text>}>

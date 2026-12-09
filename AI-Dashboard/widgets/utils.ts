@@ -142,12 +142,3 @@ export function getQuotaStatusColor(usedPercentage: number): Color {
 export function getProgressBarTrackColor(): Color {
   return "quaternarySystemFill"
 }
-
-/**
- * 货币金额快速格式化
- */
-export function formatCurrencyAmount(amount: number, currency = "USD"): string {
-  const isCNY = /CNY|RMB|¥/i.test(currency)
-  const symbol = isCNY ? "¥" : "$"
-  return `${symbol}${amount.toFixed(2)}`
-}

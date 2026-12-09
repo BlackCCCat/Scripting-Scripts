@@ -1,7 +1,6 @@
 import { localize } from "../../utils/localization"
 import {
   Button,
-  Capsule,
   HStack,
   Image,
   Spacer,
@@ -11,22 +10,19 @@ import {
 } from "scripting"
 import { RefreshAIDashboardAllIntent } from "../../app_intents"
 import { ProviderIconView } from "../../components/ProviderIconView"
-import { CircularQuotaRing } from "../components/CircularQuotaRing"
 import { CodexForecastPill } from "../components/CodexForecastPill"
-import { MultiQuotaAdaptiveList } from "../components/MultiQuotaAdaptiveList"
-import { QuotaProgressBar } from "../components/QuotaProgressBar"
 import { WidgetHeader } from "../components/WidgetHeader"
+import { WidgetMetricBody } from "../components/WidgetMetricBody"
+import { getWidgetMetricLayout } from "../metric_data"
 import type { WidgetAccountData } from "../types"
-import { formatCurrencyAmount } from "../utils"
 
 export function SmallWidgetView(props: {
   account?: WidgetAccountData
-  allAccounts?: WidgetAccountData[]
   lastUpdatedAt?: string
   adaptTransparent?: boolean
-  onSelectProvider?: (providerId: string) => void
+  preview?: boolean
 }) {
-  const { account, lastUpdatedAt, adaptTransparent } = props
+  const { account, lastUpdatedAt, adaptTransparent, preview = false } = props
 
   if (!account) {
     return (
@@ -50,25 +46,59 @@ export function SmallWidgetView(props: {
     )
   }
 
-  const isWallet = account.isWallet && Boolean(account.wallet)
+  const layout = getWidgetMetricLayout(account)
+  const hasData = layout.metrics.some(({ kind }) => kind !== "unavailable")
+  const statusText = account.updateStatusText || (hasData && lastUpdatedAt ? `更新于 ${lastUpdatedAt}` : "")
+  const useSummary = Boolean(layout.primary)
+  const refreshing = account.updateStatusText === "正在刷新..."
+  const refreshColor = refreshing ? "systemBlue" : account.isUpdateWarning ? "systemOrange" : "secondaryLabel"
+  const statusLabel = statusText ? localize(statusText) : ""
+  const refreshLabel = localize("刷新")
+  const showStatus = Boolean(statusLabel) && (!useSummary || refreshing || account.isUpdateWarning)
   const hasCodexForecast = Boolean(
     account.codexResetForecast?.scheduledText || account.codexResetForecast?.probabilityText
   )
-  const quotaCount = account.quotas.length
+
+  const useDial = layout.primary?.kind === "quota" && (account.progressStyle ?? "auto") === "auto"
+  const showStatusAboveBody = useDial || layout.supplemental.length > 0
+  const statusRow = !preview && (hasCodexForecast || showStatus || !useSummary) ? (
+    <HStack alignment="center" spacing={4} frame={{ maxWidth: "infinity" }}>
+      {hasCodexForecast ? <CodexForecastPill forecast={account.codexResetForecast} compact={true} /> : null}
+      <Spacer minLength={0} />
+      {useSummary ? (
+        showStatus ? (
+          <Text font={8} foregroundStyle={refreshColor} lineLimit={1} minScaleFactor={0.75}>
+            {statusLabel}
+          </Text>
+        ) : null
+      ) : (
+        <Button intent={RefreshAIDashboardAllIntent(undefined)} buttonStyle="plain" accessibilityLabel={refreshLabel}>
+          <HStack alignment="center" spacing={3}>
+            {statusLabel ? (
+              <Text font={8} foregroundStyle={refreshColor} lineLimit={1} minScaleFactor={0.75}>
+                {statusLabel}
+              </Text>
+            ) : null}
+            <Image systemName="arrow.triangle.2.circlepath" font={9} foregroundStyle={refreshColor} />
+          </HStack>
+        </Button>
+      )}
+    </HStack>
+  ) : null
 
   return (
     <ZStack
       alignment="center"
       frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
       padding={{ top: 10, leading: 12, bottom: 8, trailing: 12 }}
-      widgetURL={`ai-dashboard://account/${account.id}`}
+      widgetURL={preview ? undefined : `ai-dashboard://account/${account.id}`}
     >
       {/* 背景半透明纯图标大水印 (清晰显眼，无任何多余色块底盒) */}
       <HStack
-        alignment="bottom"
+        alignment={useDial ? "center" : "bottom"}
         frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
       >
-        <Spacer />
+        <Spacer minLength={useDial ? 0 : undefined} />
         <ProviderIconView
           provider={account.provider}
           size={110}
@@ -76,9 +106,10 @@ export function SmallWidgetView(props: {
           dimmed={true}
           opacity={0.46}
         />
+        {useDial ? <Spacer minLength={0} /> : null}
       </HStack>
 
-      {/* 前景内容：按 Codex 小组件的优雅通透排版，最大化占满屏幕空间 */}
+      {/* 前景内容 */}
       <VStack
         alignment="leading"
         spacing={3}
@@ -90,135 +121,20 @@ export function SmallWidgetView(props: {
           size="small"
           showCountdown={false}
           adaptTransparent={adaptTransparent}
+          trailing={useSummary && !preview ? (
+            <Button intent={RefreshAIDashboardAllIntent(undefined)} buttonStyle="plain"
+              accessibilityLabel={statusLabel ? `${refreshLabel}, ${statusLabel}` : refreshLabel}>
+              <Image systemName="arrow.triangle.2.circlepath" font={10} foregroundStyle={refreshColor} />
+            </Button>
+          ) : undefined}
         />
 
-        <Spacer />
+        {showStatusAboveBody ? statusRow : null}
+        <VStack alignment="leading" frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "leading" }}>
+          <WidgetMetricBody layout={layout} compact={true} progressStyle={account.progressStyle} />
+        </VStack>
 
-        {/* 核心数据展现：即使单个数据也尽可能撑满空间 */}
-        {isWallet ? (
-          /* 单金额类型供应商（如 DeepSeek）：巨幅数值撑满卡片，配可用状态胶囊 */
-          <VStack alignment="leading" spacing={3} frame={{ maxWidth: "infinity" }}>
-            <HStack alignment="center" spacing={4}>
-              <Text font={10.5} fontWeight="bold" foregroundStyle="secondaryLabel">
-                {localize("可用账户余额")}</Text>
-              <Text
-                font={8}
-                fontWeight="bold"
-                foregroundStyle="systemGreen"
-                padding={{ horizontal: 4.5, vertical: 1 }}
-                background={<Capsule fill="quaternarySystemFill" />}
-              >
-                {localize("充足")}</Text>
-            </HStack>
-
-            <Text
-              font={34}
-              fontWeight="heavy"
-              monospaced={true}
-              foregroundStyle="label"
-              lineLimit={1}
-            >
-              {formatCurrencyAmount(account.wallet?.total ?? 0, account.wallet?.currency)}
-            </Text>
-
-            {account.wallet?.toppedUp !== undefined || account.wallet?.granted !== undefined ? (
-              <Text font={8} foregroundStyle="secondaryLabel" lineLimit={1}>
-                {localize(`${account.wallet?.toppedUp !== undefined ? `充值 ¥${account.wallet.toppedUp.toFixed(0)} ` : ""}${account.wallet?.granted !== undefined ? `· 赠金 ¥${account.wallet.granted.toFixed(0)}` : ""}`.trim())}
-              </Text>
-            ) : (
-              <Text font={8} foregroundStyle="secondaryLabel">
-                {localize("实时直连结算 · 预付费账户")}</Text>
-            )}
-          </VStack>
-        ) : quotaCount === 1 ? (
-          /* 单进度数据供应商（如 WorkBuddy）：84pt 超大号仪表环居中，数字醒目，占满卡片核心 */
-          <VStack alignment="center" spacing={3} frame={{ maxWidth: "infinity" }}>
-            <CircularQuotaRing
-              item={account.quotas[0]}
-              size={82}
-              strokeWidth={8}
-              showLabel={true}
-              valueFont={24}
-              labelFont={9.5}
-            />
-          </VStack>
-        ) : quotaCount <= 3 ? (
-          /* 2-3 个进度指标（如 Codex 5h+周额度+Credits，或 WorkBuddy 同供应商合并双账号）：饱满加粗进度条，铺满小组件全宽 */
-          <VStack alignment="leading" spacing={quotaCount <= 2 ? 5 : 3.5} frame={{ maxWidth: "infinity" }}>
-            {account.quotas.map((q) => (
-              <QuotaProgressBar
-                key={q.id}
-                item={q}
-                inline={false}
-                compact={true}
-                showCountdown={true}
-                barHeight={quotaCount <= 2 ? 8.5 : 7}
-                titleFont={quotaCount <= 2 ? 11 : 9.5}
-                valueFont={quotaCount <= 2 ? 11 : 9.5}
-              />
-            ))}
-          </VStack>
-        ) : (
-          /* 多数据供应商（如 Antigravity 5 窗口）：标题在上方、进度条在下方铺满全宽 */
-          <VStack
-            alignment="leading"
-            spacing={quotaCount >= 5 ? 2 : 3}
-            frame={{ maxWidth: "infinity" }}
-          >
-            <MultiQuotaAdaptiveList
-              quotas={account.quotas.slice(0, 5)}
-              compact={true}
-              forceInline={false}
-              showCountdown={true}
-              barHeight={quotaCount >= 5 ? 3.5 : 5.5}
-              titleFont={quotaCount >= 5 ? 8.5 : 9.5}
-              valueFont={quotaCount >= 5 ? 8.5 : 9.5}
-            />
-          </VStack>
-        )}
-
-        <Spacer />
-
-        {/* 底部信息栏：Codex 重置预测与小组件刷新时间 */}
-        <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
-          {hasCodexForecast ? (
-            <CodexForecastPill
-              forecast={account.codexResetForecast}
-              compact={true}
-            />
-          ) : null}
-          <Spacer />
-          {account.updateStatusText || lastUpdatedAt ? (
-            <Button intent={RefreshAIDashboardAllIntent(undefined)} buttonStyle="plain">
-              <HStack alignment="center" spacing={3}>
-                <Text
-                  font={7.5}
-                  foregroundStyle={
-                    account.updateStatusText === "正在刷新..."
-                      ? "systemBlue"
-                      : account.isUpdateWarning
-                        ? "systemOrange"
-                        : "tertiaryLabel"
-                  }
-                  lineLimit={1}
-                >
-                  {localize(account.updateStatusText || `更新于 ${lastUpdatedAt}`)}
-                </Text>
-                <Image
-                  systemName="arrow.triangle.2.circlepath"
-                  font={7.5}
-                  foregroundStyle={
-                    account.updateStatusText === "正在刷新..."
-                      ? "systemBlue"
-                      : account.isUpdateWarning
-                        ? "systemOrange"
-                        : "tertiaryLabel"
-                  }
-                />
-              </HStack>
-            </Button>
-          ) : null}
-        </HStack>
+        {!showStatusAboveBody ? statusRow : null}
       </VStack>
     </ZStack>
   )

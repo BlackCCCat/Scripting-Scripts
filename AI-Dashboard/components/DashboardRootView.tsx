@@ -62,6 +62,8 @@ import {
   recordWidgetRefreshSuccess,
   requestWidgetReloadAfterStorage,
 } from "../services/refresh_service"
+import { changeWidgetStyle } from "../utils/widget_progress_style"
+import type { WidgetStyleSelection } from "../utils/widget_progress_style"
 import { getProviderMeta } from "../utils/providers_catalog"
 import {
   adaptiveProminentButtonStyle,
@@ -496,10 +498,11 @@ export function DashboardRootView(props: {
     requestWidgetReloadAfterStorage()
   }
 
-  const updateSettings = (next: DashboardSettings) => {
-    if (!saveDashboardSettings(next)) return
+  const updateSettings = (next: DashboardSettings): boolean => {
+    if (!saveDashboardSettings(next)) return false
     setSettings(next)
     reloadAllWidgets()
+    return true
   }
 
   const changeKeychainSync = async (enabled: boolean) => {
@@ -583,7 +586,8 @@ export function DashboardRootView(props: {
   const startAccountRefresh = (account: SubscriptionAccount, afterPending = false): AccountRefresh => {
     const existing = accountRefreshes.get(account.id)
     if (existing?.pending && !afterPending && existing.account === account) return existing
-    const result = (existing?.pending ? existing.result : Promise.resolve())
+    const pending = existing?.pending ? existing.result : undefined
+    const result = Promise.resolve(pending)
       .then(() => withRefreshSlot(() => fetchAccountState(account)))
       .finally(() => { refresh.pending = false })
     const refresh = { account, pending: true, result }
@@ -853,19 +857,44 @@ export function DashboardRootView(props: {
     reloadAllWidgets()
   }
 
+  const handleAccountUpdated = (
+    updated: SubscriptionAccount,
+    newEnvelope?: ProviderCredentialEnvelope,
+    style?: WidgetStyleSelection,
+  ) => {
+    const currentSettings = settingsRef.current
+    if (currentSettings.isDemoMode) {
+      setDemoAccounts((prev) => prev.map((account) => account.id === updated.id ? updated : account))
+    } else {
+      const replacement = newEnvelope ? { ...updated } : updated
+      const next = [...latestRealAccounts.values()].map((account) => account.id === updated.id ? replacement : account)
+      if (!saveStoredAccounts(next)) throw new Error("账号信息保存失败，原登录凭据已保留")
+      setRealAccounts(next)
+    }
+    const nextSettings = style ? changeWidgetStyle(currentSettings, updated.provider, style) : currentSettings
+    if (nextSettings !== currentSettings && !updateSettings(nextSettings)) {
+      throw new Error("小组件样式保存失败，请重试。")
+    }
+    if (!currentSettings.isDemoMode) void refreshSingleAccount(updated)
+  }
+
   const handleAccountCreated = (
     newAccount: SubscriptionAccount,
-    _envelope: ProviderCredentialEnvelope
+    _envelope: ProviderCredentialEnvelope,
+    style?: WidgetStyleSelection,
   ) => {
+    const nextAccounts = [newAccount, ...latestRealAccounts.values()]
+    if (!saveStoredAccounts(nextAccounts)) throw new Error("账号信息保存失败，原登录凭据已保留")
+    setRealAccounts(nextAccounts)
     setIsAddSheetPresented(false)
     setHomeRoute(null)
-    if (settings.isDemoMode) {
-      // 如果用户在演示模式保存了真实账号，自动切换到真实模式并立即刷新该账号
-      updateSettings({ ...settings, isDemoMode: false })
+
+    const currentSettings = settingsRef.current
+    let nextSettings = style ? changeWidgetStyle(currentSettings, newAccount.provider, style) : currentSettings
+    if (nextSettings.isDemoMode) nextSettings = { ...nextSettings, isDemoMode: false }
+    if (nextSettings !== currentSettings && !updateSettings(nextSettings) && style) {
+      void Dialog.alert({ message: localize("账号已添加，但小组件样式保存失败。请到账号详情重试。") })
     }
-    const nextAccounts = [newAccount, ...realAccounts]
-    setRealAccounts(nextAccounts)
-    saveStoredAccounts(nextAccounts)
     void refreshSingleAccount(newAccount, true)
   }
 
@@ -988,21 +1017,7 @@ export function DashboardRootView(props: {
           zoomNamespace={homeZoomNamespace}
           navigationTransition={homeZoomTransition(homeRoute.zoomSourceID)}
           onClose={() => setHomeRoute(null)}
-          onUpdateAccount={(updated, newEnvelope) => {
-            if (settings.isDemoMode) {
-              setDemoAccounts((prev) =>
-                prev.map((a) => (a.id === updated.id ? updated : a))
-              )
-            } else {
-              const nextAccount = newEnvelope ? { ...updated } : updated
-              const next = realAccounts.map((a) =>
-                a.id === updated.id ? nextAccount : a
-              )
-              if (!saveStoredAccounts(next)) throw new Error("账号信息保存失败，原登录凭据已保留")
-              setRealAccounts(next)
-              refreshSingleAccount(updated)
-            }
-          }}
+          onUpdateAccount={handleAccountUpdated}
           onDeleteAccount={handleDeleteAccount}
           onRefreshAccount={refreshSingleAccount}
         />
@@ -1154,21 +1169,7 @@ export function DashboardRootView(props: {
                     isDemoMode={settings.isDemoMode}
                     codexResetStatus={codexResetStatus}
                     onClose={() => setSelectedAccountForDetail(null)}
-                    onUpdateAccount={(updated, newEnvelope) => {
-                      if (settings.isDemoMode) {
-                        setDemoAccounts((prev) =>
-                          prev.map((a) => (a.id === updated.id ? updated : a))
-                        )
-                      } else {
-                        const nextAccount = newEnvelope ? { ...updated } : updated
-                        const next = realAccounts.map((a) =>
-                          a.id === updated.id ? nextAccount : a
-                        )
-                        if (!saveStoredAccounts(next)) throw new Error("账号信息保存失败，原登录凭据已保留")
-                        setRealAccounts(next)
-                        refreshSingleAccount(updated)
-                      }
-                    }}
+                    onUpdateAccount={handleAccountUpdated}
                     onDeleteAccount={handleDeleteAccount}
                     onRefreshAccount={refreshSingleAccount}
                   />

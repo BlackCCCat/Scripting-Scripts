@@ -8,6 +8,8 @@ import {
 import { getProviderMeta, PROVIDERS_CATALOG } from "./providers_catalog"
 import { DASHBOARD_SETTINGS_KEY, isDashboardLanguagePreference, setLocalizationPreference } from "./localization"
 
+import { isWidgetProgressStyle, normalizeWidgetProviderStyles } from "./widget_progress_style"
+
 const STORAGE_ACCOUNTS_KEY = "ai_dashboard.accounts.v1"
 const STORAGE_SNAPSHOTS_KEY = "ai_dashboard.snapshots.v1"
 const CLOUD_ACCOUNTS_KEY = "ai_dashboard.sync.accounts.v1"
@@ -22,6 +24,7 @@ export const DEFAULT_SETTINGS: DashboardSettings = {
   protectAccountIdentity: false,
   widgetPrivacyEnabled: true,
   widgetRefreshIntervalMinutes: 30,
+  widgetProgressStyle: "auto",
   widgetQuotaAdaptTransparent: false,
 }
 
@@ -566,6 +569,10 @@ export function loadDashboardSettings(): DashboardSettings {
       saved.widgetPrivacyEnabled ?? DEFAULT_SETTINGS.widgetPrivacyEnabled,
     widgetRefreshIntervalMinutes:
       saved.widgetRefreshIntervalMinutes ?? DEFAULT_SETTINGS.widgetRefreshIntervalMinutes,
+    widgetProgressStyle: isWidgetProgressStyle(saved.widgetProgressStyle)
+      ? saved.widgetProgressStyle
+      : DEFAULT_SETTINGS.widgetProgressStyle,
+    widgetProviderProgressStyles: normalizeWidgetProviderStyles(saved.widgetProviderProgressStyles),
     widgetQuotaAdaptTransparent:
       saved.widgetQuotaAdaptTransparent ??
       saved.widgetConnectionAdaptTransparent ??

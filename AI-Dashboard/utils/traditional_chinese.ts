@@ -23,6 +23,9 @@ const phrases: Readonly<Record<string, string>> = {
 }
 
 const characters: Readonly<Record<string, string>> = {
+  脉: "脈",
+  冲: "衝",
+  围: "圍", 马: "馬",
   与: "與", 专: "專", 业: "業", 两: "兩", 严: "嚴", 个: "個",
   为: "為", 义: "義", 于: "於", 云: "雲", 产: "產", 仅: "僅",
   从: "從", 仓: "倉", 仪: "儀", 优: "優", 会: "會", 传: "傳",

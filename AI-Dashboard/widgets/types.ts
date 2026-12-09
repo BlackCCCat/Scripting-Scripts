@@ -3,7 +3,22 @@ import type {
   ProviderId,
   QuotaPeriod,
   WalletBalance,
+  WidgetProgressStyle,
 } from "../models/types"
+
+export type WidgetMetricDetail = { label: string; value: string }
+
+export type WidgetMetric = {
+  id: string
+  title: string
+  value: string
+  countdown?: string
+  currency?: string
+  details?: WidgetMetricDetail[]
+} & (
+  | { kind: "quota"; percent: number; count?: string }
+  | { kind: "balance" | "count" | "spend" | "unlimited" | "unavailable" }
+)
 
 export type WidgetQuotaItem = {
   id: string
@@ -19,8 +34,7 @@ export type WidgetQuotaItem = {
   resetsAt?: string // ISO 8601
   resetCountdownText?: string
   isBalanceOnly?: boolean
-  isSpendOnly?: boolean
-  balanceText?: string
+  metric: WidgetMetric
 }
 
 export type WidgetAccountData = {
@@ -33,6 +47,7 @@ export type WidgetAccountData = {
   isWallet: boolean
   wallet?: WalletBalance
   quotas: WidgetQuotaItem[]
+  progressStyle?: WidgetProgressStyle
   worstUsedPercentage: number
   overallStatus: "normal" | "warning" | "exhausted"
   statusColor?: Color
@@ -49,8 +64,14 @@ export type WidgetAccountData = {
   isUpdateWarning?: boolean
 }
 
-export type WidgetRenderData = {
+export type WidgetViewData = {
   accounts: WidgetAccountData[]
+  lastUpdatedAt?: string
+  widgetQuotaAdaptTransparent?: boolean
+  widgetConnectionAdaptTransparent?: boolean
+}
+
+export type WidgetRenderData = WidgetViewData & {
   totalAccountsCount: number
   totalWalletUSD: number
   totalWalletCNY: number
@@ -60,7 +81,5 @@ export type WidgetRenderData = {
   isUpdateWarning?: boolean
   isDemoMode: boolean
   widgetPrivacyEnabled?: boolean
-  widgetQuotaAdaptTransparent?: boolean
-  widgetConnectionAdaptTransparent?: boolean
   parameterTokensCount: number
 }

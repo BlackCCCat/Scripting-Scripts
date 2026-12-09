@@ -268,6 +268,8 @@ export interface ProviderMeta {
   webSessionProfile?: WebSessionProfile
 }
 
+export type WidgetProgressStyle = "auto" | "capsule" | "segmented" | "needle" | "pulse"
+
 export type DashboardLanguagePreference = "system" | "zh" | "zh-Hant" | "en"
 
 export interface DashboardSettings {
@@ -280,6 +282,8 @@ export interface DashboardSettings {
   protectAccountIdentity: boolean
   widgetPrivacyEnabled?: boolean
   widgetRefreshIntervalMinutes?: number
+  widgetProgressStyle: WidgetProgressStyle
+  widgetProviderProgressStyles?: Partial<Record<ProviderId, WidgetProgressStyle>>
   widgetQuotaAdaptTransparent?: boolean
   widgetConnectionAdaptTransparent?: boolean
 }

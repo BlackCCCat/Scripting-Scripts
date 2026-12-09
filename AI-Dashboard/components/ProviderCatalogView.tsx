@@ -38,6 +38,7 @@ import {
 import { ProviderIconView } from "./ProviderIconView"
 import { glassCardSurface } from "./GlassCardSurface"
 import { providerCardFill } from "./ProviderCardBackground"
+import type { WidgetStyleSelection } from "../utils/widget_progress_style"
 import { AddAccountSheet } from "./AddAccountSheet"
 
 const providerCardShape = { type: "rect", cornerRadius: 16, style: "continuous" } as const
@@ -61,7 +62,8 @@ export function ProviderCatalogView(props: {
   onQuickAddAccount: (provider: ProviderId) => void
   onAccountCreated?: (
     account: SubscriptionAccount,
-    envelope: ProviderCredentialEnvelope
+    envelope: ProviderCredentialEnvelope,
+    widgetStyle?: WidgetStyleSelection,
   ) => void
   onDismiss: () => void
 }) {
@@ -201,13 +203,13 @@ export function ProviderCatalogView(props: {
                       : undefined
                   }
                   onCancel={() => setAddingProvider(null)}
-                  onAccountCreated={(account, envelope) => {
-                    setAddingProvider(null)
+                  onAccountCreated={(account, envelope, style) => {
                     if (onAccountCreated) {
-                      onAccountCreated(account, envelope)
+                      onAccountCreated(account, envelope, style)
                     } else {
                       onQuickAddAccount(account.provider)
                     }
+                    setAddingProvider(null)
                   }}
                 />
               ) : (

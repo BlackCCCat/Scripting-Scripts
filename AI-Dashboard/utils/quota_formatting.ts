@@ -42,18 +42,22 @@ export function formatMoney(amount: number, currency: string): string {
   const minFraction = isSmallAmount ? 4 : 2
   const maxFraction = isSmallAmount ? 6 : 4
   try {
-    const formatted = numberFormat(`currency:${code}:${maxFraction}`, {
+    const formatter = numberFormat(`currency:${code}:${maxFraction}`, {
       style: "currency",
       currency: code,
       currencyDisplay: code === "USD" ? "narrowSymbol" : "symbol",
       minimumFractionDigits: minFraction,
       maximumFractionDigits: maxFraction,
-    }).format(amount)
-    return formatted.replace(/US\$/g, "$")
+    })
+    if (code === "CNY") {
+      return formatter.formatToParts(amount).map(({ type, value }) => type === "currency" ? "¥" : value).join("")
+    }
+    return formatter.format(amount).replace(/US\$/g, "$")
   } catch {
-    return code === "USD"
-      ? `$${formatAmountNumber(amount, maxFraction)}`
-      : `${formatAmountNumber(amount, maxFraction)} ${code}`
+    if (code === "CNY") {
+      return `${amount < 0 ? "-" : ""}¥${formatAmountNumber(absVal, maxFraction)}`
+    }
+    return code === "USD" ? `$${formatAmountNumber(amount, maxFraction)}` : `${formatAmountNumber(amount, maxFraction)} ${code}`
   }
 }
 

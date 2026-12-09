@@ -6,6 +6,7 @@ import {
   Spacer,
   Text,
 } from "scripting"
+import type { VirtualNode } from "scripting"
 import type { WidgetAccountData } from "../types"
 import { getQuotaStatusColor } from "../utils"
 import { WidgetQuotaStatusDot } from "./WidgetQuotaStatusDot"
@@ -16,8 +17,9 @@ export function WidgetHeader(props: {
   showIcon?: boolean
   showCountdown?: boolean
   adaptTransparent?: boolean
+  trailing?: VirtualNode
 }) {
-  const { account, size = "small", showCountdown = false, adaptTransparent = false } = props
+  const { account, size = "small", showCountdown = false, adaptTransparent = false, trailing } = props
   const statusColor = account.statusColor ?? getQuotaStatusColor(account.worstUsedPercentage)
   const isCompact = size === "small"
 
@@ -30,6 +32,7 @@ export function WidgetHeader(props: {
           fontWeight="bold"
           foregroundStyle="label"
           lineLimit={1}
+          minScaleFactor={trailing ? 0.75 : undefined}
         >
           {localizeAccountName(account.provider, account.displayName)}
         </Text>
@@ -62,7 +65,7 @@ export function WidgetHeader(props: {
         ) : null}
       </HStack>
 
-      <Spacer />
+      <Spacer minLength={trailing ? 0 : undefined} />
 
       {/* 右侧：健康状态圆点与可选倒计时 */}
       <HStack alignment="center" spacing={4}>
@@ -79,6 +82,7 @@ export function WidgetHeader(props: {
           isCompact={isCompact}
           baseSize={isCompact ? 5.5 : 6}
         />
+        {trailing}
       </HStack>
     </HStack>
   )

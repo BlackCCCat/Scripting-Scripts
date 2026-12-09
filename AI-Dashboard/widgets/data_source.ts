@@ -14,7 +14,6 @@ import {
   generateDemoSnapshot,
 } from "../utils/demo_mode"
 import { getProviderMeta } from "../utils/providers_catalog"
-import { formatMoney } from "../utils/quota_formatting"
 import { formatNearestCodexResetExpiry } from "../utils/codex_reset_cards"
 import { CODEX_RESET_CACHE_KEY } from "../services/codex_reset_feed"
 import { ACTIVE_WALLET_KEY } from "../services/app_intents"
@@ -22,6 +21,8 @@ import {
   getWidgetRefreshMetadata,
   isWidgetRefreshing,
 } from "../services/refresh_service"
+import { effectiveWidgetStyle } from "../utils/widget_progress_style"
+import { buildWidgetMetric } from "./metric_data"
 import { getWidgetStatusOrUpdateTime } from "./refresh_planner"
 import {
   computeAccountOverallQuota,
@@ -97,7 +98,7 @@ export function selectTopWidgetQuotas(
 /**
  * 转换单个账号快照为小组件结构
  */
-function buildWidgetAccountData(
+export function buildWidgetAccountData(
   acc: SubscriptionAccount,
   snapshot: QuotaSnapshot | null,
   codexFeedCached?: any
@@ -159,15 +160,6 @@ function buildWidgetAccountData(
       (w.usedPercentage === undefined &&
         (w.remainingCount !== undefined || w.wallet?.total !== undefined))
 
-    let balanceText: string | undefined = undefined
-    if (w.wallet) {
-      balanceText = `${w.wallet.total} ${w.wallet.currency}`
-    } else if (w.spentAmount !== undefined) {
-      balanceText = formatMoney(w.spentAmount, w.unit ?? "USD")
-    } else if (w.remainingCount !== undefined) {
-      balanceText = `${w.remainingCount} ${w.unit || ""}`.trim()
-    }
-
     let remPct = Math.max(0, 100 - usedPct)
     const totalCount = w.totalCount ?? w.exactCounts?.total
     const remCount = w.remainingCount ?? w.exactCounts?.remaining
@@ -178,9 +170,11 @@ function buildWidgetAccountData(
       remPct = 1
     }
 
+    const name = localize(shortenQuotaWindowName(w.name, acc.provider))
+    const resetCountdownText = formatWidgetCountdown(w.resetsAt)
     return {
       id: w.id,
-      name: localize(shortenQuotaWindowName(w.name, acc.provider)),
+      name,
       period: w.period,
       usedPercentage: usedPct,
       remainingPercentage: remPct,
@@ -190,10 +184,9 @@ function buildWidgetAccountData(
       isExhausted: !!w.isExhausted || usedPct >= 100,
       isUnlimited: !!w.isUnlimited,
       resetsAt: w.resetsAt,
-      resetCountdownText: formatWidgetCountdown(w.resetsAt),
+      resetCountdownText,
       isBalanceOnly,
-      isSpendOnly: w.spentAmount !== undefined,
-      balanceText,
+      metric: buildWidgetMetric(w, name, resetCountdownText),
     }
   })
 
@@ -214,6 +207,13 @@ function buildWidgetAccountData(
       remainingPercentage: remaining,
       isExhausted: remaining <= 0,
       isUnlimited: false,
+      metric: {
+        id: "muse.additionalTokens",
+        title: localize("额外 Tokens"),
+        kind: "quota",
+        percent: remaining,
+        value: `${Math.round(remaining)}%`,
+      },
     })
   }
 
@@ -389,6 +389,11 @@ function mergeSingleQuotaAccounts(
         return {
           ...origQuota,
           name: `${masked} · ${origQuota.name}`,
+          metric: {
+            ...origQuota.metric,
+            id: `${acc.id}:${origQuota.metric.id}`,
+            title: `${masked} · ${origQuota.metric.title}`,
+          },
         }
       }
 
@@ -627,7 +632,7 @@ export function loadWidgetRenderData(forceDemo?: boolean): WidgetRenderData {
   const isOverallWarning = !isRefreshing && Boolean(warningAccount?.isUpdateWarning)
 
   return {
-    accounts: accountDataList,
+    accounts: accountDataList.map((account) => ({ ...account, progressStyle: effectiveWidgetStyle(settings, account.provider) })),
     totalAccountsCount: accounts.length,
     totalWalletUSD,
     totalWalletCNY,

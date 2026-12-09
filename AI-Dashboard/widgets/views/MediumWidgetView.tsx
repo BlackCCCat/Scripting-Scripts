@@ -1,5 +1,6 @@
 import { localizeAccountName } from "../../utils/providers_catalog"
 import { localize } from "../../utils/localization"
+import { widgetBarStyle } from "../../utils/widget_progress_style"
 import {
   Button,
   Capsule,
@@ -14,12 +15,11 @@ import {
 import { RefreshAIDashboardAllIntent } from "../../app_intents"
 import { ProviderIconView } from "../../components/ProviderIconView"
 import { MultiQuotaAdaptiveList } from "../components/MultiQuotaAdaptiveList"
+import { WidgetMetricBody } from "../components/WidgetMetricBody"
+import { getWidgetMetricLayout } from "../metric_data"
 import { WidgetQuotaStatusDot } from "../components/WidgetQuotaStatusDot"
 import type { WidgetAccountData } from "../types"
-import {
-  formatCurrencyAmount,
-  getQuotaStatusColor,
-} from "../utils"
+import { getQuotaStatusColor } from "../utils"
 
 export function MediumAccountCard(props: {
   account: WidgetAccountData
@@ -27,12 +27,22 @@ export function MediumAccountCard(props: {
   heightMode?: "normal" | "compact"
   showUpdatedAt?: boolean
   adaptTransparent?: boolean
+  preview?: boolean
+  standalone?: boolean
 }) {
-  const { account, lastUpdatedAt, heightMode = "normal", showUpdatedAt = false, adaptTransparent = false } = props
+  const { account, lastUpdatedAt, heightMode = "normal", showUpdatedAt = false, adaptTransparent = false, standalone = false, preview = false } = props
   const isCompact = heightMode === "compact"
   const statusColor = account.statusColor ?? getQuotaStatusColor(account.worstUsedPercentage)
-  const isWallet = account.isWallet && Boolean(account.wallet)
   const quotaCount = account.quotas.length
+  const metricLayout = getWidgetMetricLayout(account)
+  const layout = standalone || metricLayout.currencyMetrics ? metricLayout : undefined
+  const hasPrimary = Boolean(layout?.primary || layout?.currencyMetrics)
+  const statusText = account.updateStatusText ||
+    ((!layout || layout.metrics.some(({ kind }) => kind !== "unavailable")) && lastUpdatedAt
+      ? `更新于 ${lastUpdatedAt}`
+      : "")
+  const refreshing = account.updateStatusText === "正在刷新..."
+  const refreshColor = refreshing ? "systemBlue" : account.isUpdateWarning ? "systemOrange" : "secondaryLabel"
 
   // 根据不同容器高度自适应调整进度条高度与字号
   const barHeight = isCompact
@@ -55,7 +65,7 @@ export function MediumAccountCard(props: {
           ? { top: 6, leading: 11, bottom: 6, trailing: 11 }
           : { top: 9, leading: 13, bottom: 9, trailing: 13 }
       }
-      widgetURL={`ai-dashboard://account/${account.id}`}
+      widgetURL={preview ? undefined : `ai-dashboard://account/${account.id}`}
     >
       {/* 背景大水印 (尺寸自适应，透明度 0.48) */}
       <HStack
@@ -80,7 +90,7 @@ export function MediumAccountCard(props: {
       >
         {/* 顶部标题栏：供应商名称、重置预测、套餐、重置卡、更新时间与健康状态 */}
         <HStack alignment="center" spacing={4} frame={{ maxWidth: "infinity" }}>
-          <Text font={isCompact ? 13 : 15} fontWeight="heavy" lineLimit={1}>
+          <Text font={isCompact ? 13 : 15} fontWeight="heavy" lineLimit={1} minScaleFactor={standalone ? 0.75 : undefined}>
             {localizeAccountName(account.provider, account.displayName)}
           </Text>
 
@@ -129,33 +139,17 @@ export function MediumAccountCard(props: {
           <Spacer />
 
           {/* 小组件更新时间与桌面一键刷新 */}
-          {showUpdatedAt && (account.updateStatusText || lastUpdatedAt) ? (
-            <Button intent={RefreshAIDashboardAllIntent(undefined)} buttonStyle="plain">
+          {!preview && showUpdatedAt && (statusText || standalone) ? (
+            <Button intent={RefreshAIDashboardAllIntent(undefined)} buttonStyle="plain" accessibilityLabel={localize("刷新")}>
               <HStack alignment="center" spacing={3}>
-                <Text
-                  font={isCompact ? 7 : 8}
-                  foregroundStyle={
-                    account.updateStatusText === "正在刷新..."
-                      ? "systemBlue"
-                      : account.isUpdateWarning
-                        ? "systemOrange"
-                        : "secondaryLabel"
-                  }
-                  lineLimit={1}
-                >
-                  {localize(account.updateStatusText || `更新于 ${lastUpdatedAt}`)}
-                </Text>
-                <Image
-                  systemName="arrow.triangle.2.circlepath"
-                  font={isCompact ? 7 : 8}
-                  foregroundStyle={
-                    account.updateStatusText === "正在刷新..."
-                      ? "systemBlue"
-                      : account.isUpdateWarning
-                        ? "systemOrange"
-                        : "secondaryLabel"
-                  }
-                />
+                {statusText ? (
+                  <Text font={isCompact ? 7 : 8} foregroundStyle={refreshColor} lineLimit={1}
+                    minScaleFactor={standalone ? 0.75 : undefined}>
+                    {localize(statusText)}
+                  </Text>
+                ) : null}
+                <Image systemName="arrow.triangle.2.circlepath" font={isCompact ? 7 : standalone ? 10 : 8}
+                  foregroundStyle={refreshColor} />
               </HStack>
             </Button>
           ) : null}
@@ -170,38 +164,12 @@ export function MediumAccountCard(props: {
           />
         </HStack>
 
-        <Divider />
+        {!hasPrimary ? <Divider /> : null}
 
         {/* 核心数据呈现 */}
-        {isWallet ? (
-          <VStack alignment="leading" spacing={isCompact ? 3 : 5} frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
-            <Spacer />
-            <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
-              <VStack alignment="leading" spacing={isCompact ? 2 : 3.5}>
-                <HStack alignment="center" spacing={4}>
-                  <Text font={isCompact ? 10 : 11.5} fontWeight="bold" foregroundStyle="secondaryLabel">
-                    {localize("账户可用资金池 (预付费)")}</Text>
-                  <Text
-                    font={isCompact ? 7.5 : 8}
-                    fontWeight="bold"
-                    foregroundStyle="systemGreen"
-                    padding={{ horizontal: 4, vertical: 1 }}
-                    background={<Capsule fill="quaternarySystemFill" />}
-                  >
-                    {localize("资金充足")}</Text>
-                </HStack>
-                <Text font={isCompact ? 26 : 34} fontWeight="heavy" monospaced={true} foregroundStyle="label">
-                  {formatCurrencyAmount(account.wallet?.total ?? 0, account.wallet?.currency)}
-                </Text>
-                {account.wallet?.toppedUp !== undefined || account.wallet?.granted !== undefined ? (
-                  <Text font={isCompact ? 8 : 9} foregroundStyle="secondaryLabel">
-                    {localize(`${account.wallet?.toppedUp !== undefined ? `充值 ¥${account.wallet.toppedUp.toFixed(2)} ` : ""}${account.wallet?.granted !== undefined ? `· 赠金 ¥${account.wallet.granted.toFixed(2)}` : ""}`.trim())}
-                  </Text>
-                ) : null}
-              </VStack>
-              <Spacer />
-            </HStack>
-            <Spacer />
+        {layout ? (
+          <VStack alignment="leading" frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: hasPrimary ? "leading" : "topLeading" }}>
+            <WidgetMetricBody layout={layout} compact={false} progressStyle={account.progressStyle} />
           </VStack>
         ) : (
           <VStack
@@ -211,6 +179,7 @@ export function MediumAccountCard(props: {
           >
             <MultiQuotaAdaptiveList
               quotas={account.quotas.slice(0, 5)}
+              style={widgetBarStyle(account.progressStyle)}
               compact={isCompact || quotaCount >= 4}
               forceInline={false}
               showCountdown={true}
@@ -229,8 +198,9 @@ export function MediumWidgetView(props: {
   accounts: WidgetAccountData[]
   lastUpdatedAt?: string
   adaptTransparent?: boolean
+  preview?: boolean
 }) {
-  const { accounts, lastUpdatedAt, adaptTransparent } = props
+  const { accounts, lastUpdatedAt, adaptTransparent, preview } = props
 
   if (!accounts || accounts.length === 0) {
     return (
@@ -258,6 +228,8 @@ export function MediumWidgetView(props: {
       account={accounts[0]}
       lastUpdatedAt={lastUpdatedAt}
       heightMode="normal"
+      standalone={true}
+      preview={preview}
       showUpdatedAt={true}
       adaptTransparent={adaptTransparent}
     />

@@ -3,11 +3,13 @@ import {
   Text,
   VStack,
 } from "scripting"
+import type { WidgetBarStyle } from "../../utils/widget_progress_style"
 import type { WidgetQuotaItem } from "../types"
 import { QuotaProgressBar } from "./QuotaProgressBar"
 
 export function MultiQuotaAdaptiveList(props: {
   quotas: WidgetQuotaItem[]
+  style?: WidgetBarStyle
   compact?: boolean
   forceInline?: boolean
   barHeight?: number
@@ -17,6 +19,7 @@ export function MultiQuotaAdaptiveList(props: {
 }) {
   const {
     quotas,
+    style,
     compact = false,
     forceInline,
     barHeight,
@@ -47,6 +50,7 @@ export function MultiQuotaAdaptiveList(props: {
         <QuotaProgressBar
           key={q.id}
           item={q}
+          style={style}
           compact={compact || shouldUseInline}
           inline={shouldUseInline}
           barHeight={barHeight}

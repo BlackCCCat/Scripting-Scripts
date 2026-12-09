@@ -60,6 +60,8 @@ import { glassCardSurface } from "./GlassCardSurface"
 import { providerCardFill } from "./ProviderCardBackground"
 import { ProviderIconView } from "./ProviderIconView"
 import { DeviceCodeLoginSheet } from "./DeviceCodeLoginSheet"
+import { ProviderWidgetPreviewSection, ProviderWidgetStyleSection, useProviderWidgetStyleDraft } from "./ProviderWidgetStyleSection"
+import type { WidgetStyleSelection } from "../utils/widget_progress_style"
 import { validateMuseAccount } from "../providers/muse"
 
 
@@ -74,7 +76,8 @@ export function AddAccountSheet(props: {
   onCancel: () => void
   onAccountCreated: (
     account: SubscriptionAccount,
-    envelope: ProviderCredentialEnvelope
+    envelope: ProviderCredentialEnvelope,
+    widgetStyle?: WidgetStyleSelection,
   ) => void
 }) {
   const {
@@ -90,6 +93,7 @@ export function AddAccountSheet(props: {
     useState<boolean>(startWithPicker)
   const [selectedProviderId, setSelectedProviderId] =
     useState<ProviderId>(initialProviderId ?? "deepSeek")
+  const widgetStyle = useProviderWidgetStyleDraft(selectedProviderId)
   const [hasUserSelectedProvider, setHasUserSelectedProvider] =
     useState<boolean>(Boolean(initialProviderId && !startWithPicker))
   const meta = useMemo(
@@ -239,8 +243,13 @@ export function AddAccountSheet(props: {
       serverAddress: envelope.metadata.serverAddress,
       region: effectiveRegion,
     }
-    HapticFeedback.notificationSuccess()
-    onAccountCreated(newAccount, envelope)
+    try {
+      onAccountCreated(newAccount, envelope, widgetStyle.change)
+      HapticFeedback.notificationSuccess()
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "账号信息保存失败，原登录凭据已保留")
+      HapticFeedback.notificationError()
+    }
   }
 
   const handleSaveManual = async () => {
@@ -736,6 +745,14 @@ export function AddAccountSheet(props: {
           </Section>
         ) : null}
 
+        <ProviderWidgetStyleSection
+          value={widgetStyle.value}
+          onChanged={widgetStyle.onChanged}
+          previewFamily={widgetStyle.previewFamily}
+          onPreviewFamilyChanged={widgetStyle.setPreviewFamily}
+        />
+        <ProviderWidgetPreviewSection provider={selectedProviderId} value={widgetStyle.value} family={widgetStyle.previewFamily} />
+
         {hasAnyOnlineFlow ? (
           <Section header={<Text>{localize("在线登录授权")}</Text>}>
             <VStack
@@ -1072,7 +1089,8 @@ export function ProviderPickerSheet(props: {
   navigationTransition?: { type: "zoom"; sourceID: string | number; namespace: any }
   onAccountCreated: (
     account: SubscriptionAccount,
-    envelope: ProviderCredentialEnvelope
+    envelope: ProviderCredentialEnvelope,
+    widgetStyle?: WidgetStyleSelection,
   ) => void
   onClose: () => void
 }) {
@@ -1146,9 +1164,9 @@ export function ProviderPickerSheet(props: {
                 : undefined
             }
             onCancel={() => setSelectedProviderForForm(null)}
-            onAccountCreated={(account, envelope) => {
+            onAccountCreated={(account, envelope, style) => {
+              onAccountCreated(account, envelope, style)
               setSelectedProviderForForm(null)
-              onAccountCreated(account, envelope)
             }}
           />
         ) : (

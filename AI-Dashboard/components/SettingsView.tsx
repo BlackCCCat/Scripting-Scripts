@@ -18,7 +18,9 @@ import {
 } from "scripting"
 import { DashboardSettings } from "../models/types"
 import { PROVIDERS_CATALOG } from "../utils/providers_catalog"
+import { changeWidgetStyle } from "../utils/widget_progress_style"
 import { WidgetPreviewSheet } from "../widgets"
+import { WidgetProgressStylePicker } from "../widgets/components/WidgetProgressStylePicker"
 import { WidgetGuideSheet } from "./WidgetGuideSheet"
 import { ReleaseNotesSheet } from "./ReleaseNotesSheet"
 
@@ -339,6 +341,11 @@ export function SettingsView(props: {
             <Text tag="360">{localize("6 小时")}</Text>
           </Picker>
 
+          <WidgetProgressStylePicker
+            value={settings.widgetProgressStyle}
+            onChanged={(choice) => onUpdateSettings(changeWidgetStyle(settings, "global", choice))}
+          />
+
           <Toggle
             title={localize("用量标识适配透明模式")}
             systemImage="rectangle.grid.1x2"
@@ -373,7 +380,7 @@ export function SettingsView(props: {
           />
 
           <Button
-            title={localize("预览桌面小组件样式 (小/中/大/特大)")}
+            title={localize("小组件预览")}
             systemImage="rectangle.3.group"
             matchedTransitionSource={
               zoomNamespace
