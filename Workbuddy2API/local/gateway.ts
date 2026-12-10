@@ -2,7 +2,7 @@ import { ChatUpstreamError, completeChat, streamChat, type ChatRequest } from ".
 import { accountRotationEnabled, accounts, addressHost, fixedAccountUid, listenPort, modelCatalog, modelCatalogNeedsRefresh, modelIds, serviceEnabled, serviceKeepAliveMode, setServiceEnabled, setServiceKeepAliveMode, type ServiceKeepAliveMode } from "./store"
 import { refreshModelCatalog, timeOrderedId } from "./upstream"
 import { endServiceActivity, showServiceActivity } from "./serviceActivity"
-import { clearPendingStop, pendingStopId } from "./serviceControl"
+import { clearPendingStop, pendingStopId, requestStopOnNextRun, serviceActivityRef } from "./serviceControl"
 import { HttpReply, RawHttpServer, type HttpInput } from "./rawHttp"
 import { beginDiagnosticRun, endDiagnosticRun } from "./diagnostics"
 import { startServiceKeepAlive, stopServiceKeepAlive } from "./serviceKeepAlive"
@@ -19,8 +19,15 @@ let activityActive = false
 let backgroundIssue = ""
 let activityIssue = ""
 let lastError = ""
+let externalRun = false
 const listeners = new Set<() => void>()
 const notify = () => { for (const listener of listeners) listener() }
+// 端口上是否由别的实例（例如中间件冷启动的后台实例）在提供服务。
+function setExternalRun(value: boolean) {
+  if (externalRun === value) return
+  externalRun = value
+  notify()
+}
 let catalogRefresh: Promise<unknown> | null = null
 function ensureModelCatalog(): Promise<unknown> {
   if (!catalogRefresh) catalogRefresh = refreshModelCatalog().finally(() => { catalogRefresh = null })
@@ -50,7 +57,75 @@ export function serviceAddress(): string {
 }
 
 export function gatewayState() {
-  return { running: server?.running === true, port: server?.port ?? listenPort(), lan: lanEnabled(), keepAliveMode: serviceKeepAliveMode(), activityActive, backgroundIssue, activityIssue, lastError }
+  return { running: server?.running === true, external: externalRun, port: server?.port ?? listenPort(), lan: lanEnabled(), keepAliveMode: serviceKeepAliveMode(), activityActive, backgroundIssue, activityIssue, lastError }
+}
+
+export type GatewayReadiness = {
+  ready: boolean
+  port: number
+  address: string
+  running: boolean
+  external: boolean
+  started: boolean
+  detail?: string
+}
+
+const HEALTH_PROBE_TIMEOUT = 2
+
+function readinessAddress(port: number): string {
+  let host = "127.0.0.1"
+  try { host = addressHost(serviceDefaultHost()) } catch { }
+  return `http://${host}:${port}`
+}
+
+async function gatewayAnswersHealthCheck(port: number): Promise<boolean> {
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/healthz`, { method: "GET", timeout: HEALTH_PROBE_TIMEOUT })
+    // 无论状态码先读完响应体，避免留下未消费的响应流。
+    const text = await response.text()
+    return response.ok && text.includes('"service":"WorkBuddy2API"')
+  } catch { return false }
+}
+
+let ensuringReadiness: Promise<GatewayReadiness> | null = null
+
+/**
+ * 供脚本服务（Agent Provider 中间件、intent 等）调用：确认端口上已经有可用的本机 HTTP 服务。
+ * 依次尝试本实例 → 端口上已有的其他实例 → 启动新实例，然后重新探活。
+ */
+export async function ensureGatewayReady(): Promise<GatewayReadiness> {
+  if (ensuringReadiness) return ensuringReadiness
+  const action = runEnsureGatewayReady()
+  ensuringReadiness = action
+  try { return await action } finally { ensuringReadiness = null }
+}
+
+async function runEnsureGatewayReady(): Promise<GatewayReadiness> {
+  if (stopping) { try { await stopping } catch { } }
+  const initialPort = server?.port ?? listenPort()
+  if (server?.running) {
+    setExternalRun(false)
+    return { ready: true, port: initialPort, address: readinessAddress(initialPort), running: true, external: false, started: false }
+  }
+  // 端口上已经有别的实例在跑时不再抢占，直接复用。
+  if (await gatewayAnswersHealthCheck(initialPort)) {
+    setExternalRun(true)
+    return { ready: true, port: initialPort, address: readinessAddress(initialPort), running: false, external: true, started: false }
+  }
+  let failure = ""
+  try { await startGateway() }
+  catch (error) { failure = error instanceof Error ? error.message : String(error) }
+  const port = server?.port ?? initialPort
+  if (server?.running) {
+    setExternalRun(false)
+    return { ready: true, port, address: readinessAddress(port), running: true, external: false, started: true }
+  }
+  if (await gatewayAnswersHealthCheck(port)) {
+    setExternalRun(true)
+    return { ready: true, port, address: readinessAddress(port), running: false, external: true, started: false }
+  }
+  setExternalRun(false)
+  return { ready: false, port, address: readinessAddress(port), running: false, external: false, started: false, detail: failure || lastError || "服务启动后未通过健康检查" }
 }
 
 export function currentServiceRunId(): string | null { return server?.running ? runId : null }
@@ -107,6 +182,11 @@ const errorBody = (status: number, message: string) => ({ error: { message, type
 
 async function handleApi(request: HttpInput, reply: HttpReply): Promise<void> {
   const trace = reply.trace
+  if (request.path === "/healthz") {
+    if (request.method !== "GET") return reply.json(405, errorBody(405, "仅支持 GET"))
+    trace?.mark("health.check")
+    return reply.json(200, { ok: true, service: "WorkBuddy2API", port: server?.port ?? listenPort(), runId: runId ?? "" })
+  }
   if (request.path === "/v1/models") {
     if (request.method !== "GET") return reply.json(405, errorBody(405, "仅支持 GET"))
     try {
@@ -177,6 +257,7 @@ async function openGateway(): Promise<void> {
   catch (error) { await next.stop(); throw error }
   server = next
   runId = timeOrderedId()
+  externalRun = false
   await beginDiagnosticRun(port, lanEnabled())
   lastError = ""
   await refreshBackgroundService()
@@ -192,19 +273,24 @@ export async function stopGateway(): Promise<void> {
 async function closeGateway(): Promise<void> {
   if (starting) { try { await starting } catch { } }
   if (refreshingBackground) { try { await refreshingBackground } catch { } }
+  // 本实例没托管过服务时（例如静默实例被点开又退出），共享状态归别人管：
+  // 不清服务开关、不停保活、不结束别人的实时活动。
+  const owned = runId !== null || server?.running === true
   let settingsError: unknown = null
-  try { setServiceEnabled(false) } catch (error) { settingsError = error }
+  if (owned) { try { setServiceEnabled(false) } catch (error) { settingsError = error } }
   const finalState = serviceActivityState(false)
   try { await server?.stop() }
   finally {
     server = null
     backgroundIssue = ""
-    try { await stopServiceKeepAlive() }
-    catch (error) { backgroundIssue = error instanceof Error ? error.message : String(error) }
+    if (owned) {
+      try { await stopServiceKeepAlive() }
+      catch (error) { backgroundIssue = error instanceof Error ? error.message : String(error) }
+    }
     keptAlive = false
     await endDiagnosticRun()
     try {
-      activityIssue = await endServiceActivity(finalState) ? "" : "实时活动未能结束，重新打开脚本时会重试"
+      activityIssue = await endActivityIfNotForeign(finalState) ? "" : "实时活动未能结束，重新打开脚本时会重试"
     } catch (error) { activityIssue = error instanceof Error ? error.message : String(error) }
     activityActive = false
     runId = null
@@ -213,6 +299,12 @@ async function closeGateway(): Promise<void> {
     if (backgroundIssue) throw new Error(`后台保活停止失败：${backgroundIssue}`)
     if (settingsError) throw settingsError
   }
+}
+
+// 别的实例（例如中间件冷启动的后台实例）占着端口时，不替它结束实时活动。
+async function endActivityIfNotForeign(finalState: ReturnType<typeof serviceActivityState>): Promise<boolean> {
+  if (!server?.running && !runId && await gatewayAnswersHealthCheck(finalState.port)) return true
+  return endServiceActivity(finalState)
 }
 
 export async function restoreGateway(): Promise<void> {
@@ -235,6 +327,9 @@ export async function restoreGateway(): Promise<void> {
       catch (error) { lastError = error instanceof Error ? error.message : String(error); notify() }
       return
     }
+    // 服务开关已关，但端口上可能还有后台实例在跑（中间件强制拉起过）：不替它收摊。
+    if (await gatewayAnswersHealthCheck(listenPort())) { setExternalRun(true); return }
+    setExternalRun(false)
     try { activityIssue = await endServiceActivity(serviceActivityState(false)) ? "" : "实时活动未能结束" }
     catch (error) { activityIssue = error instanceof Error ? error.message : String(error) }
     notify()
@@ -244,8 +339,28 @@ export async function restoreGateway(): Promise<void> {
     if (server?.running) await refreshBackgroundService()
     else await startGateway()
   } catch (error) {
-    lastError = error instanceof Error ? error.message : String(error)
-    try { await endServiceActivity(serviceActivityState(false)) } catch { }
+    const external = await gatewayAnswersHealthCheck(listenPort())
+    setExternalRun(external)
+    lastError = external ? "" : error instanceof Error ? error.message : String(error)
+    try { if (!external) await endServiceActivity(serviceActivityState(false)) } catch { }
     notify()
   }
+}
+
+/**
+ * 结束端口上由别的实例托管的服务：写停止标记后结束共享实时活动，
+ * 后台实例收到活动结束事件就会停服并退出。
+ */
+export async function stopExternalGateway(): Promise<boolean> {
+  const ref = serviceActivityRef()
+  // 没有共享活动引用就没有可控的停止渠道（例如实时活动被系统禁用），保持 external 状态不变。
+  if (!ref) return false
+  try { await requestStopOnNextRun(ref.state.runId) }
+  catch (error) { lastError = error instanceof Error ? error.message : String(error); notify(); return false }
+  let ended = false
+  try { ended = await endServiceActivity({ ...ref.state, keptAlive: false }) }
+  catch (error) { lastError = error instanceof Error ? error.message : String(error); notify(); return false }
+  if (!ended) { notify(); return false }
+  setExternalRun(false)
+  return true
 }

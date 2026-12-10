@@ -97,3 +97,8 @@ export function forgetEndedServiceActivity(id: string): void {
   clearServiceActivityRef(id)
 }
 
+// 当前实例正在展示（或最近展示过）的实时活动 id，供后台实例收到结束事件时认领。
+export function currentServiceActivityId(): string | null {
+  return activity?.activityId ?? Storage.get<string>(ACTIVITY_ID) ?? null
+}
+
