@@ -5,7 +5,7 @@ import { Script } from "scripting"
 import { accountRotationEnabled, accounts, addressHost, credentialStorageCounts, credentialSyncEnabled, fixedAccountUid, hiddenModelIds, listenPort, modelCatalog, modelCatalogNeedsRefresh, setAccountRotationEnabled, setAddressHost, setCredentialSyncEnabled, setFixedAccountUid, setListenPort, setModelHidden, type ModelEntry } from "../local/store"
 import { clearDiagnosticRun, diagnosticDisplayLine, diagnosticFailure, diagnosticFieldsText, diagnosticLocalTime, diagnosticOutcomeName, diagnosticSnapshot, diagnosticStageName, diagnosticsEnabled, exportDiagnosticFile, readDiagnosticLog, setDiagnosticsEnabled, subscribeDiagnostics, type DiagnosticRequest } from "../local/diagnostics"
 import { claimGift, giftStatus, refreshBalance, refreshModelCatalog, vouchers, type GiftStatus, type Voucher } from "../local/upstream"
-import { changeGatewayKeepAliveMode, gatewayState, refreshServiceActivityLanguage, serviceAddress, serviceDefaultHost, setLanEnabled, startGateway, stopGateway, subscribeGateway } from "../local/gateway"
+import { changeGatewayKeepAliveMode, gatewayState, refreshServiceActivityLanguage, serviceAddress, serviceDefaultHost, setLanEnabled, startGateway, stopExternalGateway, stopGateway, subscribeGateway } from "../local/gateway"
 import { accent, alertError, Busy, Failure, heroSurface, Hint, PageBackdrop, pageMargins, StatusDot, SymbolTile } from "./Shared"
 
 export function MorePage({ onAccountsChanged }: { onAccountsChanged: () => void }) {
@@ -25,7 +25,12 @@ export function MorePage({ onAccountsChanged }: { onAccountsChanged: () => void 
   async function toggle() {
     if (busy) return
     setBusy(true)
-    try { if (gatewayState().running) await stopGateway(); else await startGateway(); setState(gatewayState()) }
+    try {
+      if (gatewayState().running) await stopGateway()
+      else if (gatewayState().external) await stopExternalGateway()
+      else await startGateway()
+      setState(gatewayState())
+    }
     catch (error) { setState(gatewayState()); await alertError(error) }
     finally { if (Script.supportsMinimization()) Script.enableMinimize(gatewayState().running); setBusy(false) }
   }
@@ -126,14 +131,14 @@ export function MorePage({ onAccountsChanged }: { onAccountsChanged: () => void 
       </NavigationLink>
     </Section>
     <Section title={t("本机 API 服务")}>
-      <Toggle value={state.running} disabled={busy} tint={accent} onChanged={() => void toggle()}>
+      <Toggle value={state.running || state.external} disabled={busy} tint={accent} onChanged={() => void toggle()}>
         <HStack spacing={10}>
           <Image systemName="server.rack" foregroundStyle={accent} />
           <VStack alignment="leading" spacing={3}>
             <Text>HTTP API</Text>
             <HStack spacing={5}>
-              <StatusDot color={state.running ? "systemGreen" : "systemGray"} />
-              <Hint>{busy ? t("正在处理…") : state.running ? t("运行中") : t("已停止")}</Hint>
+              <StatusDot color={state.running || state.external ? "systemGreen" : "systemGray"} />
+              <Hint>{busy ? t("正在处理…") : state.running ? t("运行中") : state.external ? t("后台实例运行中") : t("已停止")}</Hint>
             </HStack>
           </VStack>
         </HStack>

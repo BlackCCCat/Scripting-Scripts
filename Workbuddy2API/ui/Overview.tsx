@@ -3,7 +3,7 @@ import { currentLanguage, localizedAlert, localizeMessage, t } from "../local/lo
 import { useLanguage } from "./useLanguage"
 import { accounts, checkinStatusNeedsRefresh, modelLocks, records, todayInChina, type Account } from "../local/store"
 import { checkin, refreshBalance, refreshCheckinStatus } from "../local/upstream"
-import { gatewayState, serviceAddress, startGateway, stopGateway, subscribeGateway } from "../local/gateway"
+import { gatewayState, serviceAddress, startGateway, stopExternalGateway, stopGateway, subscribeGateway } from "../local/gateway"
 import { accent, alertError, barFill, glass, Hint, insetSurface, Metric, PageBackdrop, pageMargins, Panel, StatusDot, SymbolTile } from "./Shared"
 
 const compact = (value: number) => new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(value)
@@ -94,7 +94,11 @@ export function OverviewPage({ revision, onChanged }: { revision: number; onChan
   async function toggleService(enabled: boolean) {
     if (serviceBusy) return
     setServiceBusy(true)
-    try { if (enabled) await startGateway(); else await stopGateway() }
+    try {
+      if (enabled) await startGateway()
+      else if (gatewayState().external) await stopExternalGateway()
+      else await stopGateway()
+    }
     catch (error) { await alertError(error) }
     finally {
       setService(gatewayState())
@@ -116,12 +120,12 @@ export function OverviewPage({ revision, onChanged }: { revision: number; onChan
           <VStack alignment="leading" spacing={4}>
             <Text font="title2" fontWeight="bold">HTTP API</Text>
             <HStack spacing={6}>
-              <StatusDot color={service.running ? "systemGreen" : "systemGray"} />
-              <Hint>{serviceBusy ? t("正在切换…") : service.running ? t("运行中") : t("已停止")}</Hint>
+              <StatusDot color={service.running || service.external ? "systemGreen" : "systemGray"} />
+              <Hint>{serviceBusy ? t("正在切换…") : service.running ? t("运行中") : service.external ? t("后台实例运行中") : t("已停止")}</Hint>
             </HStack>
           </VStack>
           <Spacer />
-          <Toggle title={t("HTTP API 服务")} labelsHidden value={service.running} disabled={serviceBusy}
+          <Toggle title={t("HTTP API 服务")} labelsHidden value={service.running || service.external} disabled={serviceBusy}
             onChanged={value => void toggleService(value)} toggleStyle="switch" tint={accent} />
         </HStack>
         <HStack spacing={8} padding={{ leading: 12, trailing: 6, vertical: 2 }}
@@ -131,6 +135,7 @@ export function OverviewPage({ revision, onChanged }: { revision: number; onChan
           <Button title={t("复制服务地址")} systemImage="doc.on.doc" labelStyle="iconOnly"
             buttonStyle={glass ? "glass" : "bordered"} action={() => void copyServiceAddress()} />
         </HStack>
+        {service.external && <Hint>{t("由 Agent 请求自动拉起；关闭开关会结束后台实例。")}</Hint>}
         <Divider />
         <Button buttonStyle="plain" action={tapCheckin}>
           <HStack spacing={14} frame={{ maxWidth: "infinity", alignment: "leading" }}>
