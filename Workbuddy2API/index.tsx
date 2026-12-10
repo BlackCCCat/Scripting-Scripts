@@ -1,6 +1,6 @@
 import { localizedAlert, t } from "./local/localization"
 import { LiveActivity, Navigation, Script } from "scripting"
-import { currentServiceRunId, ensureGatewayReady, gatewayState, restoreGateway, serviceAddress, stopGateway } from "./local/gateway"
+import { currentServiceRunId, ensureGatewayReady, gatewayState, restoreGateway, serviceAddress, stopGateway, watchGatewayIdle } from "./local/gateway"
 import { currentServiceActivityId, forgetEndedServiceActivity } from "./local/serviceActivity"
 import { clearPendingStop, pendingStopId, serviceActivityRef } from "./local/serviceControl"
 import { migrateCredentialKeys } from "./local/store"
@@ -26,11 +26,13 @@ try {
 const serviceOnlyLaunch = (() => {
   try { return Script.invocation?.source === "scriptSessionCall" } catch { return false }
 })()
+let exiting = false
 
 // 必须同步注册：冷启动窗口只有 10 秒，且注册后脚本不靠界面也能继续存活。
 const serviceHandlerId = (() => {
   try {
     return ScriptSession.serve(async (message, _request) => {
+      if (exiting) throw new Error("脚本正在退出")
       const command = message && typeof message === "object" && !Array.isArray(message)
         ? (message as { command?: unknown }).command : undefined
       if (command === "status") return { ...gatewayState(), address: serviceAddress(), runId: currentServiceRunId() }
@@ -43,7 +45,6 @@ const serviceHandlerId = (() => {
   }
 })()
 
-let exiting = false
 let uiPresented = false
 let activityListening = false
 
@@ -59,19 +60,25 @@ function unwatchServiceActivity() {
   LiveActivity.removeActivityUpdateListener(onActivityUpdate)
 }
 
+async function shutdownScript(activity?: { runId: string; activityId: string }) {
+  if (exiting) return
+  exiting = true
+  idleWatcher.dispose()
+  unwatchServiceActivity()
+  try {
+    if (activity) forgetEndedServiceActivity(activity.activityId)
+    await stopGateway()
+    if (activity) clearPendingStop(activity.runId)
+  } catch (error) { console.error("HTTP 服务停止时清理失败", error) }
+  finally { Script.exit() }
+}
+
+const idleWatcher = watchGatewayIdle(() => { void shutdownScript() })
+
 const exitAfterActivityEnds = async (runId: string, activityId: string) => {
   const currentRun = currentServiceRunId()
-  if (exiting || pendingStopId() !== runId || currentRun && currentRun !== runId) return
-  exiting = true
-  try {
-    forgetEndedServiceActivity(activityId)
-    await stopGateway()
-    clearPendingStop(runId)
-  } catch (error) { console.error("HTTP 服务停止时清理失败", error) }
-  finally {
-    unwatchServiceActivity()
-    Script.exit()
-  }
+  if (pendingStopId() !== runId || currentRun && currentRun !== runId) return
+  await shutdownScript({ runId, activityId })
 }
 
 const onActivityUpdate = (detail: { id: string; state: string }) => {
@@ -119,17 +126,13 @@ async function presentUI(): Promise<void> {
     keepService = serviceOnlyLaunch
     console.error(keepService ? "打开界面失败，继续以服务模式运行" : "打开界面失败", error)
   } finally {
-    if (!keepService) {
-      unwatchServiceActivity()
-      try { await stopGateway() }
-      finally { Script.exit() }
-    }
+    if (!keepService) await shutdownScript()
   }
 }
 
 // 用户点开脚本时：还没有界面就先打开页面，已经最小化则走原有的恢复流程。
 async function onResume(): Promise<void> {
-  if (exiting) return
+  if (exiting || idleWatcher.check()) return
   if (!uiPresented) { await presentUI(); return }
   if (await checkPendingStop()) return
   await restoreGateway()
@@ -140,7 +143,7 @@ async function run() {
   Script.onResume(() => { void onResume() })
   if (serviceOnlyLaunch) {
     // 这里不能 Navigation.present，也不能 Script.exit：注册好的服务本身就是进程存活理由。
-    if (!serviceHandlerId) { Script.exit(); return }
+    if (!serviceHandlerId) { idleWatcher.dispose(); Script.exit(); return }
     // 后台实例也要响应实时活动上的停止请求（可能来自前台实例的停止入口）。
     watchServiceActivity()
     // 无界面也能静默完成钥匙串迁移，避免冷启动后读不到凭据。

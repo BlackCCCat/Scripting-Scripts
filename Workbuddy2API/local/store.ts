@@ -42,6 +42,7 @@ const RECORDS = "wb2api.local.requests"
 const SECRET = "wb2api.local.account."
 const SERVICE = "wb2api.local.service"
 const SERVICE_KEEP_ALIVE = "wb2api.local.service-keep-alive"
+const SERVICE_IDLE = "wb2api.local.service-idle-minutes"
 const CATALOG = "wb2api.local.catalog"
 const CATALOG_ACCOUNTS = "wb2api.local.catalog-accounts"
 const HIDDEN_MODELS = "wb2api.local.hidden-models"
@@ -441,6 +442,17 @@ export function serviceKeepAliveMode(): ServiceKeepAliveMode {
 }
 export function setServiceKeepAliveMode(mode: ServiceKeepAliveMode) {
   if (!Storage.set(SERVICE_KEEP_ALIVE, mode)) throw new Error("保活方式保存失败")
+}
+
+export const serviceIdleOptions: readonly number[] = [0, 1, 3, 5, 10, 15, 30, 60]
+
+export function serviceIdleMinutes(): number {
+  const minutes = Storage.get<number>(SERVICE_IDLE)
+  return minutes != null && serviceIdleOptions.includes(minutes) ? minutes : 5
+}
+export function setServiceIdleMinutes(minutes: number) {
+  if (!serviceIdleOptions.includes(minutes)) throw new Error("空闲停服时间无效")
+  if (!Storage.set(SERVICE_IDLE, minutes)) throw new Error("空闲停服设置保存失败")
 }
 
 export function accountRotationEnabled(): boolean { return Storage.get<boolean>(ACCOUNT_ROTATION) !== false }

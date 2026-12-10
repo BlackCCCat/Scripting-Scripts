@@ -1,3 +1,7 @@
+## v2.0.6
+- fix:中间件请求灵动岛及锁屏通知按钮失效问题
+- improve:增加中间件请求空闲时自动关闭服务及退出脚本，可在更多中进行时间的设置
+
 ## v2.0.5
 - Scripting 提供 Agent Provider 请求中间件：请求发出前执行，可通过 ctx.callScriptSession() 调用本项目 index.tsx 里的 ScriptSession.serve 处理器。即现在调用不再需要必须先运行脚本
 

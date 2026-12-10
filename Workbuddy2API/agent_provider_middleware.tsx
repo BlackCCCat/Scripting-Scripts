@@ -11,7 +11,6 @@
 
 const SCRIPT_NAME = "WorkBuddy2API"
 const CALL_TIMEOUT = 20000
-const READY_TTL = 5000
 
 type EnsureReadyReply = {
   ready: boolean
@@ -23,8 +22,6 @@ type EnsureReadyReply = {
   detail?: string
 }
 
-let readyAt = 0
-let readyReply: EnsureReadyReply | null = null
 let inflight: Promise<EnsureReadyReply> | null = null
 
 function describe(error: unknown): string {
@@ -34,14 +31,8 @@ function describe(error: unknown): string {
   return code ? `${code}：${message}` : message
 }
 
-// 一次请求里 title / compaction / chat 会连续经过中间件，短时间内不重复往返。
-function cachedReady(): EnsureReadyReply | null {
-  return readyReply && Date.now() - readyAt < READY_TTL ? readyReply : null
-}
-
 async function ensureReady(context: AgentProviderMiddlewareContext): Promise<EnsureReadyReply> {
-  const cached = cachedReady()
-  if (cached) return cached
+  // 只合并并发检查，避免停服后继续使用旧的就绪结果。
   if (inflight) return inflight
   const action = (async () => {
     let reply: EnsureReadyReply
@@ -57,8 +48,6 @@ async function ensureReady(context: AgentProviderMiddlewareContext): Promise<Ens
         `请确认已安装 ${SCRIPT_NAME} 项目，并在 Provider 的 Request Middleware 里把它加入 Added Middleware。`,
       )
     }
-    if (reply && reply.ready === true) { readyReply = reply; readyAt = Date.now() }
-    else { readyReply = null; readyAt = 0 }
     return reply
   })()
   inflight = action

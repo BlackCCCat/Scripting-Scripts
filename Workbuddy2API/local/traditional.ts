@@ -1,6 +1,12 @@
 // Simplified Chinese source text → Traditional Chinese display text.
 // Numbered placeholders preserve runtime values such as nicknames and URLs.
 export const traditional: Readonly<Record<string, string>> = {
+  "空闲停服并退出": "閒置停服並結束",
+  "空闲停服设置保存失败": "閒置停服設定儲存失敗",
+  "空闲停服时间无效": "閒置停服時間無效",
+  "脚本正在退出": "腳本正在結束",
+  "不自动关闭": "不自動關閉",
+  "{0} 分钟": "{0} 分鐘",
   "7 天内到期": "7 天內到期",
   "7 天内已知到期": "7 天內已知到期",
   "其余余额": "其餘餘額",

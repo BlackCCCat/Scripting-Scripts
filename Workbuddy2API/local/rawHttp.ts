@@ -191,7 +191,9 @@ function chunkedBodyReader(): BodyReader {
 
 export class RawHttpServer {
   private readonly peers = new Set<Socket>()
+  private readonly pendingRequests = new Set<Socket>()
   private readonly server: Server
+  private lastRequestAt = 0
 
   constructor(private readonly handler: (input: HttpInput, reply: HttpReply) => Promise<void>) {
     this.server = createServer({ noDelay: true, allowHalfOpen: true }, socket => this.accept(socket))
@@ -199,6 +201,8 @@ export class RawHttpServer {
   }
 
   get running() { return this.server.listening }
+  get idleSince() { return this.pendingRequests.size ? null : this.lastRequestAt }
+  noteRequestActivity() { this.lastRequestAt = Date.now() }
   get port() {
     const address = this.server.address()
     return address && typeof address !== "string" ? address.port : null
@@ -210,6 +214,7 @@ export class RawHttpServer {
       this.server.once("error", fail)
       this.server.listen({ port, host: lan ? "0.0.0.0" : "127.0.0.1" }, () => {
         this.server.removeListener("error", fail)
+        this.noteRequestActivity()
         resolve()
       })
     })
@@ -224,7 +229,14 @@ export class RawHttpServer {
 
   private accept(socket: Socket) {
     this.peers.add(socket)
-    socket.on("close", () => this.peers.delete(socket))
+    let countsAsActivity = false
+    const finishRequest = () => {
+      if (this.pendingRequests.delete(socket) && countsAsActivity) this.noteRequestActivity()
+    }
+    socket.on("close", () => {
+      this.peers.delete(socket)
+      finishRequest()
+    })
     socket.on("error", () => {})
     const reply = new HttpReply(socket, newDiagnosticTrace())
     const idle = (ms: number) => quietly(() => socket.setTimeout(ms, () => { reply.trace?.mark("socket.idle_timeout"); reply.destroy() }), error => reply.trace?.fail("socket.timeout", error))
@@ -233,12 +245,16 @@ export class RawHttpServer {
     let headLength = 0
     let readBody: BodyReader | null = null
     let wireBodyBytes = 0
-    let method = "", path = "", received = false
+    let method = "", path = "", received = false, receiving = false
     socket.on("end", () => { if (!received) reply.destroy() })
     socket.on("data", data => {
       if (received) return
       try {
         const incoming = typeof data === "string" ? Buffer.from(data) : data
+        if (!receiving && incoming.length) {
+          receiving = true
+          this.pendingRequests.add(socket)
+        }
         let payload = incoming
         if (!readBody) {
           let head = incoming.subarray(0, MAX_HEADERS + HEADER_END.length)
@@ -288,15 +304,18 @@ export class RawHttpServer {
         const complete = readBody(payload)
         if (!complete) return
         received = true
+        countsAsActivity = method === "GET" && path === "/v1/models" || method === "POST" && path === "/v1/chat/completions"
         idle(RESPONSE_IDLE_TIMEOUT)
         readBody = null
         reply.trace?.mark("http.body", { bytes: complete.length })
-        void this.handler({ method, path, body: complete.toString("utf8") }, reply).catch(error => { void reply.fail(error) })
+        void this.handler({ method, path, body: complete.toString("utf8") }, reply)
+          .catch(error => reply.fail(error)).finally(finishRequest)
       } catch (error) {
         received = true
         readBody = pendingHead = null
         reply.trace?.fail("http.parse", error)
-        void reply.json(400, { error: { message: error instanceof Error ? error.message : String(error), type: "invalid_request_error" } }).catch(() => reply.destroy())
+        void reply.json(400, { error: { message: error instanceof Error ? error.message : String(error), type: "invalid_request_error" } })
+          .catch(() => reply.destroy()).finally(finishRequest)
       }
     })
   }

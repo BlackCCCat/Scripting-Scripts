@@ -1,5 +1,5 @@
 import { ChatUpstreamError, completeChat, streamChat, type ChatRequest } from "./chat"
-import { accountRotationEnabled, accounts, addressHost, fixedAccountUid, listenPort, modelCatalog, modelCatalogNeedsRefresh, modelIds, serviceEnabled, serviceKeepAliveMode, setServiceEnabled, setServiceKeepAliveMode, type ServiceKeepAliveMode } from "./store"
+import { accountRotationEnabled, accounts, addressHost, fixedAccountUid, listenPort, modelCatalog, modelCatalogNeedsRefresh, modelIds, serviceEnabled, serviceIdleMinutes, serviceKeepAliveMode, setServiceEnabled, setServiceKeepAliveMode, type ServiceKeepAliveMode } from "./store"
 import { refreshModelCatalog, timeOrderedId } from "./upstream"
 import { endServiceActivity, showServiceActivity } from "./serviceActivity"
 import { clearPendingStop, pendingStopId, requestStopOnNextRun, serviceActivityRef } from "./serviceControl"
@@ -37,6 +37,36 @@ function ensureModelCatalog(): Promise<unknown> {
 export function subscribeGateway(listener: () => void): () => void {
   listeners.add(listener)
   return () => { listeners.delete(listener) }
+}
+
+export function watchGatewayIdle(onIdle: () => void) {
+  let timer: ReturnType<typeof setInterval> | undefined
+  function check(): boolean {
+    const idleSince = server?.running ? server.idleSince : null
+    if (idleSince == null || starting || stopping || refreshingBackground) return false
+    const minutes = serviceIdleMinutes()
+    if (minutes === 0 || Date.now() - idleSince < minutes * 60_000) return false
+    onIdle()
+    return true
+  }
+  const sync = () => {
+    // 定期重读设置，覆盖界面与网关处于不同脚本实例的情况。
+    if (server?.running) timer ??= setInterval(check, 5_000)
+    else {
+      clearInterval(timer)
+      timer = undefined
+    }
+  }
+  const unsubscribe = subscribeGateway(sync)
+  sync()
+  return {
+    check,
+    dispose() {
+      unsubscribe()
+      clearInterval(timer)
+      timer = undefined
+    },
+  }
 }
 
 export function lanEnabled(): boolean { return Storage.get<boolean>(LAN) === true }
@@ -104,6 +134,7 @@ async function runEnsureGatewayReady(): Promise<GatewayReadiness> {
   if (stopping) { try { await stopping } catch { } }
   const initialPort = server?.port ?? listenPort()
   if (server?.running) {
+    server.noteRequestActivity()
     setExternalRun(false)
     return { ready: true, port: initialPort, address: readinessAddress(initialPort), running: true, external: false, started: false }
   }
@@ -117,6 +148,7 @@ async function runEnsureGatewayReady(): Promise<GatewayReadiness> {
   catch (error) { failure = error instanceof Error ? error.message : String(error) }
   const port = server?.port ?? initialPort
   if (server?.running) {
+    server.noteRequestActivity()
     setExternalRun(false)
     return { ready: true, port, address: readinessAddress(port), running: true, external: false, started: true }
   }
@@ -258,8 +290,9 @@ async function openGateway(): Promise<void> {
   server = next
   runId = timeOrderedId()
   externalRun = false
-  await beginDiagnosticRun(port, lanEnabled())
   lastError = ""
+  notify()
+  await beginDiagnosticRun(port, lanEnabled())
   await refreshBackgroundService()
 }
 
