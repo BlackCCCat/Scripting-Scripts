@@ -1404,6 +1404,9 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
       if (control && (control.phase === "stopped" || control.phase === "cancelled") &&
           savedSession?.sessionStartAt === Number(control.runId)) {
         await syncControlSnapshot(control);
+        if (control.session.activityId) {
+          await controlWithoutMain(control.phase === "stopped" ? "stop" : "cancel", control.runId);
+        }
         return;
       }
       const session = control && (control.phase === "running" || control.phase === "paused") &&

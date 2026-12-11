@@ -5,6 +5,7 @@ import {
   Button,
   HStack,
   Image,
+  LiveActivity,
   LiveActivityUI,
   LiveActivityUIExpandedCenter,
   LiveActivityUIExpandedBottom,
@@ -12,15 +13,25 @@ import {
   Text,
   TimerIntervalLabel,
   VStack,
-  type LiveActivityUIBuilder,
+  type AppIntentFactory,
 } from "scripting"
 
 // Live Activity 状态类型
 import type { TimerActivityState } from "./types"
-import { CancelPomodoroIntent, PausePomodoroIntent, ResumePomodoroIntent, StopPomodoroIntent } from "./app_intents"
+import { ACTIVITY_NAME } from "./utils/activityControl"
+import type { LiveControlAction } from "./utils/liveActivityControls"
 
-// Live Activity UI 构建函数（由 live_activity.tsx 负责注册）
-export const liveActivityBuilder: LiveActivityUIBuilder<TimerActivityState> = (state) => {
+type ControlIntents = Record<LiveControlAction, AppIntentFactory<{ runId: string }>>
+let activityFactory: (() => LiveActivity<TimerActivityState>) | undefined
+
+export function registerPomodoroLiveActivity(intents: ControlIntents) {
+  return activityFactory ??= LiveActivity.register<TimerActivityState>(
+    ACTIVITY_NAME,
+    state => buildLiveActivityUI(state, intents),
+  )
+}
+
+function buildLiveActivityUI(state: TimerActivityState, intents: ControlIntents) {
     // 将时间戳转换为 Date，供 TimerIntervalLabel 使用
     const fromDate = new Date(state.from)
     const toDate = new Date(state.to)
@@ -38,14 +49,14 @@ export const liveActivityBuilder: LiveActivityUIBuilder<TimerActivityState> = (s
         <Button
           title={state.paused ? "继续" : "暂停"}
           systemImage={state.paused ? "play.fill" : "pause.fill"}
-          intent={(state.paused ? ResumePomodoroIntent : PausePomodoroIntent)({ runId: state.runId })}
+          intent={(state.paused ? intents.resume : intents.pause)({ runId: state.runId })}
           buttonStyle="bordered"
           tint={accentColor}
           frame={{ maxWidth: "infinity" }}
         />
-        <Button title="停止" systemImage="stop.fill" intent={StopPomodoroIntent({ runId: state.runId })}
+        <Button title="停止" systemImage="stop.fill" intent={intents.stop({ runId: state.runId })}
           buttonStyle="bordered" tint="systemRed" frame={{ maxWidth: "infinity" }} />
-        <Button title="取消" systemImage="xmark" intent={CancelPomodoroIntent({ runId: state.runId })}
+        <Button title="取消" systemImage="xmark" intent={intents.cancel({ runId: state.runId })}
           buttonStyle="bordered" tint="secondaryLabel" frame={{ maxWidth: "infinity" }} />
       </HStack>
     )

@@ -89,16 +89,32 @@ export function clearControlHandlerId(id: string): void {
   if (loadControlHandlerId() === id) Storage.remove(HANDLER_KEY, { shared: true });
 }
 
+async function endControlActivity(snapshot: LiveControlSnapshot): Promise<void> {
+  const { activityId } = snapshot.session;
+  if (!activityId) return;
+  try {
+    const activity = await LiveActivity.from<TimerActivityState>(activityId, ACTIVITY_NAME);
+    if (!activity || !await activity.end(activityState(snapshot.task, snapshot.session, Date.now()), { dismissTimeInterval: 0 })) {
+      throw new Error("未能结束实时活动");
+    }
+    const latest = loadControlSnapshot();
+    if (latest?.runId === snapshot.runId && latest.session.activityId === activityId) {
+      saveControlSnapshot({ ...latest, session: { ...latest.session, activityId: undefined } });
+    }
+  } catch (error) {
+    // Preserve the ID for cleanup when the main script next restores this session.
+    console.warn("[Calendar Pomodoro] 计时已结束，实时活动清理失败", error);
+  }
+}
+
 export async function controlWithoutMain(action: LiveControlAction, runId: string): Promise<void> {
   const snapshot = loadControlSnapshot();
   if (!snapshot || snapshot.runId !== runId) throw new Error("计时会话已变更");
   if (snapshot.phase === "saving") throw new Error("正在保存计时，请稍后");
-  if (snapshot.phase === "stopped" || snapshot.phase === "cancelled") return;
-
-  const activityId = snapshot.session.activityId;
-  if (!activityId) throw new Error("找不到实时活动 ID");
-  const activity = await LiveActivity.from<TimerActivityState>(activityId, ACTIVITY_NAME);
-  if (!activity) throw new Error("找不到实时活动");
+  if (snapshot.phase === "stopped" || snapshot.phase === "cancelled") {
+    if (action === "stop" || action === "cancel") await endControlActivity(snapshot);
+    return;
+  }
   const now = Date.now();
   const session = snapshot.session;
 
@@ -106,6 +122,10 @@ export async function controlWithoutMain(action: LiveControlAction, runId: strin
     if (action === "pause" && snapshot.phase === "paused") return;
     if (action === "resume" && snapshot.phase === "running") return;
     if (snapshot.phase !== (action === "pause" ? "running" : "paused")) throw new Error("当前状态无法执行此操作");
+    const activityId = session.activityId;
+    if (!activityId) throw new Error("找不到实时活动 ID");
+    const activity = await LiveActivity.from<TimerActivityState>(activityId, ACTIVITY_NAME);
+    if (!activity) throw new Error("找不到实时活动");
     const elapsed = session.accumulatedMs + (session.running && session.segmentStartAt ? Math.max(0, now - session.segmentStartAt) : 0);
     const nextSession: TimerSession = action === "pause"
       ? {
@@ -154,13 +174,17 @@ export async function controlWithoutMain(action: LiveControlAction, runId: strin
     }
   }
 
-  try { await Notification.removeAllPendingsOfCurrentScript(); }
-  catch (error) { console.warn("结束后清理通知失败", error); }
+  // Calendar and session completion must not depend on an ActivityKit handle.
   const latest = loadControlSnapshot();
   if (latest?.runId !== runId) throw new Error("计时会话已变更");
-  const endedSession: TimerSession = { ...latest.session, running: false, paused: false, activityId: undefined };
-  saveControlSnapshot({ ...latest, session: endedSession, phase: action === "stop" ? "stopped" : "cancelled", updatedAt: Date.now() });
-  if (!await activity.end(activityState(snapshot.task, endedSession, Date.now()), { dismissTimeInterval: 0 })) {
-    throw new Error("操作已完成，但实时活动结束失败");
-  }
+  const ended: LiveControlSnapshot = {
+    ...latest,
+    session: { ...latest.session, running: false, paused: false },
+    phase: action === "stop" ? "stopped" : "cancelled",
+    updatedAt: Date.now(),
+  };
+  saveControlSnapshot(ended);
+  try { await Notification.removeAllPendingsOfCurrentScript(); }
+  catch (error) { console.warn("结束后清理通知失败", error); }
+  await endControlActivity(ended);
 }
