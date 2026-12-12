@@ -7,7 +7,7 @@ import json
 import os
 import sys
 from contextlib import suppress
-from dependencies import install, package_plan
+from dependencies import package_plan, resolve
 
 MAGIC = b"CDTunnel"
 TIMEOUT = 10
@@ -55,7 +55,6 @@ async def exchange(ctx, params, report):
 
 def probe(params):
     report = {"ok": False, "packages": package_plan(), "stage": "Python / OpenSSL", "python": sys.version.split()[0]}
-    paths = []
     try:
         import ssl
 
@@ -73,17 +72,23 @@ def probe(params):
             raise ValueError("Invalid session PSK length")
         ctx.set_psk_client_callback(lambda hint: (None, key))
         report["stage"] = "用户态 TCP 依赖"
-        paths = install(params["cache"], report["packages"])
+        paths = resolve(params["cache"], report["packages"])
+        missing = [pkg["name"] for pkg in report["packages"] if pkg["state"] == "pending"]
+        if missing:
+            if preflight:
+                return report
+            raise ImportError("Missing Python packages: " + ", ".join(missing))
         sys.path[:0] = paths
-        from userspace import run_rsd  # also validate synced wheels before opening the one-shot listener
-        if not preflight:
-            asyncio.run(exchange(ctx, params, report))
+        try:
+            from userspace import run_rsd  # verify imports before opening the one-shot listener
+            if not preflight:
+                asyncio.run(exchange(ctx, params, report))
+        finally:
+            for path in paths:
+                sys.path.remove(path)
         report["ok"] = True
     except Exception as exc:
         report["error"] = f"{type(exc).__name__}: {exc}"
-    finally:
-        for path in paths:
-            sys.path.remove(path)
     return report
 
 

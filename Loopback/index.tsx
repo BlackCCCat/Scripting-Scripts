@@ -29,7 +29,9 @@ import { serveLoopback } from "./kit/service";
 import { backendTitle, missingBackend } from "./kit/backend";
 import { unsupportedMessage } from "./kit/apiSupport";
 import { PairingPage as ProbePairingPage } from "./pages/probe/PairingPage";
-import { Row, Working, useSession } from "./pages/TunnelState";
+import { connectionLocked, Row, Working, useSession } from "./pages/TunnelState";
+import { PythonPackageSheet } from "./pages/PythonPackages";
+import { checkPython, readyCount, snapshot } from "./kit/python";
 import { ScriptCommands, ServiceDirectory, SpeedTest } from "./pages/TunnelDetails";
 import { homeToolbar, LanguageSection, BackendPicker } from "./pages/HomeControls";
 import { isServiceInvocation, PageCoordinator } from "./kit/presentation";
@@ -61,7 +63,7 @@ function ActionRow({ title, subtitle, systemImage, color }: { title: string; sub
 
 export function App({ pairingOnly = false }: { pairingOnly?: boolean } = {}) {
   const dismiss = Navigation.useDismiss();
-  const { active, busy, preflight, refresh } = useSession();
+  const { active, busy, preparing, preflight, refresh } = useSession();
   const backend = deviceHub.backend;
   const python = backend === "python";
   const paired = loadPairing() !== null;
@@ -77,6 +79,24 @@ export function App({ pairingOnly = false }: { pairingOnly?: boolean } = {}) {
   useEffect(() => {
     setOccupied(holderText(readHolder(), selfName()));
   }, []);
+
+  useEffect(() => {
+    if (pairingOnly || !python || missing.length || busy || active || preflight || connectionLocked()) return;
+    void checkPython().catch(() => undefined);
+  }, [pairingOnly, python, missing.length, busy, active, preflight]);
+
+  const [showPackages, setShowPackages] = useState(false);
+  const installing = preflight?.packages.some(pkg => pkg.state === "installing") ?? false;
+  useEffect(() => {
+    if (pairingOnly || !python || preflight?.ok) setShowPackages(false);
+    else if (installing || preflight?.error) setShowPackages(true);
+  }, [pairingOnly, python, installing, preflight?.ok, preflight?.error]);
+
+  function retryPackages() {
+    if (connectionLocked()) return;
+    setError("");
+    void checkPython().catch(() => undefined);
+  }
 
   function resetFeedback() {
     setVerified(false);
@@ -103,7 +123,9 @@ export function App({ pairingOnly = false }: { pairingOnly?: boolean } = {}) {
       }
       setOccupied("");
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : describeError(failure));
+      // The installation sheet already shows package errors and a retry action.
+      setError(snapshot().preflight?.error && deviceHub.backend === "python" ? ""
+        : failure instanceof Error ? failure.message : describeError(failure));
       setOccupied(holderText(readHolder(), selfName()));
     } finally {
       setWorking(false);
@@ -124,8 +146,9 @@ export function App({ pairingOnly = false }: { pairingOnly?: boolean } = {}) {
   }
 
   const packages = preflight?.packages ?? [];
-  const ready = packages.filter(pkg => pkg.state !== "failed" && pkg.state !== "pending").length;
+  const ready = readyCount(preflight);
   const checkDetail = !python ? tx("检查设备和原生 RSD 接口", "Check the device and native RSD APIs")
+    : preparing ? tx("正在准备 Python 环境…", "Preparing Python…")
     : !preflight ? tx("检查设备、Python 包与 OpenSSL", "Check the device, Python packages and OpenSSL")
     : !preflight.ok ? tx("Python 检测失败，查看详情", "Python checks failed · View details")
     : tx(`Python 包已就绪 ${ready}/${packages.length}`, `Python packages ready: ${ready}/${packages.length}`);
@@ -137,7 +160,13 @@ export function App({ pairingOnly = false }: { pairingOnly?: boolean } = {}) {
     : notice || tx("验证一次会在测试完成后断开。", "Verify Once closes the test connection when finished.");
 
   return (
-    <NavigationStack>
+    <NavigationStack
+      sheet={{
+        isPresented: showPackages,
+        onChanged: setShowPackages,
+        content: <PythonPackageSheet close={() => setShowPackages(false)} retry={retryPackages} />,
+      }}
+    >
       <List
         navigationTitle={tx("回环", "Loopback")}
         listStyle="insetGroup"
@@ -175,13 +204,17 @@ export function App({ pairingOnly = false }: { pairingOnly?: boolean } = {}) {
             color={active ? "systemGreen" : "secondaryLabel"} />
           {link === "unknown" ? null : <Row label={tx("网络", "Network")} value={LINK_LABEL[link]}
             color={needsAttention(link) ? "systemOrange" : "secondaryLabel"} />}
-          {working ? <Working note={status} /> : active ? (
+          {working ? (preparing ? null : <Working note={status} />) : active ? (
             <Button title={tx("断开", "Disconnect")} systemImage="xmark.circle" disabled={busy} action={() => connect("disconnect")} />
           ) : paired ? (
             <Button title={tx("连接并保持", "Connect and Keep Open")} systemImage="link" disabled={busy || !!missing.length} action={() => connect("keep")} />
           ) : null}
           {!working && !active && paired ? (
             <Button title={tx("验证一次", "Verify Once")} systemImage="bolt.horizontal.circle" disabled={busy || !!missing.length} action={() => connect("verify")} />
+          ) : null}
+          {python && (installing || preflight?.error) ? (
+            <Button title={installing ? tx("查看安装进度", "View Installation Progress") : tx("查看 Python 检测错误", "View Python Error")}
+              systemImage={installing ? "arrow.down.circle" : "exclamationmark.circle"} action={() => setShowPackages(true)} />
           ) : null}
         </Section>
 

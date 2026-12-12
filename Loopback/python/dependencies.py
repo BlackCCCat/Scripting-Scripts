@@ -1,56 +1,55 @@
-"""Install this script's pinned pure-Python wheels into its local import cache."""
+"""Check the shared environment, Loopback's pip target and older verified wheel caches."""
 import hashlib
-import os
+from importlib import invalidate_caches, metadata, util
+from importlib.machinery import PathFinder
 from pathlib import Path
-from tempfile import NamedTemporaryFile
-from urllib.request import urlopen
 
-# PyPI distribution paths and SHA-256 digests for the bundled versions.
-WHEELS = (
-    ("pmd_net_addr-0.0.3-py3-none-any.whl", "7d36b2ecf51004635451ccea2a3ea97a9fd564e68f03397e9635c43ff6ea417b", "e1/c8/57f5c7cb292839d182519c944fd4660ae39c5a4266691f2ef73080ea0af7"),
-    ("pmd_net_proto-0.0.3-py3-none-any.whl", "8e843358bd85f43bca7358a8b6615418f4e65a94ee4cacfeed4d78e91909a98c", "16/b1/f76c04c704fd78e219095fed9a69a4e356f43c103855badc6524de181511"),
-    ("pmd_pytcp-0.3.9-py3-none-any.whl", "11968973b38aeea6d748c5da91bb23e3a698f9c20f42e503e975296b6818ba06", "f2/49/4b34cff66f662d54716a6a8fa787dff0250280315005b10566ec87831d87"),
-    ("typing_extensions-4.16.0-py3-none-any.whl", "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8", "49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80"),
+# All four dependencies are pure Python. Pin the whole set for pip --no-deps.
+PACKAGES = (
+    ("pmd_net_addr", "0.0.3", "7d36b2ecf51004635451ccea2a3ea97a9fd564e68f03397e9635c43ff6ea417b"),
+    ("pmd_net_proto", "0.0.3", "8e843358bd85f43bca7358a8b6615418f4e65a94ee4cacfeed4d78e91909a98c"),
+    ("pmd_pytcp", "0.3.9", "11968973b38aeea6d748c5da91bb23e3a698f9c20f42e503e975296b6818ba06"),
+    ("typing_extensions", "4.16.0", "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"),
 )
 
 
-def valid(path, digest):
-    return path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == digest
-
-
 def package_plan():
-    return [{"name": name.split("-")[0], "version": name.split("-")[1], "state": "pending"}
-            for name, _, _ in WHEELS]
+    return [{"name": name, "version": version, "state": "pending"}
+            for name, version, _ in PACKAGES]
 
 
-def install(cache, packages):
+def installed(name, version):
+    try:
+        return util.find_spec(name) is not None and metadata.version(name) == version
+    except metadata.PackageNotFoundError:
+        return False
+
+
+def resolve(cache, packages):
     cache = Path(cache)
-    cache.mkdir(parents=True, exist_ok=True)
-    vendor = Path(__file__).resolve().parent / "vendor"
+    target = str(cache / "site-packages")
+    invalidate_caches()
     paths = []
-    for (name, digest, location), status in zip(WHEELS, packages):
-        status["state"] = "failed"
-        source_kind = "cached"
-        dest = cache / name
-        if not valid(dest, digest):
-            source = vendor / name
-            if valid(source, digest):
-                source_kind = "bundled"
-                data = source.read_bytes()
-            else:
-                source_kind = "downloaded"
-                with urlopen(f"https://files.pythonhosted.org/packages/{location}/{name}", timeout=15) as response:
-                    data = response.read(2 * 1024 * 1024)
-            if hashlib.sha256(data).hexdigest() != digest:
-                raise ValueError(f"SHA-256 mismatch for {name}")
-            with NamedTemporaryFile(dir=cache, delete=False) as tmp:
-                path = Path(tmp.name)
-                try:
-                    tmp.write(data)
-                    tmp.flush()
-                    os.replace(path, dest)
-                finally:
-                    path.unlink(missing_ok=True)
-        status["state"] = source_kind
-        paths.append(str(dest))
+    next_requirement = None
+    for (name, version, digest), status in zip(PACKAGES, packages):
+        wheel = cache / f"{name}-{version}-py3-none-any.whl"
+        if wheel.is_file() and hashlib.sha256(wheel.read_bytes()).hexdigest() == digest:
+            paths.append(str(wheel))
+            status["state"] = "cached"
+            continue
+        spec = PathFinder.find_spec(name, [target])
+        if spec and spec.origin and any(dist.version == version for dist in
+                                       metadata.distributions(name=name, path=[target])):
+            if target not in paths:
+                paths.append(target)
+            status["state"] = "installed"
+        elif spec is None and installed(name, version):
+            status["state"] = "installed"
+        elif next_requirement is None:
+            # Each pip invocation installs one package. Re-scan before advancing.
+            next_requirement = f"{name}=={version} --hash=sha256:{digest}\n"
+
+    if next_requirement:
+        cache.mkdir(parents=True, exist_ok=True)
+        (cache / "requirements.txt").write_text(next_requirement, encoding="utf-8")
     return paths

@@ -5,15 +5,22 @@ import { tx } from "../core/i18n"
 import { debugLog } from "../core/debug"
 import { withTimeout } from "../core/stream"
 
-export type PackageState = { name: string; version: string; state: "cached" | "bundled" | "downloaded" | "failed" | "pending" }
-type Preflight = { ok: boolean; stage: string; python?: string; openssl?: string; packages: PackageState[]; error?: string }
+export type PackageState = {
+  name: string
+  version: string
+  state: "cached" | "installed" | "downloaded" | "failed" | "pending" | "installing"
+}
+export type Preflight = { ok: boolean; stage: string; python?: string; openssl?: string; packages: PackageState[]; error?: string }
 let preflight: Preflight | undefined
 type Measurement = { status: "running" } | { status: "failed"; error: string } | { status: "complete"; sample: Sample }
 let measurement: Measurement | undefined
+function packageCache() {
+  return (FileManager.applicationSupportDirectory || FileManager.documentsDirectory) + "/Loopback/python-wheels"
+}
+
 async function python(params: Record<string, string>) {
-  const cache = (FileManager.applicationSupportDirectory || FileManager.documentsDirectory) + "/Loopback/python-wheels"
   const cwd = Script.directory + "/python"
-  const result = await Python.runFile(cwd + "/probe.py", { cwd, queryParameters: { ...params, cache } })
+  const result = await Python.runFile(cwd + "/probe.py", { cwd, queryParameters: { ...params, cache: packageCache() } })
   const marker = "CDTUNNEL_RESULT="
   const line = result.output.split(/\r?\n/).findLast(item => item.startsWith(marker))
   if (!line || result.exitCode !== 0) throw new Error(tx("Python 运行失败：", "Python failed: ") + (result.output.trim().split("\n").pop() || result.exitCode))
@@ -34,7 +41,14 @@ export function update(zh: string, en = zh) {
   refresh()
 }
 export function subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn) } }
-export function snapshot() { return { note: tx(...note), busy: busy || measurement?.status === "running", failed, preflight, measurement } }
+export function snapshot() {
+  const preparing = !!checking
+  return { note: tx(...note), busy: busy || preparing || measurement?.status === "running", preparing, failed, preflight, measurement }
+}
+
+export function readyCount(report?: Preflight) {
+  return report?.packages.filter(pkg => ["cached", "installed", "downloaded"].includes(pkg.state)).length ?? 0
+}
 
 let tail: Promise<unknown> = Promise.resolve()
 function enqueue<T>(job: () => Promise<T>): Promise<T> {
@@ -62,20 +76,77 @@ export function serial<T>(job: () => Promise<T>): Promise<T> {
 
 let checking: Promise<void> | undefined
 export function checkPython() {
-  if (!checking) checking = preflightPython().finally(() => { checking = undefined })
+  if (!checking) {
+    checking = Promise.resolve().then(preflightPython).finally(() => {
+      checking = undefined
+      refresh()
+    })
+  }
   return checking
 }
+
+async function installNextPackage() {
+  if (typeof Shell === "undefined" || typeof Shell.run !== "function") {
+    throw new Error(tx("当前版本缺少 Shell.run，无法运行 pip。", "Installing with pip requires Shell.run."))
+  }
+  const cache = packageCache().replace(/'/g, "'\\''")
+  const options = "--disable-pip-version-check --no-input --no-cache-dir --only-binary=:all: --no-deps --require-hashes --no-compile --upgrade"
+    + ` --target '${cache}/site-packages' -r '${cache}/requirements.txt'`
+  const run = (command: string) => Shell.run(command + " " + options, { timeout: 65 })
+  let result = await run("pip install")
+  // Some hosts expose pip as a Python module without the standalone command.
+  if (!result.timedOut && !result.cancelled &&
+      (result.exitCode === 127 || /(?:pip: (?:command )?not found|command not found: pip)/i.test(result.output))) {
+    result = await run("python -m pip install")
+  }
+  if (result.cancelled) throw new Error(tx("pip 安装已取消", "pip installation cancelled"))
+  if (result.timedOut) throw new Error(tx("pip 安装超时", "pip installation timed out"))
+  if (result.exitCode !== 0) {
+    const detail = result.output.trim().split(/\r?\n/).slice(-3).join("\n")
+    throw new Error(detail || "pip exit " + result.exitCode)
+  }
+}
+
 async function preflightPython() {
   preflight = undefined
+  failed = false
   update("正在检测并准备 Python 包…", "Checking and preparing Python packages…")
+  const completed = new Set<string>()
+  let current: PackageState | undefined
   try {
     if (typeof Python === "undefined" || typeof Python.runFile !== "function") throw new Error(tx("当前版本缺少 Python.runFile", "Python.runFile is unavailable"))
-    preflight = await withTimeout(python({ mode: "preflight" }), 90000, "Python preflight timed out")
-    if (!preflight?.ok) throw new Error(preflight?.error || "Python preflight failed")
+    while (true) {
+      // Only time out the read-only check. Shell.run has its own timeout,
+      // so an expired UI timer cannot leave a second installer running.
+      const report = await withTimeout(python({ mode: "preflight" }), 90000, "Python preflight timed out")
+      if (!report) throw new Error("Python preflight failed")
+      preflight = report
+      for (const pkg of report.packages) {
+        if (completed.has(pkg.name) && pkg.state === "installed") pkg.state = "downloaded"
+      }
+      if (report.error) throw new Error(report.error)
+      if (report.ok) break
+      current = report.packages.find(pkg => pkg.state === "pending")
+      if (!current) throw new Error("Python preflight failed")
+      if (completed.has(current.name)) throw new Error(tx("pip 安装后依赖仍不可用", "Package unavailable after pip install"))
+      current.state = "installing"
+      update(`正在用 pip 安装 ${current.name}…`, `Installing ${current.name} with pip…`)
+      await installNextPackage()
+      completed.add(current.name)
+      update(`正在校验 ${current.name}…`, `Verifying ${current.name}…`)
+    }
     update("Python 包检测通过", "Python packages verified")
   } catch (error) {
-    if (!preflight) preflight = { ok: false, stage: "Python", packages: [], error: String(error) }
-    throw error
+    const message = error instanceof Error ? error.message : String(error)
+    if (!preflight) preflight = { ok: false, stage: "Python", packages: [] }
+    if (current && !preflight.error) {
+      current.state = "failed"
+      preflight.error = tx(`安装 ${current.name} 失败`, `Failed to install ${current.name}`) + "\n" + message
+    }
+    preflight.error ??= message
+    failed = true
+    update(preflight.error)
+    throw new Error(preflight.error)
   }
 }
 

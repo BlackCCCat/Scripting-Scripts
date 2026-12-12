@@ -53,6 +53,8 @@ The recommended total client timeout is `180000` ms to allow for pairing and tun
 
 Both methods share the VPN source, address and pairing port in **Connection Settings**. Choose **External VPN** for external reflection. Disconnect before changing the method or these settings. After pairing, **Connect and Keep Open** shows the service directory and lets other scripts reuse the tunnel. **Verify Once** releases the test connection when finished. Python mode also offers package checks and a tunnel speed test.
 
+The home page checks dependencies automatically on first use of Python mode. A sheet opens for missing packages and shows how many are ready. Reopen it under **Status** if you hide it. It closes on success and offers **Retry** on failure. Checks reuse verified legacy cache files and matching local packages. For missing packages, Loopback runs `pip install` through `Shell.run` with pinned versions and SHA-256 hashes, then verifies imports in the tunnel's Python interpreter. Initial installation requires network access and Shell permission. The private installation works offline. Native RSD requires no Python packages.
+
 `status` and `ensureTunnel` report `backend` and an active `sessionId`. Copy `client/loopback.ts` into your script. Pass the result of `openLoopback()` to `attachLoopbackTunnel(state)` for directory lookup and byte streams on both backends. Close the client handle when finished. Python channels end when Loopback exits or releases its session. Image installation and the following `DeviceServices.openRSDSession` example require native RSD.
 
 ### Device services and IPA Tool

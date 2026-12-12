@@ -34,7 +34,8 @@ import {
 import { LINK_LABEL, classifyLink, linkHint, needsAttention, type LinkKind } from "../kit/network";
 import { deviceHub } from "../kit/hub";
 import { checkPython, serial, snapshot } from "../kit/python";
-import { connectionLocked, Row, useSession } from "./TunnelState";
+import { connectionLocked, useSession } from "./TunnelState";
+import { PythonPackages } from "./PythonPackages";
 import { missingBackend } from "../kit/backend";
 import { loadConnectionSettings } from "../kit/settings";
 import { vpnSupport } from "../kit/apiSupport";
@@ -69,24 +70,10 @@ function checkHolder(): Check {
     : { label: tx("设备隧道", "Device tunnel"), state: "ok", detail: tx("没有别的脚本占着", "No other script is holding it") };
 }
 
-function PythonChecks() {
-  const { preflight, note } = snapshot();
-  const labels = {
-    cached: tx("缓存校验通过", "Cache verified"), bundled: tx("已从内置包安装", "Installed from bundle"),
-    downloaded: tx("已下载安装", "Downloaded and installed"), failed: tx("失败", "Failed"), pending: tx("未检测", "Pending"),
-  }
-  return <Section header={<Text>{tx("Python 包检测", "Python Package Checks")}</Text>}>
-      <Row label="Python" value={preflight?.python ?? "—"} /><Row label="OpenSSL" value={preflight?.openssl ?? "—"} />
-      {preflight?.packages.map(pkg => <Row key={pkg.name} label={pkg.name + " " + pkg.version} value={labels[pkg.state]}
-        color={pkg.state === "failed" ? "systemRed" : pkg.state === "pending" ? "secondaryLabel" : "systemGreen"} />)}
-      {preflight && !preflight.ok ? <Text foregroundStyle="systemRed">{preflight.error || note}</Text> : null}
-  </Section>
-}
-
 export function CheckPage() {
-  const { busy: sessionBusy, active, note, preflight: packageReport } = useSession();
+  const { busy: sessionBusy, active, note, preparing, preflight } = useSession();
   const python = deviceHub.backend === "python";
-  const [checks, setChecks] = useState<Check[] | null>(null);
+  const [baseChecks, setChecks] = useState<Check[] | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function run(recheck = false) {
@@ -98,10 +85,9 @@ export function CheckPage() {
         而弹窗必须由用户的动作引出来，不能等到后面再补。
         按当前连接方式和回环来源请求权限。
       */
-      const support = vpnSupport();
       const permissions: ("fileSystem" | "localDevVPN" | "pythonExecution")[] = ["fileSystem"];
       if (python && !missingBackend("python").length) permissions.push("pythonExecution");
-      if ((!python && support.supported) || loadConnectionSettings().source === "builtIn") permissions.push("localDevVPN");
+      if ((!python && vpnSupport().supported) || loadConnectionSettings().source === "builtIn") permissions.push("localDevVPN");
       let granted: string[] = [];
       try {
         granted = await Script.requestAccess(permissions);
@@ -109,12 +95,13 @@ export function CheckPage() {
         debugLog("check", "requestAccess 失败", describeError(error));
       }
 
-      if (python && !connectionLocked() &&
+      if (python && snapshot().preparing) {
+        await checkPython().catch(() => undefined);
+      } else if (python && !connectionLocked() &&
           (recheck || !snapshot().preflight) && granted.includes("pythonExecution")) {
         // 检测失败时仍展示逐个包的结果和具体原因。
         await serial(checkPython).catch(() => undefined);
       }
-      const { preflight } = snapshot();
       let link: LinkKind = "unknown";
       try {
         link = classifyLink(await Device.getNetworkState());
@@ -124,14 +111,6 @@ export function CheckPage() {
 
       setChecks([
         checkSystem(Device.systemVersion, Device.systemName),
-        python ? {
-          label: "Python · CDTunnel",
-          state: missingBackend("python").length ? "fail" : !preflight ? "unknown" : preflight.ok ? "ok" : "fail",
-          detail: missingBackend("python").length ? tx("缺少 Python.runFile", "Python.runFile unavailable")
-            : !preflight ? tx("等待检测", "Awaiting checks")
-            : preflight.ok ? tx("Python 包和 OpenSSL 已就绪", "Python packages and OpenSSL are ready")
-            : tx("运行环境检测失败，详见下方", "Runtime checks failed. See details below."),
-        } : checkTunnelApi(support, Device.appVersion),
         checkAccess(granted, permissions),
         checkBonjour(typeof Bonjour !== "undefined"),
         checkSharedDomain(),
@@ -149,6 +128,19 @@ export function CheckPage() {
     void run();
   }, []);
 
+  // A retry from the sheet can finish after the other checks.
+  const checks: Check[] | null = baseChecks && [
+    baseChecks[0],
+    python ? {
+      label: "Python · CDTunnel",
+      state: missingBackend("python").length ? "fail" : !preflight ? "unknown" : preflight.ok ? "ok" : "fail",
+      detail: missingBackend("python").length ? tx("缺少 Python.runFile", "Python.runFile unavailable")
+        : !preflight ? tx("等待检测", "Awaiting checks")
+        : preflight.ok ? tx("Python 包和 OpenSSL 已就绪", "Python packages and OpenSSL are ready")
+        : tx("运行环境检测失败，详见下方", "Runtime checks failed. See details below."),
+    } : checkTunnelApi(vpnSupport(), Device.appVersion),
+    ...baseChecks.slice(1),
+  ];
   const state = checks ? verdict(checks) : "unknown";
 
   return (
@@ -164,7 +156,7 @@ export function CheckPage() {
         footer={
           <Text foregroundStyle="tertiaryLabel">
             {python ? active ? tx("显示建立当前隧道时的检测结果。", "Showing the checks from this connection.")
-              : tx("自动校验并安装所需依赖，优先使用脚本内附的包。", "Required packages are verified and installed automatically, using bundled files first.")
+              : tx("优先复用本机已有的依赖。缺少所需版本时，自动通过 Shell 运行 pip install。", "Reuses local packages and runs pip install through Shell for missing versions.")
               : tx("仅检查本机能力。开发者模式需要连接设备才能确认。", "Local checks only. Confirming Developer Mode requires a device connection.")}
           </Text>
         }
@@ -204,7 +196,7 @@ export function CheckPage() {
           ))}
         </Section>
       ) : null}
-      {python && packageReport ? <PythonChecks /> : null}
+      {python && preflight && !preparing ? <PythonPackages report={preflight} preparing={false} details /> : null}
     </List>
   );
 }
