@@ -21,11 +21,13 @@ export class HttpReply {
   private writing: Promise<void> = Promise.resolve()
   readonly controller = new AbortController()
   private bytesWritten = 0
+  private writes = 0
+  private readonly encoder = new TextEncoder()
 
   constructor(private readonly socket: Socket, readonly trace: DiagnosticTrace | null = null) {
     socket.on("close", () => quietly(() => {
       this.controller.abort()
-      if (!this.ended) trace?.mark("socket.closed", { bytesWritten: this.bytesWritten })
+      if (!this.ended) trace?.mark("socket.closed", { bytesWritten: this.bytesWritten, writes: this.writes })
       trace?.finish("closed")
     }, error => trace?.fail("client.abort", error)))
     socket.on("error", error => quietly(() => trace?.fail("socket.error", error)))
@@ -44,13 +46,14 @@ export class HttpReply {
 
   private write(data: string): Promise<void> {
     const action = this.writing.then(async () => {
-      const bytes = new TextEncoder().encode(data)
+      const bytes = this.encoder.encode(data)
       for (let offset = 0; offset < bytes.length; offset += 64 * 1024) {
         if (this.socket.destroyed) throw new Error("客户端连接已关闭")
         await new Promise<void>((resolve, reject) => {
           try { this.socket.write(bytes.subarray(offset, offset + 64 * 1024), error => error ? reject(error) : resolve()) }
           catch (error) { reject(error) }
         })
+        this.writes++
         this.bytesWritten += Math.min(64 * 1024, bytes.length - offset)
       }
     })
@@ -62,11 +65,12 @@ export class HttpReply {
   async json(status: number, value: unknown) {
     if (this.sent) return
     const body = JSON.stringify(value)
+    const bodyBytes = Buffer.byteLength(body)
     this.sent = true
-    this.trace?.mark("downstream.headers", { status, bodyBytes: Buffer.byteLength(body) })
-    await this.write(`HTTP/1.1 ${status} ${status === 200 ? "OK" : "Error"}\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`)
+    this.trace?.mark("downstream.headers", { status, bodyBytes })
+    await this.write(`HTTP/1.1 ${status} ${status === 200 ? "OK" : "Error"}\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: ${bodyBytes}\r\nConnection: close\r\n\r\n${body}`)
     this.ended = true
-    this.trace?.mark("downstream.completed", { bytesWritten: this.bytesWritten })
+    this.trace?.mark("downstream.completed", { bytesWritten: this.bytesWritten, writes: this.writes })
     this.trace?.finish(status < 400 ? "ok" : "error", status)
     this.closeSocket()
   }
@@ -80,6 +84,20 @@ export class HttpReply {
 
   async event(value: unknown) {
     await this.chunk(`data: ${typeof value === "string" ? value : JSON.stringify(value)}\n\n`)
+  }
+
+  // 只合并同次读取已到达的事件，不跨读取等待，保留每条 SSE 的空行分隔。
+  async events(values: readonly unknown[]) {
+    if (values.length === 1) return this.event(values[0])
+    let body = ""
+    for (const value of values) {
+      body += `data: ${JSON.stringify(value)}\n\n`
+      if (body.length >= 16 * 1024) {
+        await this.chunk(body)
+        body = ""
+      }
+    }
+    if (body) await this.chunk(body)
   }
 
   async comment() { await this.chunk(": keep-alive\n\n") }
@@ -96,7 +114,7 @@ export class HttpReply {
       await this.event("[DONE]")
       this.ended = true
       await this.write("0\r\n\r\n")
-      this.trace?.mark("downstream.completed", { bytesWritten: this.bytesWritten })
+      this.trace?.mark("downstream.completed", { bytesWritten: this.bytesWritten, writes: this.writes })
       this.trace?.finish(outcome, 200)
       this.closeSocket()
     } catch (error) {

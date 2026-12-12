@@ -64,14 +64,16 @@ function aggregateSSE(frames: string, requestedModel: string): Record<string, un
     id: id || `chatcmpl-${Date.now()}`, object: "chat.completion", created, model,
     choices: [{ index: 0, message, finish_reason: finishReason }],
   }
-  if (usage) {
-    if (usage.total_tokens == null && typeof usage.prompt_tokens === "number" && Number.isFinite(usage.prompt_tokens)
-      && typeof usage.completion_tokens === "number" && Number.isFinite(usage.completion_tokens)) {
-      usage.total_tokens = usage.prompt_tokens + usage.completion_tokens
-    }
-    result.usage = usage
-  }
+  if (usage) result.usage = normalizedUsage(usage)
   return result
+}
+
+function normalizedUsage(usage: Usage): Usage {
+  const { prompt_tokens, completion_tokens } = usage
+  if (usage.total_tokens == null && typeof prompt_tokens === "number" && Number.isFinite(prompt_tokens)
+    && typeof completion_tokens === "number" && Number.isFinite(completion_tokens))
+    return { ...usage, total_tokens: prompt_tokens + completion_tokens }
+  return usage
 }
 
 const coolUntil = new Map<string, number>()
@@ -151,7 +153,7 @@ async function requestChat(uid: string, request: ChatRequest, bareModel: string,
     body.prompt_cache_key = await generatedCacheKey(uid, session.cacheSource)
   const outgoing = prepareReasoning(body)
   const requestBody = JSON.stringify(outgoing)
-  trace?.mark("upstream.send", { requestBytes: new TextEncoder().encode(requestBody).length, thinking: (outgoing.thinking as { type?: string } | undefined)?.type === "enabled" })
+  trace?.mark("upstream.send", { requestBytes: Buffer.byteLength(requestBody), thinking: (outgoing.thinking as { type?: string } | undefined)?.type === "enabled" })
   let response: Response
   try {
     response = await fetch(`${accountBase(uid)}/v2/chat/completions`, {
@@ -213,7 +215,7 @@ export async function completeChat(request: ChatRequest, trace?: DiagnosticTrace
       let text: string
       try { text = await response.text() }
       catch (error) { trace?.fail("upstream.read", error); throw error }
-      trace?.mark("upstream.body", { bytes: new TextEncoder().encode(text).length })
+      trace?.mark("upstream.body", { bytes: Buffer.byteLength(text) })
       if (text.length > 12 * 1024 * 1024) throw new ChatUpstreamError("上游响应超过 12 MB")
       if (modelLimit(text) && !text.includes("data:")) throw new ChatUpstreamError("上游模型限流", text)
       const result = aggregateSSE(text, bareModel)
@@ -236,10 +238,30 @@ export async function completeChat(request: ChatRequest, trace?: DiagnosticTrace
   throw lastError ?? new Error("请求失败")
 }
 
-async function forwardEvents(response: Response, bareModel: string, includeUsage: boolean, onEvent: (event: unknown) => Promise<void>, signal: AbortSignal, trace?: DiagnosticTrace | null): Promise<Record<string, unknown>> {
+// 同一时间只等待一次 read。反复与同一个中止 Promise 竞速会把每次读取的回调保留至断开。
+function interruptibleReader<T>(reader: { read(): Promise<T> }, signal?: AbortSignal) {
+  let rejectPending: ((error: Error) => void) | undefined
+  const abort = () => rejectPending?.(new Error("客户端连接已关闭"))
+  signal?.addEventListener("abort", abort)
+  return {
+    read: () => new Promise<T>((resolve, reject) => {
+      rejectPending = reject
+      if (signal?.aborted) abort()
+      else reader.read().then(resolve, reject)
+    }),
+    dispose() {
+      rejectPending = undefined
+      signal?.removeEventListener("abort", abort)
+    },
+  }
+}
+
+async function forwardEvents(response: Response, includeUsage: boolean, onEvents: (events: readonly unknown[]) => Promise<void>, signal: AbortSignal, trace?: DiagnosticTrace | null): Promise<Record<string, unknown>> {
   const reader = response.dataStream.getReader()
   const decoder = new TextDecoder("utf-8")
-  let pending = "", frames = "", eventData: string[] = [], done = false, bytesRead = 0
+  let pending = "", eventData: string[] = [], done = false, bytesRead = 0
+  let sawChoice = false, sawFinish = false, usage: Usage | undefined
+  let batch: unknown[] = []
   let eventCount = 0, reasoningChars = 0, answerChars = 0, lastProgressAt = Date.now(), lastProgressBytes = 0
   const startedAt = Date.now()
   let lastChunkAt = startedAt, firstReasoningAt = 0, firstAnswerAt = 0, writingClient = false
@@ -251,7 +273,14 @@ async function forwardEvents(response: Response, bareModel: string, includeUsage
     trace.mark("upstream.waiting", { phase: firstAnswerAt ? "回答" : firstReasoningAt ? "思考" : "等待首个事件",
       elapsedMs: now - startedAt, idleMs: now - lastChunkAt, events: eventCount, bytesRead, reasoningChars, answerChars })
   }, 15_000) : null
-  const dispatch = async () => {
+  const flush = async () => {
+    if (!batch.length) return
+    writingClient = true
+    try { await onEvents(batch); batch = [] }
+    catch (error) { failureStage = "downstream.event"; throw error }
+    finally { writingClient = false }
+  }
+  const dispatch = () => {
     if (!eventData.length) return
     const payload = eventData.join("\n").trim()
     eventData = []
@@ -285,17 +314,19 @@ async function forwardEvents(response: Response, bareModel: string, includeUsage
         events: eventCount, bytesRead, reasoningChars, answerChars })
       lastProgressAt = Date.now(); lastProgressBytes = bytesRead
     }
-    frames += `data: ${payload}\n\n`
+    // 流式请求只需要结算用量和确认完整性，正文、推理和工具参数均已转发。
+    if (event.usage && typeof event.usage === "object") usage = event.usage
+    const choice = event.choices?.[0]
+    if (choice) {
+      sawChoice = true
+      if (typeof choice.finish_reason === "string" && choice.finish_reason) sawFinish = true
+    }
     if (!Array.isArray(event.choices) || !event.choices.length) {
-      if (includeUsage && event.usage) try { await onEvent(event) }
-      catch (error) { failureStage = "downstream.event"; throw error }
+      if (includeUsage && event.usage) batch.push(event)
       return
     }
-    if (!includeUsage && event.usage) { event = { ...event }; delete event.usage }
-    writingClient = true
-    try { await onEvent(event) }
-    catch (error) { failureStage = "downstream.event"; throw error }
-    finally { writingClient = false }
+    if (!includeUsage && event.usage) delete event.usage
+    batch.push(event)
   }
   const consume = async (text: string) => {
     pending += text
@@ -304,21 +335,19 @@ async function forwardEvents(response: Response, bareModel: string, includeUsage
       if (end < 0) break
       const line = pending.slice(0, end).replace(/\r$/, "")
       pending = pending.slice(end + 1)
-      if (!line) await dispatch()
-      else if (line.startsWith("data:")) eventData.push(line.slice(5).trimStart())
+      if (!line) {
+        try { dispatch() }
+        catch (error) { await flush(); throw error }
+        if (done) break
+        if (batch.length >= 32) await flush()
+      } else if (line.startsWith("data:")) eventData.push(line.slice(5).trimStart())
     }
+    if (batch.length) await flush()
   }
-  let stopWaiting: (() => void) | null = null
-  const aborted = new Promise<null>(resolve => {
-    stopWaiting = () => resolve(null)
-    if (signal.aborted) resolve(null)
-    else signal.addEventListener("abort", stopWaiting)
-  })
+  const input = interruptibleReader(reader, signal)
   try {
     while (!done) {
-      if (signal.aborted) throw new Error("客户端连接已关闭")
-      const chunk = await Promise.race([reader.read(), aborted])
-      if (!chunk) throw new Error("客户端连接已关闭")
+      const chunk = await input.read()
       if (chunk.done) break
       lastChunkAt = Date.now()
       const bytes = chunk.value.toUint8Array()
@@ -327,21 +356,19 @@ async function forwardEvents(response: Response, bareModel: string, includeUsage
       if (bytesRead > 12 * 1024 * 1024) throw new ChatUpstreamError("上游响应超过 12 MB")
       await consume(decoder.decode(bytes, { stream: true }))
     }
-    await consume(decoder.decode())
-    if (pending) await consume("\n")
-    await dispatch()
-    if (done) frames += "data: [DONE]\n\n"
+    if (!done) await consume(decoder.decode() + "\n\n")
     trace?.mark(done ? "upstream.done" : "upstream.missing_done", { events: eventCount, bytesRead, reasoningChars, answerChars,
       ...(firstReasoningAt ? { thinkingDurationMs: (firstAnswerAt || Date.now()) - firstReasoningAt } : {}) })
     failureStage = "upstream.aggregate"
-    return aggregateSSE(frames, bareModel)
+    if (!sawChoice || !done && !sawFinish) throw new ChatUpstreamError("上游响应不完整")
+    return usage ? { usage: normalizedUsage(usage) } : {}
   } catch (error) {
     trace?.mark("upstream.interrupted", { events: eventCount, bytesRead, reasoningChars, answerChars,
       ...(firstReasoningAt ? { thinkingDurationMs: (firstAnswerAt || Date.now()) - firstReasoningAt } : {}) })
     trace?.fail(signal.aborted ? "client.aborted" : failureStage, error)
     throw error
   } finally {
-    if (stopWaiting) signal.removeEventListener("abort", stopWaiting)
+    input.dispose()
     if (waitingTimer) clearInterval(waitingTimer)
     // 不能调 reader.cancel()：它会立刻把流的 errorSignaled 置位，而原生 URLSession 的 completion
     // 回调随后仍会调用 controller.close()，那里抛 "Stream is errored"（任务已完成时原生 cancel
@@ -350,7 +377,7 @@ async function forwardEvents(response: Response, bareModel: string, includeUsage
   }
 }
 
-export async function streamChat(request: ChatRequest, onEvent: (event: unknown) => Promise<void>, signal: AbortSignal, trace?: DiagnosticTrace | null): Promise<void> {
+export async function streamChat(request: ChatRequest, onEvents: (events: readonly unknown[]) => Promise<void>, signal: AbortSignal, trace?: DiagnosticTrace | null): Promise<void> {
   const bareModel = validateChat(request)
   const session = await chatSession(request)
   const routeKey = session.routeKey ? `${request.model.startsWith("global:") ? "global" : "cn"}:${session.routeKey}` : ""
@@ -368,7 +395,7 @@ export async function streamChat(request: ChatRequest, onEvent: (event: unknown)
     let emitted = false
     try {
       const response = await requestChat(uid, request, bareModel, session, signal, trace)
-      const result = await forwardEvents(response, bareModel, includeUsage, async event => { await onEvent(event); emitted = true }, signal, trace)
+      const result = await forwardEvents(response, includeUsage, async events => { await onEvents(events); emitted = true }, signal, trace)
       recordSuccess(uid, bareModel, startedAt, result, trace)
       if (routeKey && accountRotationEnabled()) bindAccount(routeKey, uid)
       return

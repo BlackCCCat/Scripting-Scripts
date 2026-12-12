@@ -11,6 +11,7 @@ import { DataPage } from "./Data"
 import { MorePage } from "./More"
 import { useReleaseNotes } from "./ReleaseNotes"
 import { accent } from "./Shared"
+import { foregroundInterval } from "./foregroundInterval"
 
 export function App() {
   useLanguage()
@@ -35,7 +36,7 @@ export function App() {
       } finally { refreshing = false }
     }
     void refreshBalances()
-    const cloudTimer = setInterval(() => {
+    const stopCloudRefresh = foregroundInterval(() => {
       if (!credentialSyncEnabled()) return
       try {
         const added = restoreSyncedAccounts()
@@ -51,7 +52,7 @@ export function App() {
       setDataRevision(value => value + 1)
       void refreshBalances()
     })
-    return () => { active = false; clearInterval(cloudTimer); removeResume() }
+    return () => { active = false; stopCloudRefresh(); removeResume() }
   }, [])
   const visibleRevision = revision + dataRevision
   return <TabView tint={accent} sheet={releaseNotes}>

@@ -247,7 +247,7 @@ async function handleApi(request: HttpInput, reply: HttpReply): Promise<void> {
           .then(() => trace?.mark("downstream.heartbeat", { count: ++heartbeatCount }))
           .catch(error => { if (!(error instanceof Error) || error.message !== "事件流已结束") trace?.fail("downstream.heartbeat", error) })
       }, 15_000)
-      try { await streamChat(payload, event => reply.event(event), reply.signal, trace) }
+      try { await streamChat(payload, events => reply.events(events), reply.signal, trace) }
       finally { clearInterval(heartbeat) }
       await reply.endEvents()
     } else await reply.json(200, await completeChat(payload, trace, reply.signal))

@@ -5,6 +5,7 @@ import { accounts, checkinStatusNeedsRefresh, modelLocks, records, todayInChina,
 import { checkin, refreshBalance, refreshCheckinStatus } from "../local/upstream"
 import { gatewayState, serviceAddress, startGateway, stopExternalGateway, stopGateway, subscribeGateway } from "../local/gateway"
 import { accent, alertError, barFill, glass, Hint, insetSurface, Metric, PageBackdrop, pageMargins, Panel, StatusDot, SymbolTile } from "./Shared"
+import { foregroundInterval } from "./foregroundInterval"
 
 const compact = (value: number) => new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(value)
 
@@ -34,7 +35,8 @@ export function OverviewPage({ revision, onChanged }: { revision: number; onChan
     })
     return () => { active = false }
   }, [revision])
-  useEffect(() => { setLocks(modelLocks()); const timer = setInterval(() => setLocks(modelLocks()), 15_000); return () => clearInterval(timer) }, [revision])
+  useEffect(() => { setLocks(modelLocks()) }, [revision])
+  useEffect(() => foregroundInterval(() => setLocks(modelLocks()), 15_000), [])
   const recent = records()
   const today = new Date().toDateString()
   const todayTokens = recent.filter(item => new Date(item.at).toDateString() === today).reduce((sum, item) => sum + item.tokens, 0)

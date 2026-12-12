@@ -39,6 +39,11 @@ export async function chatSession(request: ChatInput): Promise<ChatSession> {
   const declaredId = textField(meta.conversation_id) || textField(meta.conversationId) ||
     textField(request.conversation_id) || textField(request.conversationId)
   const explicit = declaredId || textField(request.prompt_cache_key)
+  const namespace = textField(meta.user_id) || textField(request.user_id)
+  if (explicit) {
+    const key = `e:${hex((await digest(`${namespace}\0${explicit}`)).subarray(0, 16))}`
+    return { routeKey: key, cacheSource: key }
+  }
   let system = "", firstUser = ""
   for (const raw of request.messages) {
     const message = objectField(raw)
@@ -47,13 +52,8 @@ export async function chatSession(request: ChatInput): Promise<ChatSession> {
     if (!firstUser && role === "user") firstUser = contentSignature(message.content)
     if (system && firstUser) break
   }
-  const namespace = textField(meta.user_id) || textField(request.user_id)
   const derived = firstUser ? `d:${hex((await digest(`${system}\0${firstUser}`)).subarray(0, 16))}` : ""
-  const named = explicit ? `e:${hex((await digest(`${namespace}\0${explicit}`)).subarray(0, 16))}` : ""
-  return {
-    routeKey: named || (namespace ? "" : derived),
-    cacheSource: named || derived,
-  }
+  return { routeKey: namespace ? "" : derived, cacheSource: derived }
 }
 
 export function boundAccount(key: string): string {

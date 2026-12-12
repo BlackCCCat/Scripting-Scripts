@@ -64,6 +64,7 @@ export const diagnosticStageNames: Record<string, string> = {
 }
 
 const fieldNames: Record<string, string> = {
+  mainThread: "主线程执行", thermal: "系统热状态", writes: "套接字写入次数",
   status: "HTTP 状态", bodyBytes: "响应体字节", bytesWritten: "已发客户端字节", bytesRead: "已收上游字节",
   bytes: "字节", requestBytes: "上游请求字节", count: "数量", events: "生成事件", attempt: "第几次尝试",
   account: "脱敏账号", site: "账号区域", uidSuffix: "UID 尾号", bound: "命中会话绑定", rotation: "账号轮询", thinking: "开启推理",
@@ -226,7 +227,14 @@ export function subscribeDiagnostics(listener: () => void): () => void {
   return () => { listeners.delete(listener) }
 }
 
+// 逐条保留文本日志。历史快照包含最多 200 笔请求，避免每个阶段都跨桥重写。
+let snapshotTimer: ReturnType<typeof setTimeout> | null = null
+function scheduleSave() {
+  snapshotTimer ??= setTimeout(save, 3_000)
+}
+
 function save() {
+  if (snapshotTimer !== null) { clearTimeout(snapshotTimer); snapshotTimer = null }
   if (!current) return
   if (!Storage.set(RUN_KEY, current)) current.saveFailed = true
   notify()
@@ -375,13 +383,20 @@ export class DiagnosticTrace {
   mark(stage: string, fields?: DiagnosticFields) {
     const request = this.request()
     if (!request) return
+    // 分别采样接收回调、首次流式输出和请求结束，不为此启动轮询。
+    if (stage === "http.body" || stage === "upstream.first_event" || stage === "http.finish") {
+      fields = { ...fields }
+      const mainThread = typeof Thread === "undefined" ? undefined : Thread.isMainThread
+      if (typeof mainThread === "boolean") fields.mainThread = mainThread
+      if (typeof Device !== "undefined") fields.thermal = Device.thermalState ?? "unknown"
+    }
     if (request.events.length >= MAX_EVENTS) {
       request.events.splice(1, 1)
       request.droppedEvents++
     }
     request.events.push({ at: Date.now(), stage, ...(fields ? { fields } : {}) })
     appendFile({ kind: "request.event", id: this.id, at: Date.now(), stage, ...(fields ? { fields } : {}) })
-    save()
+    scheduleSave()
   }
 
   fail(stage: string, error: unknown) { this.mark(stage, safeError(error)); void flushFile() }
@@ -406,6 +421,6 @@ export function newDiagnosticTrace(): DiagnosticTrace | null {
     current.requests.shift()
     current.droppedRequests++
   }
-  save()
+  scheduleSave()
   return new DiagnosticTrace(id)
 }
