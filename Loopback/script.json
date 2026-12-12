@@ -1,0 +1,45 @@
+{
+  "localizedDescriptions" : {
+    "zh" : "共用配对记录，自动选择原生 RSD 或 Python CDTunnel，为其他脚本提供设备服务。",
+    "en" : "Share device services through native RSD or Python CDTunnel with a single pairing."
+  },
+  "icon" : "point.3.connected.trianglepath.dotted",
+  "remoteDefinitionId" : null,
+  "runInApp" : true,
+  "description" : "Share device services through native RSD or Python CDTunnel with a single pairing.",
+  "entry" : "index.tsx",
+  "color" : "rgba(10, 132, 255, 1)",
+  "version" : "2.0.0",
+  "remoteResource" : {
+    "url" : "https:\/\/github.com\/BlackCCCat\/Scripting-Scripts\/tree\/main\/Loopback",
+    "hash" : "",
+    "autoUpdateInterval" : 86400
+  },
+  "permissions" : [
+    "vpn",
+    "localDevVPN",
+    "pythonExecution",
+    "fileSystem"
+  ],
+  "name" : "Loopback",
+  "localizedNames" : {
+    "zh" : "回环",
+    "en" : "Loopback"
+  },
+  "intentInputTypes" : [
+
+  ],
+  "author" : {
+    "email" : null,
+    "name" : "ios151",
+    "homepage" : "https:\/\/github.com\/ios151"
+  },
+  "contributors" : [
+     {
+       "email" : null,
+       "homepage" : "https:\/\/github.com\/BlackCCCat\/Scripting-Scripts",
+       "name" : "BlackCCCat"
+     }
+   ],
+  "iconImage" : null
+}

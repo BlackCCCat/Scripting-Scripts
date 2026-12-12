@@ -1,0 +1,228 @@
+import {
+  Button,
+  HStack,
+  Image,
+  List,
+  Navigation,
+  NavigationLink,
+  NavigationStack,
+  Script,
+  Section,
+  Text,
+  VStack,
+  useEffect,
+  useState,
+  type Color,
+} from "scripting";
+import { describeError } from "./core/debug";
+import { loadPairing } from "./core/pairing";
+import { tx } from "./core/i18n";
+import { holderText, readHolder, selfName } from "./core/shared";
+import { deviceHub } from "./kit/hub";
+import { LINK_LABEL, linkHint, needsAttention, watchLink, type LinkKind } from "./kit/network";
+import { loadConnectionSettings } from "./kit/settings";
+import { CheckPage } from "./pages/CheckPage";
+import { DeveloperImagePage } from "./pages/DeveloperImagePage";
+import { PairingPage } from "./pages/PairingPage";
+import { SettingsPage } from "./pages/SettingsPage";
+import { serveLoopback } from "./kit/service";
+import { backendTitle, missingBackend } from "./kit/backend";
+import { unsupportedMessage } from "./kit/apiSupport";
+import { PairingPage as ProbePairingPage } from "./pages/probe/PairingPage";
+import { Row, Working, useSession } from "./pages/TunnelState";
+import { ScriptCommands, ServiceDirectory, SpeedTest } from "./pages/TunnelDetails";
+import { homeToolbar, LanguageSection, BackendPicker } from "./pages/HomeControls";
+import { isServiceInvocation, PageCoordinator } from "./kit/presentation";
+
+const pages = new PageCoordinator(
+  async pairingOnly => {
+    await Navigation.present({ element: <App pairingOnly={pairingOnly} />, modalPresentationStyle: "fullScreen" });
+  },
+  () => loadPairing() !== null,
+);
+
+function openPage(): void {
+  void pages.open().catch(error => console.error(describeError(error)));
+}
+
+function ActionRow({ title, subtitle, systemImage, color }: { title: string; subtitle: string; systemImage: string; color: Color }) {
+  return (
+    <HStack spacing={12}>
+      <Image systemName={systemImage} foregroundStyle={color} font="title3" frame={{ width: 30 }} />
+      <VStack alignment="leading" spacing={2}>
+        <Text>{title}</Text>
+        <Text font="caption" foregroundStyle="secondaryLabel">
+          {subtitle}
+        </Text>
+      </VStack>
+    </HStack>
+  );
+}
+
+export function App({ pairingOnly = false }: { pairingOnly?: boolean } = {}) {
+  const dismiss = Navigation.useDismiss();
+  const { active, busy, preflight, refresh } = useSession();
+  const backend = deviceHub.backend;
+  const python = backend === "python";
+  const paired = loadPairing() !== null;
+  const missing = missingBackend(backend);
+  const [working, setWorking] = useState(false);
+  const [verified, setVerified] = useState(false);
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState("");
+  const [occupied, setOccupied] = useState("");
+  const [link, setLink] = useState<LinkKind>("unknown");
+
+  useEffect(() => watchLink(setLink), []);
+  useEffect(() => {
+    setOccupied(holderText(readHolder(), selfName()));
+  }, []);
+
+  function resetFeedback() {
+    setVerified(false);
+    setError("");
+    refresh();
+  }
+
+  async function connect(action: "keep" | "verify" | "disconnect") {
+    if (working || busy || deviceHub.busy) return;
+    setWorking(true);
+    setVerified(false);
+    setError("");
+    setStatus(action === "disconnect" ? tx("正在断开…", "Disconnecting…")
+      : python ? tx("正在检测并准备 Python 包…", "Checking and preparing Python packages…")
+      : tx("连接设备…", "Connecting to device…"));
+    try {
+      if (action === "disconnect") {
+        await deviceHub.disconnect();
+      } else if (action === "verify") {
+        await deviceHub.verify(setStatus);
+        setVerified(true);
+      } else {
+        await deviceHub.get(setStatus);
+      }
+      setOccupied("");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : describeError(failure));
+      setOccupied(holderText(readHolder(), selfName()));
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  function pairingChanged() {
+    resetFeedback();
+    pages.notifyPairingChanged();
+  }
+
+  if (pairingOnly) {
+    return (
+      <NavigationStack>
+        <PairingPage onChanged={pairingChanged} onClose={() => dismiss()} />
+      </NavigationStack>
+    );
+  }
+
+  const packages = preflight?.packages ?? [];
+  const ready = packages.filter(pkg => pkg.state !== "failed" && pkg.state !== "pending").length;
+  const checkDetail = !python ? tx("检查设备和原生 RSD 接口", "Check the device and native RSD APIs")
+    : !preflight ? tx("检查设备、Python 包与 OpenSSL", "Check the device, Python packages and OpenSSL")
+    : !preflight.ok ? tx("Python 检测失败，查看详情", "Python checks failed · View details")
+    : tx(`Python 包已就绪 ${ready}/${packages.length}`, `Python packages ready: ${ready}/${packages.length}`);
+  const settings = loadConnectionSettings();
+  const notice = occupied || (paired ? "" : tx("还没有配对。先跑一次兼容性自检，再去配对。", "Not paired. Run the compatibility check, then pair a device.")) || linkHint(link);
+
+  const feedback = active ? tx("切换 RSD 连接方式或修改连接设置前，请先断开。", "Disconnect before changing the RSD method or connection settings.")
+    : verified ? tx("✓ 验证通过，测试连接已断开。", "✓ Connection verified. The test connection is closed.")
+    : notice || tx("验证一次会在测试完成后断开。", "Verify Once closes the test connection when finished.");
+
+  return (
+    <NavigationStack>
+      <List
+        navigationTitle={tx("回环", "Loopback")}
+        listStyle="insetGroup"
+        toolbar={homeToolbar(dismiss)}
+      >
+        {!missing.length ? null : (
+          <Section>
+            <HStack spacing={10} alignment="top">
+              <Image systemName="exclamationmark.octagon.fill" foregroundStyle="systemRed" font="title3" frame={{ width: 26 }} />
+              <VStack alignment="leading" spacing={4}>
+                <Text fontWeight="semibold">{tx("当前版本不支持所选连接方式", "The selected RSD method is unavailable")}</Text>
+                <Text font="caption" foregroundStyle="secondaryLabel">
+                  {python || missingBackend("python").length ? unsupportedMessage(missing)
+                    : tx("缺少原生 RSD 接口。请在下方选择「自动」或「Python · CDTunnel」。",
+                      "Native RSD is unavailable. Select Automatic or Python · CDTunnel below.")}
+                </Text>
+              </VStack>
+            </HStack>
+          </Section>
+        )}
+
+        <Section
+          header={<Text>{tx("状态", "Status")}</Text>}
+          footer={working ? undefined : (
+            <Text foregroundStyle={error ? "systemRed" : notice && !verified && !active ? "systemOrange" : "secondaryLabel"}>
+              {error || feedback}
+            </Text>
+          )}
+        >
+          <Row label={tx("配对记录", "Pairing")} value={paired ? tx("已配对", "Paired") : tx("未配对", "Not paired")}
+            color={paired ? "systemGreen" : "systemOrange"} />
+          <Row label={tx("隧道来源", "Tunnel Source")} value={settings.source === "proxyApp" ? tx("代理工具提供", "External VPN") : tx("Scripting 自身", "Scripting")} />
+          <BackendPicker refresh={resetFeedback} />
+          <Row label={tx("隧道", "Tunnel")} value={backendTitle(backend) + " · " + (active ? tx("已连接", "Connected") : tx("未连接", "Disconnected"))}
+            color={active ? "systemGreen" : "secondaryLabel"} />
+          {link === "unknown" ? null : <Row label={tx("网络", "Network")} value={LINK_LABEL[link]}
+            color={needsAttention(link) ? "systemOrange" : "secondaryLabel"} />}
+          {working ? <Working note={status} /> : active ? (
+            <Button title={tx("断开", "Disconnect")} systemImage="xmark.circle" disabled={busy} action={() => connect("disconnect")} />
+          ) : paired ? (
+            <Button title={tx("连接并保持", "Connect and Keep Open")} systemImage="link" disabled={busy || !!missing.length} action={() => connect("keep")} />
+          ) : null}
+          {!working && !active && paired ? (
+            <Button title={tx("验证一次", "Verify Once")} systemImage="bolt.horizontal.circle" disabled={busy || !!missing.length} action={() => connect("verify")} />
+          ) : null}
+        </Section>
+
+        <Section header={<Text>{tx("操作", "Actions")}</Text>}>
+          <NavigationLink destination={<CheckPage />}>
+            <ActionRow title={tx("兼容性自检", "Compatibility Check")} subtitle={checkDetail} systemImage="checklist" color="systemBlue" />
+          </NavigationLink>
+          <NavigationLink destination={python ? <ProbePairingPage onChanged={pairingChanged} /> : <PairingPage onChanged={pairingChanged} />}>
+            <ActionRow title={tx("配对", "Pair Device")} subtitle={tx("配一次，其他脚本通过服务接入", "Pair once; other scripts use the service")} systemImage="link" color="systemGreen" />
+          </NavigationLink>
+          <NavigationLink destination={<SettingsPage onChanged={resetFeedback} />}>
+            <ActionRow title={tx("连接设置", "Connection Settings")} subtitle={tx("隧道来源、地址和日志", "Tunnel source, address and logs")} systemImage="slider.horizontal.3" color="systemIndigo" />
+          </NavigationLink>
+          <NavigationLink destination={<DeveloperImagePage />}>
+            <ActionRow title={tx("开发者镜像", "Developer Image")} subtitle={python ? tx("缓存、下载与镜像源", "Cache, download and image source") : tx("下载、缓存与挂载", "Download, cache and install")} systemImage="arrow.down.circle" color="systemTeal" />
+          </NavigationLink>
+        </Section>
+
+        {active && !working ? <ServiceDirectory active={active} /> : null}
+        {!working && active?.backend === "python" ? <SpeedTest active={active} /> : null}
+        <ScriptCommands />
+        <LanguageSection refresh={refresh} />
+      </List>
+    </NavigationStack>
+  );
+}
+
+async function run() {
+  Script.onResume(event => {
+    // Each resume has its own source; the initial snapshot never changes.
+    if (!isServiceInvocation(event.invocation?.source ?? "other")) {
+      void deviceHub.refresh();
+      openPage();
+    }
+  });
+
+  ScriptSession.serve((message, request) => serveLoopback(message, request, pages));
+
+  // Only ensureTunnel may request pairing UI on a service cold start.
+  // Manual/Script.run launches open UI. Dismissal never exits this service.
+  if (!isServiceInvocation(Script.invocation?.source ?? "other")) openPage();
+}
+
+void run();

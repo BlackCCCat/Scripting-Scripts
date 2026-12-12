@@ -1,0 +1,210 @@
+// 兼容性自检。进页面跑一遍，也能手动再跑。
+//
+// 不连接设备。Python 模式额外检查 OpenSSL 和所需依赖。
+
+import {
+  Button,
+  HStack,
+  Image,
+  List,
+  ProgressView,
+  Script,
+  Section,
+  Spacer,
+  Text,
+  VStack,
+  useEffect,
+  useState,
+  type Color,
+} from "scripting";
+import { debugLog, describeError } from "../core/debug";
+import { holderText, readHolder, selfName } from "../core/shared";
+import {
+  VERDICT_TEXT,
+  checkAccess,
+  checkBonjour,
+  checkDeveloperMode,
+  checkSharedDomain,
+  checkSystem,
+  checkTunnelApi,
+  verdict,
+  type Check,
+  type CheckState,
+} from "../kit/capability";
+import { LINK_LABEL, classifyLink, linkHint, needsAttention, type LinkKind } from "../kit/network";
+import { deviceHub } from "../kit/hub";
+import { checkPython, serial, snapshot } from "../kit/python";
+import { connectionLocked, Row, useSession } from "./TunnelState";
+import { missingBackend } from "../kit/backend";
+import { loadConnectionSettings } from "../kit/settings";
+import { vpnSupport } from "../kit/apiSupport";
+import { tx } from "../core/i18n";
+
+const STATE_SYMBOL: Record<CheckState, string> = {
+  ok: "checkmark.circle.fill",
+  warn: "exclamationmark.triangle.fill",
+  fail: "xmark.octagon.fill",
+  unknown: "questionmark.circle.fill",
+};
+
+const STATE_COLOR: Record<CheckState, Color> = {
+  ok: "systemGreen",
+  warn: "systemOrange",
+  fail: "systemRed",
+  unknown: "secondaryLabel",
+};
+
+/** 链路也算一条：蜂窝下配对基本成不了，属于「能用但得先弄一下」。 */
+function checkLink(link: LinkKind): Check {
+  if (link === "unknown") return { label: tx("网络", "Network"), state: "unknown", detail: tx("读不到当前链路", "The current link is unavailable") };
+  if (!needsAttention(link)) return { label: tx("网络", "Network"), state: "ok", detail: LINK_LABEL[link] };
+  return { label: tx("网络", "Network"), state: "warn", detail: linkHint(link) };
+}
+
+/** 隧道被别的脚本占着也算一条：不是坏了，是现在轮不到。 */
+function checkHolder(): Check {
+  const occupied = holderText(readHolder(), selfName());
+  return occupied
+    ? { label: tx("设备隧道", "Device tunnel"), state: "warn", detail: occupied }
+    : { label: tx("设备隧道", "Device tunnel"), state: "ok", detail: tx("没有别的脚本占着", "No other script is holding it") };
+}
+
+function PythonChecks() {
+  const { preflight, note } = snapshot();
+  const labels = {
+    cached: tx("缓存校验通过", "Cache verified"), bundled: tx("已从内置包安装", "Installed from bundle"),
+    downloaded: tx("已下载安装", "Downloaded and installed"), failed: tx("失败", "Failed"), pending: tx("未检测", "Pending"),
+  }
+  return <Section header={<Text>{tx("Python 包检测", "Python Package Checks")}</Text>}>
+      <Row label="Python" value={preflight?.python ?? "—"} /><Row label="OpenSSL" value={preflight?.openssl ?? "—"} />
+      {preflight?.packages.map(pkg => <Row key={pkg.name} label={pkg.name + " " + pkg.version} value={labels[pkg.state]}
+        color={pkg.state === "failed" ? "systemRed" : pkg.state === "pending" ? "secondaryLabel" : "systemGreen"} />)}
+      {preflight && !preflight.ok ? <Text foregroundStyle="systemRed">{preflight.error || note}</Text> : null}
+  </Section>
+}
+
+export function CheckPage() {
+  const { busy: sessionBusy, active, note, preflight: packageReport } = useSession();
+  const python = deviceHub.backend === "python";
+  const [checks, setChecks] = useState<Check[] | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function run(recheck = false) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      /*
+        权限要先问：`requestAccess` 在「按脚本授权」开着时会弹窗，
+        而弹窗必须由用户的动作引出来，不能等到后面再补。
+        按当前连接方式和回环来源请求权限。
+      */
+      const support = vpnSupport();
+      const permissions: ("fileSystem" | "localDevVPN" | "pythonExecution")[] = ["fileSystem"];
+      if (python && !missingBackend("python").length) permissions.push("pythonExecution");
+      if ((!python && support.supported) || loadConnectionSettings().source === "builtIn") permissions.push("localDevVPN");
+      let granted: string[] = [];
+      try {
+        granted = await Script.requestAccess(permissions);
+      } catch (error) {
+        debugLog("check", "requestAccess 失败", describeError(error));
+      }
+
+      if (python && !connectionLocked() &&
+          (recheck || !snapshot().preflight) && granted.includes("pythonExecution")) {
+        // 检测失败时仍展示逐个包的结果和具体原因。
+        await serial(checkPython).catch(() => undefined);
+      }
+      const { preflight } = snapshot();
+      let link: LinkKind = "unknown";
+      try {
+        link = classifyLink(await Device.getNetworkState());
+      } catch (error) {
+        debugLog("check", "读不到链路", describeError(error));
+      }
+
+      setChecks([
+        checkSystem(Device.systemVersion, Device.systemName),
+        python ? {
+          label: "Python · CDTunnel",
+          state: missingBackend("python").length ? "fail" : !preflight ? "unknown" : preflight.ok ? "ok" : "fail",
+          detail: missingBackend("python").length ? tx("缺少 Python.runFile", "Python.runFile unavailable")
+            : !preflight ? tx("等待检测", "Awaiting checks")
+            : preflight.ok ? tx("Python 包和 OpenSSL 已就绪", "Python packages and OpenSSL are ready")
+            : tx("运行环境检测失败，详见下方", "Runtime checks failed. See details below."),
+        } : checkTunnelApi(support, Device.appVersion),
+        checkAccess(granted, permissions),
+        checkBonjour(typeof Bonjour !== "undefined"),
+        checkSharedDomain(),
+        checkLink(link),
+        checkHolder(),
+        checkDeveloperMode(),
+      ]);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // 进页面就跑一遍：这一页的全部意义就是「告诉我行不行」，不该还要再点一下
+  useEffect(() => {
+    void run();
+  }, []);
+
+  const state = checks ? verdict(checks) : "unknown";
+
+  return (
+    <List
+      navigationTitle={tx("兼容性自检", "Compatibility Check")}
+      navigationBarTitleDisplayMode="inline"
+      listStyle="insetGroup"
+      toolbar={{
+        topBarTrailing: <Button title={tx("重新检查", "Check Again")} systemImage="arrow.clockwise" disabled={busy || (python && (sessionBusy || !!active))} action={() => void run(true)} />,
+      }}
+    >
+      <Section
+        footer={
+          <Text foregroundStyle="tertiaryLabel">
+            {python ? active ? tx("显示建立当前隧道时的检测结果。", "Showing the checks from this connection.")
+              : tx("自动校验并安装所需依赖，优先使用脚本内附的包。", "Required packages are verified and installed automatically, using bundled files first.")
+              : tx("仅检查本机能力。开发者模式需要连接设备才能确认。", "Local checks only. Confirming Developer Mode requires a device connection.")}
+          </Text>
+        }
+      >
+        {busy ? (
+          <HStack spacing={10}>
+            <ProgressView />
+            <Text foregroundStyle="secondaryLabel">{python && sessionBusy && note ? note : tx("检查中…", "Checking…")}</Text>
+          </HStack>
+        ) : (
+          <HStack spacing={10}>
+            <Image systemName={STATE_SYMBOL[state]} foregroundStyle={STATE_COLOR[state]} font="title2" />
+            <Text fontWeight="medium">{VERDICT_TEXT[state]}</Text>
+            <Spacer />
+          </HStack>
+        )}
+      </Section>
+
+      {checks ? (
+        <Section header={<Text>{tx("逐项", "Details")}</Text>}>
+          {checks.map((check) => (
+            <HStack key={check.label} spacing={10} alignment="top">
+              {/* 图标列定宽，不然每行文字起点都不一样 */}
+              <Image
+                systemName={STATE_SYMBOL[check.state]}
+                foregroundStyle={STATE_COLOR[check.state]}
+                frame={{ width: 24 }}
+              />
+              <VStack alignment="leading" spacing={2}>
+                <Text foregroundStyle="label">{check.label}</Text>
+                <Text font="caption" foregroundStyle="secondaryLabel">
+                  {check.detail}
+                </Text>
+              </VStack>
+              <Spacer />
+            </HStack>
+          ))}
+        </Section>
+      ) : null}
+      {python && packageReport ? <PythonChecks /> : null}
+    </List>
+  );
+}
