@@ -27,6 +27,7 @@
 | [Workbuddy2API](./Workbuddy2API) | WorkBuddy反代API多账号管理，支持登录、钥匙串导入，查看及执行账号任务，提供本机或局域网HTTP API服务，账号轮询及用量统计等 | [复制链接导入](https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Workbuddy2API) |
 | [Reloc-in-Scripting](./Reloc-in-Scripting/) | 基于 [Reloc](https://github.com/Reukix/Reloc) 项目的虚拟定位项目，区别于 [WLOC](https://github.com/ios151/Scripting) ，该方法能够实现尾插定位效果 | [复制链接导入](https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Reloc-in-Scripting) |
 | [Loopback](./Loopback/) | 基于 Scripting 内嵌 Python 运行环境的 CDTunnel 实现，在保留原生 RSD 连接方式的基础上，提供另一种可独立建立 RSD 隧道的方案，降低对特定 Scripting 版本的依赖。| [复制链接导入](https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Loopback) |
+| Redact (UI重置版) | 基于Vision+Apple Intelligence+Rules自动打码照片隐私信息 | [复制链接导入](https://github.com/ScriptingApp/scripts/tree/main/Redact) |
 
 **本项目由Codex、Gemini完成**
 
