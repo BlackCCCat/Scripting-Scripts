@@ -26,7 +26,7 @@
 | [AI-Dashboard](./AI-Dashboard) | AI用量看板，支持大量AI供应商数据接入，可展示账号额度、积分、余额等信息，支持多种登录方式（API Key、auth登录、钥匙串导入）；codex同时可显示重置卡数量、重置时间预测等信息 | [复制链接导入](https://github.com/BlackCCCat/Scripting-Scripts/tree/main/AI-Dashboard) |
 | [Workbuddy2API](./Workbuddy2API) | WorkBuddy反代API多账号管理，支持登录、钥匙串导入，查看及执行账号任务，提供本机或局域网HTTP API服务，账号轮询及用量统计等 | [复制链接导入](https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Workbuddy2API) |
 | [Reloc-in-Scripting](./Reloc-in-Scripting/) | 基于 [Reloc](https://github.com/Reukix/Reloc) 项目的虚拟定位项目，区别于 [WLOC](https://github.com/ios151/Scripting) ，该方法能够实现尾插定位效果 | [复制链接导入](https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Reloc-in-Scripting) |
-| [Loopback](./Loopback/) | 共用配对记录，自动选择原生 RSD 或 Python CDTunnel，为其他脚本提供设备服务。| [复制链接导入](https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Loopback) |
+| [Loopback](./Loopback/) | 基于 Scripting 内嵌 Python 运行环境的 CDTunnel 实现，在保留原生 RSD 连接方式的基础上，提供另一种可独立建立 RSD 隧道的方案，降低对特定 Scripting 版本的依赖。| [复制链接导入](https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Loopback) |
 
 **本项目由Codex、Gemini完成**
 
