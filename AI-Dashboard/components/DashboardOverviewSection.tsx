@@ -147,6 +147,7 @@ export function DashboardOverviewSection(props: DashboardOverviewSectionProps) {
     let healthyCount = 0
     let warningCount = 0
     let lastUpdated = 0
+    let totalRemainingPercent = 0
     const chartItems: QuotaChartItem[] = []
 
     for (const acc of accounts) {
@@ -180,9 +181,11 @@ export function DashboardOverviewSection(props: DashboardOverviewSectionProps) {
       const overall = computeAccountOverallQuota(snap)
 
       if (!overall.isWalletOnly && snap.windows.length > 0 && Number.isFinite(overall.remainingPercent)) {
+        const remainingPercent = Math.min(100, Math.max(0, overall.remainingPercent))
+        totalRemainingPercent += overall.preciseRemainingPercent ?? remainingPercent
         chartItems.push({
           account: acc,
-          remainingPercent: Math.min(100, Math.max(0, overall.remainingPercent)),
+          remainingPercent,
           isExhausted: overall.isExhausted,
         })
 
@@ -196,13 +199,7 @@ export function DashboardOverviewSection(props: DashboardOverviewSectionProps) {
       }
     }
 
-    const avgRemainingPercent =
-      chartItems.length > 0
-        ? Math.round(
-            chartItems.reduce((sum, item) => sum + item.remainingPercent, 0) /
-              chartItems.length
-          )
-        : null
+    const avgRemainingPercent = chartItems.length > 0 ? totalRemainingPercent / chartItems.length : null
 
     return {
       totalCny,
@@ -285,6 +282,12 @@ function overviewQuotaGradient(average: number | null, displayed: number) {
   )
 }
 
+function formatOverviewPercent(percent: number): string {
+  // Reserve 0.00% and 100.00% for genuinely empty and full quotas.
+  const display = percent > 0 && percent < 100 ? Math.min(99.99, Math.max(0.01, percent)) : percent
+  return `${display.toFixed(2)}%`
+}
+
 function AverageQuotaOverview(props: {
   average: number | null
   accountCount: number
@@ -303,9 +306,9 @@ function AverageQuotaOverview(props: {
     warning: warningCount,
   })
   const displayedAverage = metrics.value("average")
-  const averageText = average === null ? "—" : `${Math.round(displayedAverage)}%`
+  const averageText = average === null ? "—" : formatOverviewPercent(displayedAverage)
   const accountCountText = localize(`${Math.round(metrics.value("accounts"))} 个`)
-  const usedText = localize(`平均已消耗 ${Math.round(metrics.value("used"))}% 周期额度`)
+  const usedText = localize(`平均已消耗 ${formatOverviewPercent(metrics.value("used"))} 周期额度`)
   const healthy = Math.round(metrics.value("healthy"))
   const warning = Math.round(metrics.value("warning"))
   const healthText = localize(average === null
@@ -339,6 +342,7 @@ function AverageQuotaOverview(props: {
         </Text>
         <HStack alignment="center" spacing={8}>
           <Text font="largeTitle" fontWeight="bold" monospacedDigit={true} foregroundStyle="label" layoutPriority={1}
+            lineLimit={1} minScaleFactor={0.68}
             {...metrics.rollingText("average", averageText)}
           >
             {averageText}

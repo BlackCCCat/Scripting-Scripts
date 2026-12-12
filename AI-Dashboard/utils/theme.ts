@@ -98,6 +98,7 @@ import { formatWindowRemainingFraction } from "./quota_formatting"
 
 export interface OverallQuotaSummary {
   remainingPercent: number // 0 ~ 100
+  preciseRemainingPercent?: number // Before rounding individual windows for display.
   hasRemainingPercentage?: boolean
   usedPercent: number // 0 ~ 100
   isExhausted: boolean
@@ -168,13 +169,14 @@ export function computeAccountOverallQuota(snapshot?: QuotaSnapshot): OverallQuo
 
   const fractions: {
     remPct: number
+    preciseRemPct: number
     hasUsage: boolean
     isExhausted: boolean
   }[] = []
 
   for (const win of targetWindows) {
     if (win.isExhausted) {
-      fractions.push({ remPct: 0, hasUsage: true, isExhausted: true })
+      fractions.push({ remPct: 0, preciseRemPct: 0, hasUsage: true, isExhausted: true })
       continue
     }
 
@@ -231,8 +233,10 @@ export function computeAccountOverallQuota(snapshot?: QuotaSnapshot): OverallQuo
     }
 
     if (remPct !== null) {
+      const remainingFraction = formatWindowRemainingFraction(win)
       fractions.push({
         remPct,
+        preciseRemPct: remainingFraction !== null && Number.isFinite(remainingFraction) ? remainingFraction * 100 : remPct,
         hasUsage,
         isExhausted: remPct <= 0,
       })
@@ -280,6 +284,7 @@ export function computeAccountOverallQuota(snapshot?: QuotaSnapshot): OverallQuo
 
   return {
     remainingPercent: finalRemPct,
+    preciseRemainingPercent: fractions.reduce((sum, f) => sum + f.preciseRemPct, 0) / fractions.length,
     hasRemainingPercentage: true,
     usedPercent: finalUsedPct,
     isExhausted,
