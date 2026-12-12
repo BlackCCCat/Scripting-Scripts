@@ -5,7 +5,6 @@
   "version": "1.4.0",
   "runInApp": true,
   "permissions": [
-    "vpn",
     "localDevVPN",
     "location"
   ],
@@ -17,21 +16,14 @@
     "en": "Reloc in Scripting",
     "zh": "Reloc in Scripting"
   },
-  "description": "面向 iOS 的外设级定位模拟工具（iAP2 / MFi-v3 / NMEA），支持本地加载 MFi 凭据、本机配对、画中画指引、GCJ-02 纠偏与协议实测日志",
+  "description": "通过 Loopback 复用原生 RSD 或 Python CDTunnel，使用本地 MFi 凭据与 CarKit / iAP2 / NMEA 模拟定位。",
   "localizedDescriptions": {
-    "en": "Peripheral-level iOS location simulation via CarKit / iAP2 / MFi-v3 / NMEA with local MFi credential import.",
-    "zh": "面向 iOS 的外设级定位模拟工具（iAP2 / MFi-v3 / NMEA），支持本地加载 MFi 凭据、本机配对、画中画指引、GCJ-02 纠偏与协议实测日志"
+    "en": "Peripheral location simulation using CarKit, iAP2 and local MFi credentials over native RSD or Python CDTunnel provided by Loopback.",
+    "zh": "通过 Loopback 复用原生 RSD 或 Python CDTunnel，使用本地 MFi 凭据与 CarKit / iAP2 / NMEA 模拟定位。"
   },
   "remoteResource": {
     "autoUpdateInterval": 86400,
     "url": "https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Reloc-in-Scripting",
     "hash": ""
-  },
-  "contributors": [
-    {
-      "name": "orochislm10",
-      "email": null,
-      "homepage": "https://github.com/orochislm10"
-    }
-  ]
+  }
 }

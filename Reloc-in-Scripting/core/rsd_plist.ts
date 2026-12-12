@@ -35,22 +35,20 @@ export async function performRsdCheckinOnStream(
   stream: ByteStream,
   label = "Reloc",
   timeoutMs = 10_000,
-): Promise<void> {
-  const reader = new BufferedReader(stream);
-  if (reader.buffered > 0) {
-    throw new Error("Unexpected buffered bytes before RSDCheckin");
-  }
+): Promise<BufferedReader> {
+  // 握手的最后一条 plist 可能与 iAP2 帧粘包，不能预读后续协议的数据。
+  const reader = new BufferedReader(stream, true);
   await sendFramedPlist(stream, {
     Label: label,
     ProtocolVersion: "2",
     Request: "RSDCheckin",
   });
-  const first = await recvFramedPlistDict(reader, timeoutMs);
-  if (first.Request !== "RSDCheckin") {
-    throw new Error(`RSDCheckin 握手回复异常：${String(first.Request)}`);
+  for (const request of ["RSDCheckin", "StartService"]) {
+    const reply = await recvFramedPlistDict(reader, timeoutMs);
+    if (reply.Request !== request || reply.Error || reply.EnableServiceSSL) {
+      const reason = reply.Error ?? (reply.EnableServiceSSL ? "EnableServiceSSL" : reply.Request);
+      throw new Error(`RSD ${request} 握手失败：${String(reason)}`);
+    }
   }
-  const second = await recvFramedPlistDict(reader, timeoutMs);
-  if (second.Request !== "StartService") {
-    throw new Error(`RSD StartService 握手回复异常：${String(second.Request)}`);
-  }
+  return reader;
 }

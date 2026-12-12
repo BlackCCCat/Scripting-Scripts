@@ -6,7 +6,6 @@ import {
   List,
   Map,
   MapCircle,
-  MapPolyline,
   MapReader,
   Marker,
   Menu,
@@ -40,7 +39,6 @@ import type {
   LiveLocationTelemetry,
   MFiStatus,
   MapDisplayStyle,
-  PairingStatus,
   PickTarget,
   RecentLocation,
   SessionSnapshot,
@@ -58,7 +56,6 @@ import {
   round6,
 } from "../utils/coords";
 import { formatText, getStrings } from "../utils/i18n";
-import { t } from "../utils/tr";
 import {
   reverseGeocodePlace,
   searchDomesticPlaces,
@@ -66,28 +63,7 @@ import {
   type PlaceSearchResult,
 } from "../utils/searchApi";
 import { HomePageSwitcherMenu, MapHUDIconButton, RelocPrimaryButton, SettingsIconBadge, StatusDot } from "./components";
-import {
-  ControlModePicker,
-  JoystickCard,
-  JoystickPad,
-  PaceSheet,
-  RouteCard,
-  SavedRoutesSheet,
-  currentSpeedMps,
-} from "./MotionPanels";
-import { RouteGeometry } from "../core/trajectory";
-import type {
-  LocationControlMode,
-  RoutePlanningResult,
-  RoutePoint,
-  RouteWaypoint,
-  SavedRoute,
-  TrajectoryProgress,
-} from "../core/trajectory";
-import type { JoystickProgress } from "../core/joystick";
-import type { RoutePrefs } from "../utils/storage";
 import { launchShortcut } from "../utils/shortcut";
-
 import {
   RELOC_COLORS,
   floatingCardStyle,
@@ -95,50 +71,7 @@ import {
   topCircleButtonStyle,
 } from "./theme";
 
-type MapSheetKind = "library" | "manual" | "pace" | "routes" | null;
-
-/** 轨迹模拟 / 虚拟摇杆所需的状态与回调（由 index.tsx 管理会话与驱动器） */
-export interface MotionProps {
-  prefs: RoutePrefs;
-  onChangePrefs: (next: RoutePrefs) => void;
-  /** 当前运行中的控制模式（未运行为 null） */
-  activeMotion: LocationControlMode | null;
-  waypoints: RouteWaypoint[];
-  planned: RoutePlanningResult | null;
-  planning: boolean;
-  isFreehand: boolean;
-  drawing: boolean;
-  savedRoutes: SavedRoute[];
-  trajProgress: TrajectoryProgress | null;
-  joyProgress: JoystickProgress | null;
-  onAddWaypoint: (wgsLat: number, wgsLon: number) => void;
-  onFreehandStroke: (wgsPoints: RoutePoint[]) => void;
-  onToggleDrawing: () => void;
-  onUndo: () => void;
-  onClear: () => void;
-  onReverse: () => void;
-  onSave: () => void;
-  onLoadSaved: (route: SavedRoute) => void;
-  onRenameSaved: (id: string, name: string) => void;
-  onRemoveSaved: (id: string) => void;
-  onExportSaved: (route: SavedRoute) => void;
-  onImportGPX: () => void;
-  onStartRoute: () => void;
-  onPauseToggle: () => void;
-  onStartJoystick: () => void;
-  onJoystickVector: (magnitude: number, heading: number | null) => void;
-  onToggleCruise: () => void;
-}
-
-/** 地图显示用折线最多保留的点数（避免超长路线拖慢 MapKit diff） */
-function decimateForDisplay<T>(points: T[], max = 700): T[] {
-  if (points.length <= max) return points;
-  const step = points.length / max;
-  const out: T[] = [];
-  for (let i = 0; i < max; i++) out.push(points[Math.floor(i * step)]);
-  out.push(points[points.length - 1]);
-  return out;
-}
+type MapSheetKind = "library" | "manual" | null;
 
 interface MapPickerViewProps {
   selectedTarget: PickTarget & { altitude: number };
@@ -149,7 +82,6 @@ interface MapPickerViewProps {
   activeWgs84Target: TargetLocation | null;
   resolvingAltitude?: boolean;
   mfiStatus: MFiStatus;
-  pairingStatus: PairingStatus;
   connectionState: ConnectionCheckState;
   favorites: FavoriteLocation[];
   recents: RecentLocation[];
@@ -164,14 +96,12 @@ interface MapPickerViewProps {
   onChangeMapStyle: (style: MapDisplayStyle) => void;
   onAddFavorite: (target: PickTarget & { altitude: number }) => void;
   onRenameFavorite: (id: string, name: string) => void;
-  onUpdateFavorite: (id: string, patch: { name?: string; group?: string; note?: string }) => void;
   onRemoveFavorite: (id: string) => void;
   onClearRecents: () => void;
   onResumeInterrupted: (record: InterruptedSessionRecord) => void;
   onDismissInterrupted: () => void;
   onToast: (message: string) => void;
   onClose?: () => void;
-  motion: MotionProps;
   homeTabSwitcher?: { currentTab: number; onSelectTab: (tab: number) => void };
 }
 
@@ -201,7 +131,7 @@ function mapStyleTitle(style: MapDisplayStyle, language?: AppLanguage): string {
 }
 
 export function MapPickerView(props: MapPickerViewProps) {
-  const { selectedTarget, activeMapCoordinate, settings, snapshot, mfiStatus, pairingStatus } = props;
+  const { selectedTarget, activeMapCoordinate, settings, snapshot, mfiStatus } = props;
   const s = getStrings(settings.language);
 
   const cameraPosition = useObservable<MapCameraPosition>(
@@ -228,70 +158,6 @@ export function MapPickerView(props: MapPickerViewProps) {
   const [checkingTelemetry, setCheckingTelemetry] = useState(false);
   const locateReqIdRef = useRef(0);
 
-  // ── 轨迹 / 摇杆 ──
-  const motion = props.motion;
-  const mode: LocationControlMode = motion.prefs.controlMode;
-  const gcj = settings.gcj02CorrectionEnabled;
-  const proxyRef = useRef<MapProxy | null>(null);
-  const [drawStroke, setDrawStroke] = useState<{ latitude: number; longitude: number }[]>([]);
-  const lastDrawPtRef = useRef<Point | null>(null);
-  const drawBufferRef = useRef<{ latitude: number; longitude: number }[]>([]);
-  const drawFlushAtRef = useRef(0);
-
-  const toMap = (p: { latitude: number; longitude: number }) => deviceWgs84ToMapCoord(p.latitude, p.longitude, gcj);
-
-  const plannedMapCoords = useMemo(
-    () => (motion.planned ? decimateForDisplay(motion.planned.points).map(toMap) : []),
-    [motion.planned, gcj],
-  );
-  const waypointMapCoords = useMemo(() => motion.waypoints.map(toMap), [motion.waypoints, gcj]);
-
-  const liveLoc =
-    motion.activeMotion === "route"
-      ? motion.trajProgress?.currentLocation ?? null
-      : motion.activeMotion === "joystick"
-        ? motion.joyProgress?.currentLocation ?? null
-        : null;
-  const liveBearing =
-    motion.activeMotion === "route"
-      ? motion.trajProgress?.bearingDegrees ?? 0
-      : motion.joyProgress?.headingDegrees ?? 0;
-  const liveMap = liveLoc ? toMap(liveLoc) : null;
-  const liveLat = liveMap ? Math.round(liveMap.latitude * 1e6) / 1e6 : null;
-  const liveLon = liveMap ? Math.round(liveMap.longitude * 1e6) / 1e6 : null;
-  const liveBearingRounded = Math.round(liveBearing / 3) * 3;
-
-  // 规划完成 / 载入路线后自动把视野缩放到整条路线
-  useEffect(() => {
-    if (snapshot.isRunning || plannedMapCoords.length < 2) return;
-    try {
-      const region = MapUtils.regionFromCoordinates(plannedMapCoords, 0.25);
-      if (region) cameraPosition.setValue(MapCameraPosition.region(region));
-    } catch {
-      // ignore
-    }
-  }, [motion.planned]);
-
-  // 摇杆模式下镜头跟随当前位置
-  useEffect(() => {
-    if ((motion.activeMotion !== "joystick" && motion.activeMotion !== "route") || liveLat === null || liveLon === null) return;
-    followCameraTo(liveLat, liveLon);
-  }, [liveLat, liveLon, motion.activeMotion]);
-
-  // 开始轨迹 / 摇杆时立即把镜头拉到当前模拟位置并适当放大
-  useEffect(() => {
-    if (motion.activeMotion !== "joystick" && motion.activeMotion !== "route") return;
-    if (liveLat === null || liveLon === null) return;
-    followCameraTo(liveLat, liveLon, { latitudeDelta: 0.004, longitudeDelta: 0.004 });
-  }, [motion.activeMotion]);
-
-  function flushDrawBuffer(force = false) {
-    const now = Date.now();
-    if (!force && now - drawFlushAtRef.current < 120) return;
-    drawFlushAtRef.current = now;
-    setDrawStroke([...drawBufferRef.current]);
-  }
-
   function openSheet(kind: Exclude<MapSheetKind, null>) {
     sheetKind.setValue(kind);
     showSheet.setValue(true);
@@ -308,20 +174,6 @@ export function MapPickerView(props: MapPickerViewProps) {
     cameraPosition.setValue(
       MapCameraPosition.region({
         center: { latitude: lat, longitude: lon },
-        span,
-      }),
-    );
-  }
-
-  /**
-   * 镜头跟随模拟位置：底部卡片会遮住屏幕下半部分，
-   * 所以把镜头中心往南移约 18% 视野高度，让位置落在卡片上方的可见区域。
-   */
-  function followCameraTo(lat: number, lon: number, spanOverride?: { latitudeDelta: number; longitudeDelta: number }) {
-    const span = spanOverride ?? cameraPosition.value.region?.span ?? DEFAULT_SPAN;
-    cameraPosition.setValue(
-      MapCameraPosition.region({
-        center: { latitude: lat - span.latitudeDelta * 0.18, longitude: lon },
         span,
       }),
     );
@@ -526,13 +378,13 @@ export function MapPickerView(props: MapPickerViewProps) {
     (Math.abs(selectedTarget.latitude - activeMapCoordinate.latitude) > 1e-5 ||
       Math.abs(selectedTarget.longitude - activeMapCoordinate.longitude) > 1e-5);
 
-  const canStartSession = mfiStatus.isLoaded && pairingStatus.isLoaded;
+  const canStartSession = mfiStatus.isLoaded;
 
   const statusDotColor: Color = snapshot.isRunning
     ? snapshot.packetsAcknowledged > 0
       ? RELOC_COLORS.emerald
       : RELOC_COLORS.accent
-    : !pairingStatus.isLoaded
+    : props.connectionState === "failed"
       ? RELOC_COLORS.crimson
       : !mfiStatus.isLoaded
         ? RELOC_COLORS.amber
@@ -548,17 +400,15 @@ export function MapPickerView(props: MapPickerViewProps) {
       : snapshot.authenticated
         ? s.map.statusWaitSub
         : s.map.statusConnecting
-    : !pairingStatus.isLoaded
-      ? s.map.statusNoPairing
-      : !mfiStatus.isLoaded
-        ? s.map.statusNoMFi
-        : props.connectionState === "verified"
-          ? s.map.statusVerified
-          : props.connectionState === "checking"
-            ? s.map.statusChecking
-            : props.connectionState === "failed"
-              ? s.map.statusFailed
-              : s.map.statusPendingVerify;
+    : !mfiStatus.isLoaded
+      ? s.map.statusNoMFi
+      : props.connectionState === "verified"
+        ? s.map.statusVerified
+        : props.connectionState === "checking"
+          ? s.map.statusChecking
+          : props.connectionState === "failed"
+            ? s.map.statusFailed
+            : s.map.statusPendingVerify;
 
   const cardAccentColor: Color = hasPendingShift
     ? RELOC_COLORS.amber
@@ -689,43 +539,8 @@ export function MapPickerView(props: MapPickerViewProps) {
             );
           }}
           onRenameFavorite={props.onRenameFavorite}
-          onUpdateFavorite={props.onUpdateFavorite}
           onRemoveFavorite={props.onRemoveFavorite}
           onClearRecents={props.onClearRecents}
-          onDismiss={closeSheet}
-        />
-      );
-    }
-    if (kind === "pace") {
-      return (
-        <PaceSheet
-          prefs={motion.prefs}
-          mps={currentSpeedMps(motion.prefs)}
-          onChangeMps={(v) =>
-            motion.onChangePrefs({
-              ...motion.prefs,
-              speedByPreset: { ...motion.prefs.speedByPreset, [motion.prefs.preset]: v },
-            })
-          }
-          onDismiss={closeSheet}
-        />
-      );
-    }
-    if (kind === "routes") {
-      return (
-        <SavedRoutesSheet
-          routes={motion.savedRoutes}
-          onLoad={(r) => {
-            closeSheet();
-            motion.onLoadSaved(r);
-          }}
-          onRename={motion.onRenameSaved}
-          onRemove={motion.onRemoveSaved}
-          onExport={motion.onExportSaved}
-          onImport={() => {
-            closeSheet();
-            setTimeout(() => motion.onImportGPX(), 350);
-          }}
           onDismiss={closeSheet}
         />
       );
@@ -764,14 +579,6 @@ export function MapPickerView(props: MapPickerViewProps) {
   pickRef.current = pickCoordinateWithGeocode;
   const toastRef = useRef(props.onToast);
   toastRef.current = props.onToast;
-  const modeRef = useRef(mode);
-  modeRef.current = mode;
-  const runningRef = useRef(snapshot.isRunning);
-  runningRef.current = snapshot.isRunning;
-  const gcjRef = useRef(gcj);
-  gcjRef.current = gcj;
-  const addWaypointRef = useRef(motion.onAddWaypoint);
-  addWaypointRef.current = motion.onAddWaypoint;
 
   const activeLat = activeMapCoordinate?.latitude ?? null;
   const activeLon = activeMapCoordinate?.longitude ?? null;
@@ -780,9 +587,7 @@ export function MapPickerView(props: MapPickerViewProps) {
   const mapNode = useMemo(
     () => (
       <MapReader>
-        {(proxy: MapProxy) => {
-          proxyRef.current = proxy;
-          return (
+        {(proxy: MapProxy) => (
           <Map
             cameraPosition={cameraPosition}
             selection={mapSelection}
@@ -797,101 +602,45 @@ export function MapPickerView(props: MapPickerViewProps) {
                   return;
                 }
                 HapticFeedback.lightImpact();
-                if (modeRef.current === "route" && !runningRef.current) {
-                  const w = mapCoordToDeviceWgs84(picked.latitude, picked.longitude, gcjRef.current);
-                  addWaypointRef.current(w.latitude, w.longitude);
-                  return;
-                }
-                if (modeRef.current === "joystick" && runningRef.current) return;
                 void pickRef.current(picked.latitude, picked.longitude, undefined, undefined, false, true);
               },
             }}
           >
-            {mode === "fixed" || motion.activeMotion === null || mode === "joystick" ? (
-              liveLat === null ? (
+            <Marker
+              coordinate={{
+                latitude: selectedTarget.latitude,
+                longitude: selectedTarget.longitude,
+              }}
+              tint={hasPendingShift ? RELOC_COLORS.amber : "systemRed"}
+              systemImage={hasPendingShift ? "mappin.and.ellipse" : "mappin"}
+            />
+
+            {activeLat !== null && activeLon !== null ? (
+              <>
                 <Marker
                   coordinate={{
-                    latitude: selectedTarget.latitude,
-                    longitude: selectedTarget.longitude,
+                    latitude: activeLat,
+                    longitude: activeLon,
                   }}
-                  tint={hasPendingShift ? RELOC_COLORS.amber : "systemRed"}
-                  systemImage={hasPendingShift ? "mappin.and.ellipse" : mode === "joystick" ? "gamecontroller.fill" : "mappin"}
+                  tint={RELOC_COLORS.emerald}
+                  systemImage="location.fill"
                 />
-              ) : null
-            ) : null}
-
-            {mode === "route" && plannedMapCoords.length >= 2 ? (
-              <MapPolyline
-                coordinates={plannedMapCoords}
-                strokeColor={motion.activeMotion === "route" ? RELOC_COLORS.emerald : RELOC_COLORS.accent}
-                strokeStyle={{ lineWidth: 5, lineCap: "round", lineJoin: "round" }}
-              />
-            ) : null}
-
-            {mode === "route" && drawStroke.length >= 2 ? (
-              <MapPolyline
-                coordinates={drawStroke}
-                strokeColor={RELOC_COLORS.amber}
-                strokeStyle={{ lineWidth: 4, lineCap: "round", lineJoin: "round" }}
-              />
-            ) : null}
-
-            {mode === "route" && !motion.isFreehand
-              ? waypointMapCoords.map((c, i) => (
-                  <Marker
-                    key={`wp-${i}`}
-                    coordinate={c}
-                    monogram={String(i + 1)}
-                    tint={i === 0 ? RELOC_COLORS.emerald : i === waypointMapCoords.length - 1 ? RELOC_COLORS.crimson : RELOC_COLORS.accent}
+                {settings.microJitterEnabled ? (
+                  <MapCircle
+                    center={{
+                      latitude: activeLat,
+                      longitude: activeLon,
+                    }}
+                    radius={1.5}
+                    fillColor="rgba(23, 184, 122, 0.22)"
+                    strokeColor={RELOC_COLORS.emerald}
+                    strokeStyle={{ lineWidth: 1, dash: [3, 2] }}
                   />
-                ))
-              : null}
-
-            {/* 注意：Scripting 的 <Map> 内容不展开 Fragment（<>…</>），每个标记必须是 Map 的直接子节点 */}
-            {mode === "route" && motion.isFreehand && plannedMapCoords.length >= 2 ? (
-              <MapCircle center={plannedMapCoords[0]} radius={4} fillColor={RELOC_COLORS.emerald} />
-            ) : null}
-            {mode === "route" && motion.isFreehand && plannedMapCoords.length >= 2 ? (
-              <MapCircle center={plannedMapCoords[plannedMapCoords.length - 1]} radius={4} fillColor={RELOC_COLORS.accent} />
-            ) : null}
-
-            {liveLat !== null && liveLon !== null ? (
-              <MapCircle
-                center={{ latitude: liveLat, longitude: liveLon }}
-                radius={14}
-                fillColor="rgba(23, 184, 122, 0.25)"
-                strokeColor={RELOC_COLORS.emerald}
-                strokeStyle={{ lineWidth: 2 }}
-              />
-            ) : null}
-            {liveLat !== null && liveLon !== null ? (
-              <Marker
-                coordinate={{ latitude: liveLat, longitude: liveLon }}
-                tint={RELOC_COLORS.emerald}
-                systemImage={motion.activeMotion === "joystick" ? "gamecontroller.fill" : "figure.walk"}
-                title={RouteGeometry.formatHeading(liveBearingRounded)}
-              />
-            ) : null}
-
-            {liveLat === null && activeLat !== null && activeLon !== null ? (
-              <Marker
-                coordinate={{ latitude: activeLat, longitude: activeLon }}
-                tint={RELOC_COLORS.emerald}
-                systemImage="location.fill"
-              />
-            ) : null}
-            {liveLat === null && activeLat !== null && activeLon !== null && settings.microJitterEnabled ? (
-              <MapCircle
-                center={{ latitude: activeLat, longitude: activeLon }}
-                radius={1.5}
-                fillColor="rgba(23, 184, 122, 0.22)"
-                strokeColor={RELOC_COLORS.emerald}
-                strokeStyle={{ lineWidth: 1, dash: [3, 2] }}
-              />
+                ) : null}
+              </>
             ) : null}
           </Map>
-          );
-        }}
+        )}
       </MapReader>
     ),
     [
@@ -904,15 +653,6 @@ export function MapPickerView(props: MapPickerViewProps) {
       activeLat,
       activeLon,
       hasPendingShift,
-      mode,
-      plannedMapCoords,
-      waypointMapCoords,
-      drawStroke,
-      liveLat,
-      liveLon,
-      liveBearingRounded,
-      motion.activeMotion,
-      motion.isFreehand,
     ],
   );
 
@@ -926,42 +666,6 @@ export function MapPickerView(props: MapPickerViewProps) {
       }
     >
       {mapNode}
-
-      {/* 手绘轨迹描画层：单指拖动，通过 MapReader 投影把屏幕点换算为地图坐标 */}
-      {mode === "route" && motion.drawing ? (
-        <ZStack
-          frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
-          background="rgba(0,0,0,0.001)"
-          contentShape="rect"
-          onDragGesture={{
-            minDistance: 0,
-            coordinateSpace: "local",
-            onChanged: (d) => {
-              const last = lastDrawPtRef.current;
-              if (last && Math.hypot(d.location.x - last.x, d.location.y - last.y) < 5) return;
-              const c = proxyRef.current?.convertPoint(d.location);
-              if (!c) return;
-              lastDrawPtRef.current = d.location;
-              drawBufferRef.current.push({ latitude: c.latitude, longitude: c.longitude });
-              flushDrawBuffer();
-            },
-            onEnded: () => {
-              const pts = drawBufferRef.current;
-              drawBufferRef.current = [];
-              lastDrawPtRef.current = null;
-              setDrawStroke([]);
-              if (pts.length >= 2) {
-                motion.onFreehandStroke(
-                  pts.map((p) => {
-                    const w = mapCoordToDeviceWgs84(p.latitude, p.longitude, gcj);
-                    return { latitude: w.latitude, longitude: w.longitude, altitude: selectedTarget.altitude };
-                  }),
-                );
-              }
-            },
-          }}
-        />
-      ) : null}
 
       {/* 原版 Reukix/Reloc 全套 HUD：顶栏搜索 + 状态行 + 右侧 Dock + 底部玻璃卡片 */}
       <VStack
@@ -1131,9 +835,7 @@ export function MapPickerView(props: MapPickerViewProps) {
             <HStack spacing={5} padding={{ horizontal: 10, vertical: 7 }} {...floatingPillStyle()}>
               <Image systemName="location.fill" font="caption2" foregroundStyle={RELOC_COLORS.emerald} />
               <Text font="caption2" fontWeight="semibold" fontDesign="monospaced" foregroundStyle="label">
-                {liveLoc
-                  ? formatLatLon(liveLoc.latitude, liveLoc.longitude, 5)
-                  : `${formatLatLon(readout.wgs84.latitude, readout.wgs84.longitude, 4)} · ${selectedTarget.altitude.toFixed(0)}m`}
+                {`${formatLatLon(readout.wgs84.latitude, readout.wgs84.longitude, 4)} · ${selectedTarget.altitude.toFixed(0)}m`}
               </Text>
             </HStack>
           ) : null}
@@ -1183,16 +885,7 @@ export function MapPickerView(props: MapPickerViewProps) {
         <Spacer />
 
         {/* 右侧控制栏（对应 Reukix/Reloc rightControlDock：快捷指令设置 / 收藏 / 图层菜单 / 定位） */}
-        <HStack alignment="bottom">
-          {motion.activeMotion === "joystick" ? (
-            <JoystickPad
-              headingDegrees={motion.joyProgress?.headingDegrees ?? 0}
-              isMoving={motion.joyProgress?.isMoving ?? false}
-              isCruiseLocked={motion.joyProgress?.isCruiseLocked ?? false}
-              isWaitingForLock={motion.joyProgress?.isWaitingForStartLock ?? true}
-              onVector={motion.onJoystickVector}
-            />
-          ) : null}
+        <HStack>
           <Spacer />
           <VStack spacing={10}>
             {settings.shortcutButtonEnabled ? (
@@ -1253,9 +946,7 @@ export function MapPickerView(props: MapPickerViewProps) {
               systemName={snapshot.isRunning ? "scope" : "location.fill"}
               loading={!snapshot.isRunning && locatingCurrent}
               action={() => {
-                if (liveLat !== null && liveLon !== null) {
-                  followCameraTo(liveLat, liveLon);
-                } else if (snapshot.isRunning && activeMapCoordinate) {
+                if (snapshot.isRunning && activeMapCoordinate) {
                   moveCameraTo(activeMapCoordinate.latitude, activeMapCoordinate.longitude);
                 } else {
                   void locateCurrentPosition();
@@ -1273,64 +964,6 @@ export function MapPickerView(props: MapPickerViewProps) {
           frame={{ maxWidth: "infinity" }}
           {...floatingCardStyle(24)}
         >
-          {/* 定格 / 轨迹 / 摇杆 模式切换（同步上游 v1.0.5–v1.0.6） */}
-          <ControlModePicker
-            mode={mode}
-            disabled={false}
-            onChange={(m) => motion.onChangePrefs({ ...motion.prefs, controlMode: m })}
-          />
-
-          {mode === "route" ? (
-            <ScrollView frame={{ maxHeight: motion.activeMotion === "route" ? 260 : 340 }} scrollIndicator="hidden">
-            <RouteCard
-              prefs={motion.prefs}
-              onChangePrefs={motion.onChangePrefs}
-              waypoints={motion.waypoints}
-              planned={motion.planned}
-              planning={motion.planning}
-              isFreehand={motion.isFreehand}
-              drawing={motion.drawing}
-              savedRoutes={motion.savedRoutes}
-              isRunning={snapshot.isRunning}
-              isRouteRunning={motion.activeMotion === "route"}
-              authenticated={snapshot.authenticated}
-              canStart={canStartSession}
-              progress={motion.trajProgress}
-              onToggleDrawing={motion.onToggleDrawing}
-              onUndo={motion.onUndo}
-              onClear={motion.onClear}
-              onReverse={motion.onReverse}
-              onSave={motion.onSave}
-              onOpenSaved={() => openSheet("routes")}
-              onLoadSaved={motion.onLoadSaved}
-              onOpenPace={() => openSheet("pace")}
-              onStart={motion.onStartRoute}
-              onStop={() => {
-                HapticFeedback.notificationSuccess();
-                props.onStopSpoofing();
-              }}
-              onPauseToggle={motion.onPauseToggle}
-            />
-            </ScrollView>
-          ) : mode === "joystick" ? (
-            <JoystickCard
-              prefs={motion.prefs}
-              onChangePrefs={motion.onChangePrefs}
-              isRunning={snapshot.isRunning}
-              isJoystickRunning={motion.activeMotion === "joystick"}
-              canStart={canStartSession}
-              startName={selectedTarget.name || formatLatLon(selectedTarget.latitude, selectedTarget.longitude, 5)}
-              progress={motion.joyProgress}
-              onStart={motion.onStartJoystick}
-              onStop={() => {
-                HapticFeedback.notificationSuccess();
-                props.onStopSpoofing();
-              }}
-              onToggleCruise={motion.onToggleCruise}
-            />
-          ) : (
-          <>
-
           {/* 地点信息主行 */}
           <HStack spacing={11}>
             <ZStack frame={{ width: 42, height: 42 }} background={{ style: cardBadgeBg, shape: iconBadgeShape }}>
@@ -1465,9 +1098,7 @@ export function MapPickerView(props: MapPickerViewProps) {
               >
                 <Image systemName="exclamationmark.triangle.fill" foregroundStyle={RELOC_COLORS.amber} />
                 <Text font="caption" fontWeight="semibold" foregroundStyle="label" lineLimit={1}>
-                  {!pairingStatus.isLoaded
-                    ? s.map.needPairingBanner
-                    : s.map.needMFiBanner}
+                  {s.map.needMFiBanner}
                 </Text>
                 <Spacer />
                 <Image systemName="chevron.right" font="caption2" fontWeight="bold" foregroundStyle="secondaryLabel" />
@@ -1488,7 +1119,7 @@ export function MapPickerView(props: MapPickerViewProps) {
                   systemImage="paperplane.fill"
                   variant="prominent"
                   tint={RELOC_COLORS.accent}
-                  disabled={!canStartSession}
+                  disabled={!canStartSession || props.connectionState === "checking"}
                   action={props.onStartSpoofing}
                 />
                 <RelocPrimaryButton
@@ -1497,7 +1128,7 @@ export function MapPickerView(props: MapPickerViewProps) {
                   variant="prominent"
                   tint="systemTeal"
                   compact
-                  disabled={!canStartSession}
+                  disabled={!canStartSession || props.connectionState === "checking"}
                   action={props.onStartProbe}
                 />
               </>
@@ -1547,8 +1178,6 @@ export function MapPickerView(props: MapPickerViewProps) {
               </>
             )}
           </HStack>
-          </>
-          )}
         </VStack>
       </VStack>
     </ZStack>
@@ -1569,13 +1198,11 @@ function LibrarySheet(props: {
     altitude: number;
   }) => void;
   onRenameFavorite: (id: string, name: string) => void;
-  onUpdateFavorite: (id: string, patch: { name?: string; group?: string; note?: string }) => void;
   onRemoveFavorite: (id: string) => void;
   onClearRecents: () => void;
   onDismiss: () => void;
 }) {
   const s = getStrings(props.language);
-  const [groupFilter, setGroupFilter] = useState<string>("__all__");
 
   async function promptRename(fav: FavoriteLocation) {
     const next = await Dialog.prompt({
@@ -1591,63 +1218,6 @@ function LibrarySheet(props: {
     }
   }
 
-  const groupNames = Array.from(
-    new Set(props.favorites.map((f) => f.group).filter((g): g is string => Boolean(g))),
-  ).sort((a, b) => a.localeCompare(b));
-  const ungroupedCount = props.favorites.filter((f) => !f.group).length;
-
-  async function promptGroup(fav: FavoriteLocation) {
-    const hint = groupNames.length > 0 ? t("已有分组：{0}", groupNames.join("、")) : t("例如：家 / 公司 / 旅行");
-    const next = await Dialog.prompt({
-      title: t("设置分组标签"),
-      message: `${fav.name}\n${hint}`,
-      defaultValue: fav.group ?? "",
-      placeholder: t("留空表示不分组"),
-      cancelLabel: t("取消"),
-      confirmLabel: t("保存"),
-    });
-    if (next !== null && next !== undefined) {
-      props.onUpdateFavorite(fav.id, { group: next });
-    }
-  }
-
-  async function promptNote(fav: FavoriteLocation) {
-    const next = await Dialog.prompt({
-      title: t("编辑备注"),
-      message: fav.name,
-      defaultValue: fav.note ?? "",
-      placeholder: t("留空表示清除备注"),
-      cancelLabel: t("取消"),
-      confirmLabel: t("保存"),
-    });
-    if (next !== null && next !== undefined) {
-      props.onUpdateFavorite(fav.id, { note: next });
-    }
-  }
-
-  const activeFilter =
-    groupFilter === "__all__" ||
-    groupFilter === "__none__" ||
-    groupNames.includes(groupFilter)
-      ? groupFilter
-      : "__all__";
-  const visibleFavorites = props.favorites.filter((f) => {
-    if (activeFilter === "__all__") return true;
-    if (activeFilter === "__none__") return !f.group;
-    return f.group === activeFilter;
-  });
-
-  const chips: { id: string; label: string }[] = [
-    { id: "__all__", label: `${t("全部")} ${props.favorites.length}` },
-    ...groupNames.map((g) => ({
-      id: g,
-      label: `${g} ${props.favorites.filter((f) => f.group === g).length}`,
-    })),
-    ...(groupNames.length > 0 && ungroupedCount > 0
-      ? [{ id: "__none__", label: `${t("未分组")} ${ungroupedCount}` }]
-      : []),
-  ];
-
   return (
     <NavigationStack>
       <List
@@ -1656,39 +1226,13 @@ function LibrarySheet(props: {
           topBarTrailing: <Button title={s.common.close} action={props.onDismiss} />,
         }}
       >
-        <Section header={<Text>{formatText(s.library.favoritesSection, visibleFavorites.length)}</Text>}>
-          {groupNames.length > 0 ? (
-            <ScrollView axes="horizontal" scrollIndicator="hidden">
-              <HStack spacing={8} padding={{ vertical: 2 }}>
-                {chips.map((chip) => (
-                  <Button
-                    key={chip.id}
-                    action={() => setGroupFilter(chip.id)}
-                    buttonStyle="plain"
-                  >
-                    <Text
-                      font="caption"
-                      fontWeight={activeFilter === chip.id ? "bold" : "regular"}
-                      foregroundStyle={activeFilter === chip.id ? "white" : "label"}
-                      padding={{ horizontal: 12, vertical: 6 }}
-                      background={{
-                        style: activeFilter === chip.id ? RELOC_COLORS.accent : "rgba(142, 142, 147, 0.14)",
-                        shape: "capsule",
-                      }}
-                    >
-                      {chip.label}
-                    </Text>
-                  </Button>
-                ))}
-              </HStack>
-            </ScrollView>
-          ) : null}
+        <Section header={<Text>{formatText(s.library.favoritesSection, props.favorites.length)}</Text>}>
           {props.favorites.length === 0 ? (
             <Text font="subheadline" foregroundStyle="secondaryLabel">
               {s.library.favoritesEmpty}
             </Text>
           ) : (
-            visibleFavorites.map((fav) => (
+            props.favorites.map((fav) => (
               <Button
                 key={fav.id}
                 action={() => props.onSelect(fav)}
@@ -1706,35 +1250,12 @@ function LibrarySheet(props: {
                       title={s.common.rename}
                       action={() => void promptRename(fav)}
                     />,
-                    <Button
-                      key="group"
-                      title={t("分组")}
-                      action={() => void promptGroup(fav)}
-                    />,
-                    <Button
-                      key="note"
-                      title={t("备注")}
-                      action={() => void promptNote(fav)}
-                    />,
                   ],
                 }}
               >
                 <VStack alignment="leading" spacing={3} padding={{ vertical: 2 }}>
                   <HStack>
                     <Text font="headline" foregroundStyle="label">{fav.name}</Text>
-                    {fav.group ? (
-                      <Text
-                        font="caption2"
-                        foregroundStyle={RELOC_COLORS.accent}
-                        padding={{ horizontal: 6, vertical: 2 }}
-                        background={{
-                          style: "rgba(142, 142, 147, 0.14)",
-                          shape: "capsule",
-                        }}
-                      >
-                        {fav.group}
-                      </Text>
-                    ) : null}
                     <Spacer />
                     <Text font="caption2" fontDesign="monospaced" foregroundStyle="tertiaryLabel">
                       {`${fav.altitude.toFixed(0)} m`}
@@ -1744,11 +1265,6 @@ function LibrarySheet(props: {
                     {fav.subtitle ? `${fav.subtitle} · ` : ""}
                     {formatLatLon(fav.latitude, fav.longitude)}
                   </Text>
-                  {fav.note ? (
-                    <Text font="caption" foregroundStyle="secondaryLabel" lineLimit={2}>
-                      {fav.note}
-                    </Text>
-                  ) : null}
                 </VStack>
               </Button>
             ))

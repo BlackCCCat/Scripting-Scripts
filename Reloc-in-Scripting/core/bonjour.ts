@@ -1,5 +1,4 @@
-import { utf8, fromUtf8, toBase64, fromBase64 } from "./bytes";
-import { equalBytes } from "./srp";
+import { utf8, toBase64 } from "./bytes";
 
 const MASK = (1n << 64n) - 1n;
 function rotate(n: bigint, shift: bigint): bigint {
@@ -67,58 +66,4 @@ export function pairingTXT(identifier: string, hostAltIRK: Uint8Array): Record<s
     ver: "26",
     minVer: "17",
   };
-}
-
-export interface PairingAdvertisement {
-  port: number;
-  addresses: string[];
-}
-
-function peerAddresses(service: BonjourResolvedService): string[] {
-  const result: string[] = [];
-  for (const entry of service.addresses ?? []) {
-    const ip = entry?.address;
-    if (ip && !ip.includes("%") && !result.includes(ip)) result.push(ip);
-  }
-  return result;
-}
-
-export function discoverPairingService(altIRK: Uint8Array, timeout = 5000): Promise<PairingAdvertisement | null> {
-  if (altIRK.length !== 16 || typeof Bonjour === "undefined") return Promise.resolve(null);
-  return new Promise((resolve) => {
-    let ended = false;
-    let browser: BonjourBrowser | undefined;
-    const active = new Set<string>();
-    const timer = setTimeout(() => finish(null), timeout);
-    function finish(found: PairingAdvertisement | null) {
-      if (ended) return;
-      ended = true;
-      clearTimeout(timer);
-      browser?.stop();
-      resolve(found);
-    }
-    try {
-      browser = Bonjour.browse({
-        type: "_remotepairing._tcp",
-        includePeerToPeer: true,
-        onError: () => finish(null),
-        onFound: (service) => {
-          if (ended || active.has(service.name) || active.size >= 16) return;
-          active.add(service.name);
-          void Bonjour.resolve(service, { timeout: Math.min(3000, timeout), includePeerToPeer: true })
-            .then((result) => {
-              if (ended) return;
-              const identifier = fromUtf8(result.txtRecord.identifier ?? utf8(service.name));
-              const tagText = result.txtRecord.authTag;
-              if (tagText && equalBytes(fromBase64(fromUtf8(tagText)), authTag(altIRK, identifier))) {
-                finish({ port: result.port, addresses: peerAddresses(result) });
-              }
-            })
-            .catch(() => undefined);
-        },
-      });
-    } catch {
-      finish(null);
-    }
-  });
 }

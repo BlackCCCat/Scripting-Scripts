@@ -6,12 +6,12 @@
     "author": "Reukix",
     "license": "AGPL-3.0-only",
     "branch": "main",
-    "baseTag": "v1.0.7",
-    "baseCommit": "0c96a84209c8ab3b3b62ea28e77676d5539c9dd0",
-    "baseCommitDate": "2026-11-30T07:40:53Z",
-    "syncedAt": "2026-11-30"
+    "baseTag": "v1.0.3",
+    "baseCommit": "4c82a1719100840e84411a34a89870b97d8cf291",
+    "baseCommitDate": "2026-11-27T10:30:26Z",
+    "syncedAt": "2026-11-27"
   },
-  "compareUrl": "https://github.com/Reukix/Reloc/compare/0c96a84209c8ab3b3b62ea28e77676d5539c9dd0...main",
+  "compareUrl": "https://github.com/Reukix/Reloc/compare/4c82a1719100840e84411a34a89870b97d8cf291...main",
   "fileMap": {
     "Reloc/Core/ObjC/RLASN1DER.h,.m": "core/asn1.ts",
     "Reloc/Core/ObjC/RLMFiSigner.h,.m": "core/mfi_signer.ts + core/p256.ts (纯 JS/Node crypto + 本地导入)",
@@ -19,7 +19,7 @@
     "Reloc/Core/Swift/IAP2Link.swift": "core/iap2_link.ts",
     "Reloc/Core/Swift/NMEAGenerator.swift": "core/nmea.ts",
     "Reloc/Core/ObjC/RLPairingRecord.h,.m": "core/pairing.ts + core/plist.ts + core/bplist.ts",
-    "Reloc/Core/ObjC/RLLockdownClient.h,.m + RLTLSSocket.h,.m": "core/accessory_session.ts + core/rsd_plist.ts + core/tcp.ts (保留 RSD/Remote Pairing 通道；上游 v1.0.3 的私有 CoreAccessories 方案无法在 Scripting 沙箱调用)",
+    "Reloc/Core/ObjC/RLLockdownClient.h,.m + RLTLSSocket.h,.m": "services/rsd/loopback.ts + core/rsd_plist.ts (通过 Loopback 共享 RSD 隧道)",
     "Reloc/Core/Swift/AccessoryLocationSession.swift": "core/accessory_session.ts",
     "Reloc/Core/Swift/DevicePairingCoordinator.swift": "core/pair_setup.ts + core/rppairing.ts + core/srp.ts + core/tlv8.ts + core/opack.ts + core/bonjour.ts",
     "Reloc/Core/Swift/CredentialStore.swift": "utils/storage.ts (Keychain 持久化 + 本地目录下探)",
@@ -30,15 +30,7 @@
     "Reloc/UI/RelocTheme.swift": "ui/theme.ts + ui/components.tsx",
     "Reloc/UI/MapPickerView.swift": "ui/MapPickerView.tsx",
     "Reloc/UI/ConfigurationView.swift": "ui/ConfigurationView.tsx",
-    "Reloc/UI/ProtocolLogsView.swift": "ui/ProtocolLogsView.tsx",
-    "Reloc/Core/Swift/TrajectoryEngine.swift": "core/trajectory.ts（预设、几何、MapDirections 贴路规划、Open-Meteo 海拔、简化手绘处理、TrajectoryDriver）",
-    "Reloc/Core/Swift/JoystickDriver.swift": "core/joystick.ts",
-    "Reloc/Core/Swift/GPXCodec.swift": "utils/gpx.ts",
-    "Reloc/UI/JoystickPadView.swift + MapPickerView.swift(轨迹卡片) + FreehandDrawingOverlay.swift": "ui/MotionPanels.tsx + ui/MapPickerView.tsx",
-    "Reloc/Core/Swift/Localization.swift": "沿用作者 utils/i18n.ts（新增 zh-Hant）；本移植新增功能的文案放在 utils/tr.ts + tr/en.ts + tr/zh_hant.ts",
-    "Reloc/Core/Swift/RelocAppIntents.swift": "intent.tsx + utils/commands.ts（Scripting 无法注册带参数的系统 App Intent，改为「运行脚本」+ 命令文本）",
-    "Reloc/UI/AntiSnapbackRulesSheet.swift": "ui/ConfigurationView.tsx「远距离防回弹规则」+ utils/proxyRules.ts",
-    "Reloc/UI/FavoriteEditorSheet.swift / PlacesSheet.swift（分组）": "ui/MapPickerView.tsx LibrarySheet + utils/storage.ts updateFavorite"
+    "Reloc/UI/ProtocolLogsView.swift": "ui/ProtocolLogsView.tsx"
   },
   "scriptingSpecificFiles": [
     "app_intents.tsx",
@@ -53,12 +45,5 @@
     "utils/logExport.ts",
     "core/redact.ts",
     "core/debug.ts"
-  ],
-  "notPorted": {
-    "Reloc/Core/ObjC/RLVirtualAccessoryTransport.*": "v1.0.3 免配对虚拟外设模式依赖私有框架 CoreAccessories（dlopen + objc_msgSend），Scripting 无法调用，继续沿用本地 RSD 隧道 + 配对方案",
-    "WebMercatorMapView / 自绘瓦片地图": "Scripting 只能使用 MapKit <Map>",
-    "FreehandRouteProcessor": "已简化移植（抽稀 + 均匀重采样 + 高斯平滑 + 自动闭合），未含上游磁吸续接与 20 层逐段撤销的全部细节（续画判定为起笔 ≤ 40 m）",
-    "status": "上游已于 2026-11-30 宣布停止维护",
-    "阿拉伯语 / 日文 / 韩文": "未移植（已支持简体中文 / 繁體中文 / English）；协议日志页事件名与底层调试日志保持中文"
-  }
+  ]
 }

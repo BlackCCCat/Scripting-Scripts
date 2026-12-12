@@ -1,4 +1,4 @@
-import { createConnection, type Socket } from "node:net";
+import type { Socket } from "node:net";
 import type { ByteStream } from "./stream";
 
 export function wrapSocket(socket: Socket): ByteStream {
@@ -65,63 +65,4 @@ export function wrapSocket(socket: Socket): ByteStream {
       return Promise.resolve();
     },
   };
-}
-
-export function connectTCP(host: string, port: number, timeoutMs = 5000): Promise<ByteStream> {
-  return new Promise((resolve, reject) => {
-    const socket = createConnection({ host, port, noDelay: true });
-    let settled = false;
-
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      socket.destroy();
-      reject(new Error(`连接 ${host}:${port} 超时`));
-    }, timeoutMs);
-
-    socket.on("connect", () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve(wrapSocket(socket));
-    });
-
-    socket.on("error", (error: Error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      socket.destroy();
-      reject(error);
-    });
-  });
-}
-
-export interface ProbeResult {
-  open: boolean;
-  code: string | null;
-}
-
-export function probeTCPDetail(host: string, port: number, timeoutMs: number): Promise<ProbeResult> {
-  return new Promise((resolve) => {
-    const socket = createConnection({ host, port });
-    let settled = false;
-
-    function settle(result: ProbeResult) {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      socket.destroy();
-      resolve(result);
-    }
-
-    const timer = setTimeout(() => settle({ open: false, code: "ETIMEDOUT" }), timeoutMs);
-    socket.on("connect", () => settle({ open: true, code: null }));
-    socket.on("error", (error: unknown) => {
-      settle({ open: false, code: (error as { code?: string } | null)?.code ?? "UNKNOWN" });
-    });
-  });
-}
-
-export function probeTCP(host: string, port: number, timeoutMs: number): Promise<boolean> {
-  return probeTCPDetail(host, port, timeoutMs).then((result) => result.open);
 }

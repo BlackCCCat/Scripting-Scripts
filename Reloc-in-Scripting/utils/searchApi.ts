@@ -1,7 +1,7 @@
 import { DEFAULT_GLOBAL_SEARCH_ENDPOINT } from "../constants";
 import type { AppLanguage, Coordinate } from "../types";
 import { deviceWgs84ToMapCoord } from "./coords";
-import { formatText, getStrings, resolveLanguageCode } from "./i18n";
+import { formatText, getStrings, isChineseLanguage } from "./i18n";
 
 export interface PlaceSearchResult {
   name: string;
@@ -77,7 +77,7 @@ export async function searchGlobalPlaces(
   if (!endpoint.startsWith("http")) throw new Error(s.search.invalidGlobalEndpoint);
 
   const { text, translated } = await translateChineseQueryForOSM(trimmed);
-  const langParam = resolveLanguageCode(language);
+  const langParam = isChineseLanguage(language) ? "zh-Hans" : "en";
   const response = await fetch(`${endpoint}?q=${encodeURIComponent(text)}&lang=${langParam}`, {
     method: "GET",
     timeout: 12,
@@ -115,7 +115,8 @@ export async function reverseGeocodePlace(
   mapLongitude: number,
   options?: { customEndpoint?: string; wgs84Coordinate?: Coordinate; language?: AppLanguage },
 ): Promise<{ name: string; address: string }> {
-  const localeTag = resolveLanguageCode(options?.language);
+  const chinese = isChineseLanguage(options?.language);
+  const localeTag = chinese ? "zh-Hans" : "en";
   try {
     const placemarks = await Location.reverseGeocode({
       latitude: mapLatitude,

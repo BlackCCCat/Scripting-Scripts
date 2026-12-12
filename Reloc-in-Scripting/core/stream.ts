@@ -44,7 +44,7 @@ export class BufferedReader {
   private pendingRead: Promise<Uint8Array | null> | null = null;
   private eof = false;
 
-  constructor(private readonly stream: ByteStream) {}
+  constructor(private readonly stream: ByteStream, private readonly limitReadAhead = false) {}
 
   get buffered(): number {
     return this.buffer.length;
@@ -56,18 +56,18 @@ export class BufferedReader {
     return out;
   }
 
-  private ensureReadPromise(): Promise<Uint8Array | null> {
+  private ensureReadPromise(maximum: number): Promise<Uint8Array | null> {
     if (!this.pendingRead) {
-      this.pendingRead = this.stream.read(MAX_CHUNK).finally(() => {
+      this.pendingRead = this.stream.read(maximum).finally(() => {
         this.pendingRead = null;
       });
     }
     return this.pendingRead;
   }
 
-  private async fillStatus(timeoutMs?: number): Promise<"ok" | "eof" | "timeout"> {
+  private async fillStatus(timeoutMs?: number, maximum = MAX_CHUNK): Promise<"ok" | "eof" | "timeout"> {
     if (this.eof) return "eof";
-    const readPromise = this.ensureReadPromise();
+    const readPromise = this.ensureReadPromise(maximum);
     let chunk: Uint8Array | null;
     if (timeoutMs !== undefined) {
       const raced = await awaitWithTimeout(readPromise, timeoutMs);
@@ -102,7 +102,8 @@ export class BufferedReader {
       if (deadline !== undefined && Date.now() >= deadline) {
         return null;
       }
-      const status = await this.fillStatus(remaining);
+      const maximum = this.limitReadAhead ? Math.min(MAX_CHUNK, count - this.buffer.length) : MAX_CHUNK;
+      const status = await this.fillStatus(remaining, maximum);
       if (status === "timeout") return null;
       if (status === "eof") throw new StreamClosedError();
     }

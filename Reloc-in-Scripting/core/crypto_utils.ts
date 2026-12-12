@@ -20,28 +20,6 @@ export async function hkdfSha512(
   return new Uint8Array(bits);
 }
 
-export interface X25519KeyPair {
-  privateKey: CryptoKey;
-  publicKey: Uint8Array;
-}
-
-export async function generateX25519(): Promise<X25519KeyPair> {
-  const pair = await crypto.subtle.generateKey("X25519", false, ["deriveBits"]);
-  const publicKey = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
-  return { privateKey: pair.privateKey, publicKey };
-}
-
-export async function x25519SharedSecret(
-  privateKey: CryptoKey,
-  peerPublicKey: Uint8Array,
-): Promise<Uint8Array> {
-  const peer = await crypto.subtle.importKey("raw", toArrayBuffer(peerPublicKey), "X25519", false, []);
-  const bits = await crypto.subtle.deriveBits({ name: "X25519", public: peer } as any, privateKey, 256);
-  const secret = new Uint8Array(bits);
-  if (secret.every((b) => b === 0)) throw new Error("X25519 协商得到全零密钥");
-  return secret;
-}
-
 export async function ed25519Sign(seed: Uint8Array, message: Uint8Array): Promise<Uint8Array> {
   if (seed.length !== 32) throw new Error(`Ed25519 私钥种子应为 32 字节，实际 ${seed.length}`);
   const key = await crypto.subtle.importKey(

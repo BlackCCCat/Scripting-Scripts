@@ -5,7 +5,6 @@ import type {
   MapDisplayStyle,
   SessionSnapshot,
   TargetLocation,
-  TunnelSource,
 } from "./types";
 
 export const DEFAULT_HOST = "10.7.0.1";
@@ -95,11 +94,7 @@ export const STORAGE_KEYS = {
   interrupted: "reloc_interrupted_v1",
   lastLocation: "reloc_last_location_v1",
   sessionID: "reloc_session_id_v1",
-  pairingCacheTarget: "reloc_pairing_target_v1",
   changelogHash: "reloc_changelog_hash_v1",
-  savedRoutes: "reloc_saved_routes_v1",
-  routePrefs: "reloc_route_prefs_v1",
-  language: "reloc_language_v1",
 } as const;
 
 export const KEYCHAIN_KEYS = {
@@ -123,19 +118,6 @@ export const DURATION_OPTIONS: { value: number; label: string }[] = [
   { value: 1800, label: "1800 秒" },
 ];
 
-export const TUNNEL_SOURCE_OPTIONS: { id: TunnelSource; label: string; detail: string }[] = [
-  {
-    id: "proxyApp",
-    label: "外部代理回环 (10.7.0.1)",
-    detail: "由 Surge / Loon / Egern / ClashMi 等提供本地回环映射，与原版 Reloc 一致。",
-  },
-  {
-    id: "builtIn",
-    label: "Scripting 内置本机隧道",
-    detail: "内置完整 Remote Pairing + RSD 隧道建连，无需依赖外部 Loopback 脚本（会使用系统本地 VPN 名额）。",
-  },
-];
-
 export function isInsideChina(lng: number, lat: number): boolean {
   return lng >= 72.004 && lng <= 137.8347 && lat >= 0.8293 && lat <= 55.8271;
 }
@@ -145,7 +127,7 @@ export const UPSTREAM_INFO = {
   author: "Reukix",
   repoUrl: "https://github.com/Reukix/Reloc",
   license: "AGPL-3.0-only",
-  baseTag: "v1.0.7",
-  baseCommit: "0c96a84209c8ab3b3b62ea28e77676d5539c9dd0",
-  baseCommitShort: "0c96a84",
+  baseTag: "v1.0.3",
+  baseCommit: "4c82a1719100840e84411a34a89870b97d8cf291",
+  baseCommitShort: "4c82a17",
 } as const;
