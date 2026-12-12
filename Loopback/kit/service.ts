@@ -114,10 +114,7 @@ export async function serveLoopback(message: ScriptSession.Value, request: Scrip
       return { ...status(), opened: previous !== session };
     }
     if (command === "listServices") {
-      if (message.refresh === true) {
-        if (session.backend === "native") await session.refreshServices();
-        else await session.benchmark();
-      }
+      if (message.refresh === true) await session.refreshServices();
       if (deviceHub.current !== session) throw new Error("Tunnel session expired");
       return { ...status(), services: Object.fromEntries(session.services) };
     }

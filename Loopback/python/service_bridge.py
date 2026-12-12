@@ -31,14 +31,17 @@ class ServiceBridge:
     def __init__(self):
         self.tasks = set()
 
-    async def open(self, create_socket, address, plist_auth=False):
+    async def open(self, create_socket, address, plist_auth=False, *, metrics=None):
         if len(self.tasks) >= 4:
             raise RuntimeError("All four service connections are in use")
         inner = create_socket()
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
             try:
+                started = asyncio.get_running_loop().time()
                 await asyncio.wait_for(inner.connect(address), 12)
+                if metrics is not None:
+                    metrics["connectMs"] = (asyncio.get_running_loop().time() - started) * 1000
             except TimeoutError as exc:
                 raise TimeoutError("RSD service connection timed out") from exc
             listener.bind(("127.0.0.1", 0))
@@ -46,7 +49,7 @@ class ServiceBridge:
             listener.setblocking(False)
             token = secrets.token_hex(32)
             port = listener.getsockname()[1]
-            task = asyncio.create_task(self.serve(listener, inner, token.encode("ascii"), plist_auth))
+            task = asyncio.create_task(self.serve(listener, inner, token.encode("ascii"), plist_auth, metrics))
             self.tasks.add(task)
             task.add_done_callback(self.tasks.discard)
             await asyncio.sleep(0)
@@ -56,7 +59,7 @@ class ServiceBridge:
             inner.close()
             raise
 
-    async def serve(self, listener, inner, token, plist_auth):
+    async def serve(self, listener, inner, token, plist_auth, metrics):
         writer = None
         try:
             # An expired or abandoned ScriptSession call must release its device socket.
@@ -77,7 +80,7 @@ class ServiceBridge:
                     writer.close()
                     writer = None
             listener.close()
-            await forward_stream(inner, reader, writer)
+            await forward_stream(inner, reader, writer, metrics=metrics)
         except (EOFError, TimeoutError, ConnectionError, OSError):
             pass
         finally:

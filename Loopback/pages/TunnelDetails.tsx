@@ -1,7 +1,8 @@
 import { Button, List, NavigationLink, Section, Text, VStack } from "scripting";
-import { benchmark, snapshot } from "../kit/python";
+import { benchmark, benchmarkUpload } from "../kit/python";
 import { deviceHub, type Session } from "../kit/hub";
-import type { Tunnel } from "../kit/bridge";
+import { AFC } from "../kit/bridge";
+import { debugLog } from "../core/debug";
 import { tx } from "../core/i18n";
 import { Row, Working, useSession } from "./TunnelState";
 
@@ -41,8 +42,36 @@ export function ServiceDirectory({ active }: { active: Session }) {
   );
 }
 
-export function SpeedTest({ active }: { active: Tunnel }) {
-  const { measurement, busy } = snapshot();
+// Resolve the live handle at tap time. A rendered row can hold a different
+// object for the same session, or an old action after a reconnect.
+function startTest(kind: "benchmark" | "upload", sessionId: string) {
+  const tunnel = deviceHub.current;
+  if (tunnel?.backend !== "python" || tunnel.id !== sessionId) {
+    debugLog(kind, "Ignored a tap from an expired session");
+    return;
+  }
+  if (deviceHub.busy) {
+    debugLog(kind, "Connection is changing");
+    return;
+  }
+  if (kind === "benchmark") void benchmark(tunnel);
+  else void benchmarkUpload(tunnel);
+}
+
+function testError(error: string, upload: boolean) {
+  if (error.includes("Connection refused") || error.includes("Received RST packet")) {
+    return tx("设备拒绝了服务连接。请断开隧道，重新连接后再试。", "The device refused the service connection. Disconnect and reconnect the tunnel before retrying.");
+  }
+  if (error === "Service check-in timed out") return tx("连接或服务握手超时。", "Connection or service check-in timed out.");
+  if (error === "No supported check-in service") return tx("当前设备没有可用于测速的服务。", "No supported service is available for this test.");
+  if (error === "timeout") return tx("上传测速超时。", "Upload test timed out.");
+  return (upload ? tx("上传测速失败", "Upload test failed") : tx("测速失败", "Speed test failed")) + " · " + error;
+}
+
+export function SpeedTest() {
+  const { active, measurement, busy } = useSession();
+  if (active?.backend !== "python") return null;
+  const sessionId = active.id;
   const measuring = measurement?.status === "running";
   const sample = measurement?.status === "complete" ? measurement.sample : undefined;
   return (
@@ -51,30 +80,26 @@ export function SpeedTest({ active }: { active: Tunnel }) {
       footer={
         <Text>
           {tx(
-            "在当前隧道内新建 TCP 连接并读取一次服务表。有效速率按收到的字节和本次请求耗时计算，小响应也包含等待时间。",
-            "Opens a new TCP connection in this tunnel and reads the RSD directory once. The receive rate includes time spent waiting for this small response.",
+            "使用已发现的服务测量 TCP 建连和服务握手耗时，不刷新服务表。接收速率仅反映这次小响应。",
+            "Measures TCP connection and check-in with an advertised service without refreshing the directory. The rate covers only this small response.",
           )}
         </Text>
       }
     >
       <Button
         title={tx("开始测速", "Run Speed Test")}
-        disabled={busy || deviceHub.busy}
+        disabled={busy}
         systemImage="speedometer"
-        action={() => {
-          if (deviceHub.current === active && !deviceHub.busy) void benchmark(active);
-        }}
+        action={() => startTest("benchmark", sessionId)}
       />
-      {measuring ? <Working note={tx("正在读取 RSD 服务表…", "Reading the RSD directory…")} /> : null}
+      {measuring ? <Working note={tx("正在连接并验证服务…", "Checking in with the service…")} /> : null}
       {measurement?.status === "failed" ? (
         <Text foregroundStyle="systemRed">
-          {measurement.error === "RSD benchmark timed out"
-            ? tx("测速超时：20 秒内未完成 RSD 握手。", "Speed test timed out: the RSD handshake did not finish within 20 seconds.")
-            : tx("测速失败：", "Speed test failed: ") + measurement.error}
+          {testError(measurement.error, false)}
         </Text>
       ) : null}
       {sample ? <Row label={tx("TCP 建连", "TCP Connect")} value={sample.connectMs.toFixed(1) + " ms"} /> : null}
-      {sample ? <Row label={tx("RSD 读取", "RSD Read")} value={sample.exchangeMs.toFixed(1) + " ms"} /> : null}
+      {sample ? <Row label={tx("服务握手", "Service Check-in")} value={sample.exchangeMs.toFixed(1) + " ms"} /> : null}
       {sample ? <Row label={tx("接收数据", "Received")} value={sample.bytes + " B"} /> : null}
       {sample ? (
         <Row
@@ -82,6 +107,55 @@ export function SpeedTest({ active }: { active: Tunnel }) {
           value={(sample.bytes / 1024 / (sample.exchangeMs / 1000)).toFixed(1) + " KiB/s"}
         />
       ) : null}
+    </Section>
+  );
+}
+
+export function UploadSpeedTest() {
+  const { active, upload, busy } = useSession();
+  if (active?.backend !== "python") return null;
+  const sessionId = active.id;
+  const sample = upload?.sample;
+  const available = active.services.has(AFC);
+  const mib = 1024 * 1024;
+  const speed = sample?.seconds ? (sample.sent / mib / sample.seconds).toFixed(2) + " MiB/s" : "";
+  return (
+    <Section
+      header={<Text>{tx("上传测速", "Upload Test")}</Text>}
+      footer={<Text>{available
+        ? tx("通过 AFC 写入 32 MiB 临时文件，测试后自动删除。为减少干扰，请避开安装或传输任务。",
+             "Writes a 32 MiB temporary file over AFC and removes it after testing. Run while other transfers are idle.")
+        : tx("当前设备未提供 AFC 服务。", "AFC is unavailable on this device.")}</Text>}
+    >
+      <Button
+        title={tx("测试上传速度", "Test Upload Speed")}
+        systemImage="arrow.up.circle"
+        disabled={!available || busy}
+        action={() => startTest("upload", sessionId)}
+      />
+      {upload?.running ? (
+        <Working note={!sample?.sent ? tx("正在准备上传…", "Preparing upload…")
+          : sample.sent === sample.total ? tx("正在清理临时文件…", "Removing the temporary file…")
+          : tx("已写入 ", "Written ") + sample.sent / mib + " / " + sample.total / mib + " MiB"} />
+      ) : null}
+      {upload?.error ? (
+        <Text foregroundStyle="systemRed">{testError(upload.error, true)}</Text>
+      ) : null}
+      {sample?.remaining ? (
+        <Text foregroundStyle="systemRed">{tx("未能确认临时文件已删除", "Could not confirm file removal") + "\n" + sample.remaining}</Text>
+      ) : null}
+      {sample && speed && !upload?.error ? (
+        <Row label={tx("平均上传速度", "Average Upload")} value={speed} />
+      ) : null}
+      {sample?.done && !upload?.error ? (
+        <Row label={tx("单块峰值", "Peak per Block")} value={sample.peak.toFixed(2) + " MiB/s"} />
+      ) : null}
+      {sample?.done && !upload?.error ? (
+        <Row label={tx("写入耗时", "Write Time")} value={sample.sent / mib + " MiB · " + sample.seconds.toFixed(2) + " s"} />
+      ) : null}
+      {sample?.sndMss ? <Row label={tx("MTU / 发送 MSS", "MTU / Send MSS")} value={sample.mtu + " / " + sample.sndMss + " B"} /> : null}
+      {sample?.window != null ? <Row label={tx("发送窗口", "Send Window")} value={sample.window + " B"} /> : null}
+      {sample?.readSize ? <Row label={tx("转发块上限", "Read Limit")} value={sample.readSize / 1024 + " KiB"} /> : null}
     </Section>
   );
 }

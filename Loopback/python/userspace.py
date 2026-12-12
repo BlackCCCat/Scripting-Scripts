@@ -5,8 +5,8 @@ import ipaddress
 import json
 from diagnostics import battery
 from service_bridge import ServiceBridge
+from upload_test import UploadTest, probe_service
 from tunnel_stream import first_finished, forward_stream
-import time
 import socket
 from contextlib import asynccontextmanager, suppress
 
@@ -114,19 +114,14 @@ async def run_rsd(reader, writer, response, params, report):
             report["stage"] = "隧道内 TCP"
             inner = stack_socket(AF_INET6, SOCK_STREAM)
             try:
-                start = time.perf_counter()
                 await asyncio.wait_for(inner.connect((server, report["serverRSDPort"])), 12)
-                connect_ms = (time.perf_counter() - start) * 1000
                 report["stage"] = "本机字节流"
                 local, output = await asyncio.open_connection("127.0.0.1", int(params["bridgePort"]))
                 try:
                     output.write(params["token"].encode("ascii") + role)
                     await output.drain()
                     report["stage"] = "RemoteXPC"
-                    started = time.perf_counter()
-                    received = await forward_stream(inner, local, output)
-                    return {"bytes": received, "connectMs": connect_ms,
-                            "exchangeMs": (time.perf_counter() - started) * 1000}
+                    await forward_stream(inner, local, output)
                 finally:
                     output.close()
                     with suppress(OSError):
@@ -139,6 +134,7 @@ async def run_rsd(reader, writer, response, params, report):
             report["stage"] = "会话控制"
             local, output = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", int(params["bridgePort"])), 5)
             channels = ServiceBridge()
+            upload = UploadTest()
 
             async def reply(obj):
                 data = json.dumps(obj).encode()
@@ -155,14 +151,31 @@ async def run_rsd(reader, writer, response, params, report):
                     if not 0 < size <= 1024:
                         raise ValueError("控制帧长度无效")
                     command = json.loads(await local.readexactly(size))
-                    if command.get("op") == "benchmark":
+                    if command.get("op") == "checkin":
                         try:
-                            sample = await asyncio.wait_for(exchange(b"B"), 36)
-                            await reply(sample)
+                            result = await probe_service(channels, lambda: stack_socket(AF_INET6, SOCK_STREAM),
+                                                         (server, command["port"]))
+                        except TimeoutError:
+                            result = {"error": "Service check-in timed out"}
+                        except Exception as exc:
+                            result = {"error": f"{type(exc).__name__}: {exc}"}
+                        await reply(result)
+                        continue
+                    if command.get("op") == "refresh":
+                        try:
+                            await asyncio.wait_for(exchange(b"B"), 36)
+                            await reply({})
                         except Exception as exc:
                             await reply({"error": f"{type(exc).__name__}: {exc}"})
                         finally:
                             report["stage"] = "会话控制"
+                        continue
+                    if command.get("op") == "uploadStart":
+                        await reply(upload.start(channels, lambda: stack_socket(AF_INET6, SOCK_STREAM),
+                                                 (server, command["port"]), client["mtu"]))
+                        continue
+                    if command.get("op") == "uploadStatus":
+                        await reply(upload.progress)
                         continue
                     if command.get("op") == "service":
                         try:
@@ -183,6 +196,7 @@ async def run_rsd(reader, writer, response, params, report):
                     finally:
                         inner.close()
             finally:
+                await upload.close()
                 await channels.close()
                 output.close()
                 with suppress(OSError):

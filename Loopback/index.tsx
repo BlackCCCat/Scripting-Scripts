@@ -32,7 +32,7 @@ import { PairingPage as ProbePairingPage } from "./pages/probe/PairingPage";
 import { connectionLocked, Row, Working, useSession } from "./pages/TunnelState";
 import { PythonPackageSheet } from "./pages/PythonPackages";
 import { checkPython, readyCount, snapshot } from "./kit/python";
-import { ScriptCommands, ServiceDirectory, SpeedTest } from "./pages/TunnelDetails";
+import { ScriptCommands, ServiceDirectory, SpeedTest, UploadSpeedTest } from "./pages/TunnelDetails";
 import { homeToolbar, LanguageSection, BackendPicker } from "./pages/HomeControls";
 import { isServiceInvocation, PageCoordinator } from "./kit/presentation";
 
@@ -234,7 +234,8 @@ export function App({ pairingOnly = false }: { pairingOnly?: boolean } = {}) {
         </Section>
 
         {active && !working ? <ServiceDirectory active={active} /> : null}
-        {!working && active?.backend === "python" ? <SpeedTest active={active} /> : null}
+        {!working && active?.backend === "python" ? <SpeedTest /> : null}
+        {!working && active?.backend === "python" ? <UploadSpeedTest /> : null}
         <ScriptCommands />
         <LanguageSection refresh={refresh} />
       </List>

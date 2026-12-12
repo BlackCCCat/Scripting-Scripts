@@ -2,13 +2,19 @@ import { createServer, type Socket } from "node:net"
 import { equalBytes } from "../core/srp"
 import { concat, fromUtf8, utf8 } from "../core/bytes"
 import { rsdHandshake } from "./rsd"
-import { BufferedReader, type ByteStream, withTimeout } from "../core/stream"
+import { BufferedReader, type ByteStream, delay, withTimeout } from "../core/stream"
 import { wrapSocket } from "../core/tcp"
 
 const DIAGNOSTICS = "com.apple.mobile.diagnostics_relay.shim.remote"
 export type TunnelInfo = { serverAddress: string; serverRSDPort: number; tls: string; cipher: string }
 export type BatteryResult = { checkin: boolean; status: string; fields: number }
-export type Sample = { bytes: number; connectMs: number; exchangeMs: number; services: number }
+export const AFC = "com.apple.afc.shim.remote"
+export type UploadSample = {
+  sent: number; total: number; seconds: number; peak: number; done: boolean
+  mtu: number; sndMss?: number; rcvMss?: number; window?: number; readSize?: number; peakQueued?: number
+  failure?: string; remaining?: string
+}
+export type Sample = { bytes: number; connectMs: number; exchangeMs: number; service: string }
 export type Tunnel = {
   backend: "python"
   services: Map<string, number>
@@ -16,7 +22,9 @@ export type Tunnel = {
   id: string
   finished: Promise<void>
   openChannel(name: string, plistAuth?: boolean): Promise<{ port: number; token: string }>
+  refreshServices(): Promise<void>
   benchmark(): Promise<Sample>
+  uploadTest(progress: (sample: UploadSample) => void): Promise<UploadSample>
   battery(): Promise<BatteryResult>
   close(): Promise<void>
 }
@@ -33,7 +41,7 @@ export async function openTunnel(run: (port: number, token: string) => Promise<u
   const expected = utf8(token)
   const peers = new Set<Socket>()
   let services: Map<string, number> | undefined
-  let measurement: { services?: number; error?: unknown } | undefined
+  let refreshing: { services?: number; error?: unknown } | undefined
   let control: ByteStream | undefined
   let resolveReady!: (value: { reader: BufferedReader; info: TunnelInfo }) => void
   let rejectReady!: (error: unknown) => void
@@ -55,11 +63,11 @@ export async function openTunnel(run: (port: number, token: string) => Promise<u
       if (role === "R" && !services) {
         services = (await withTimeout(rsdHandshake({ ...stream, read: () => reader.readSome() }),
           20000, "等待 RemoteXPC 服务列表超时")).services
-      } else if (role === "B" && control && measurement) {
-        const current = measurement
+      } else if (role === "B" && control && refreshing) {
+        const current = refreshing
         try {
           const result = await withTimeout(rsdHandshake({ ...stream, read: () => reader.readSome() }),
-            20000, "RSD benchmark timed out")
+            20000, "RSD directory refresh timed out")
           current.services = result.services.size
           services?.clear()
           for (const [name, port] of result.services) services?.set(name, port)
@@ -134,17 +142,39 @@ export async function openTunnel(run: (port: number, token: string) => Promise<u
         if (!port) throw new Error("当前设备未提供此 RSD 服务")
         return request<{ port: number; token: string }>({ op: "service", port, plistAuth }, 18000)
       },
+      async uploadTest(progress) {
+        const port = services?.get(AFC)
+        if (!port) throw new Error("AFC unavailable")
+        // A long upload must not hold the shared service control queue.
+        let sample = await request<UploadSample>({ op: "uploadStart", port }, 5000)
+        while (sample.done === false) {
+          progress(sample)
+          await delay(300)
+          sample = await request<UploadSample>({ op: "uploadStatus" }, 5000)
+        }
+        if (!sample.done || (!sample.failure && (sample.sent !== sample.total || !(sample.seconds > 0)))) {
+          throw new Error("Incomplete upload test")
+        }
+        return sample
+      },
       async benchmark() {
-        if (measurement) throw new Error("RSD directory refresh already running")
+        const service = services?.has(AFC) ? AFC : DIAGNOSTICS
+        const port = services?.get(service)
+        if (!port) throw new Error("No supported check-in service")
+        const result = await request<Omit<Sample, "service">>({ op: "checkin", port }, 18000)
+        if (!Number.isSafeInteger(result.bytes) || result.bytes <= 0 ||
+            !(result.exchangeMs > 0) || !(result.connectMs >= 0)) throw new Error("Incomplete check-in sample")
+        return { ...result, service }
+      },
+      async refreshServices() {
+        if (refreshing) throw new Error("RSD directory refresh already running")
         const current: { services?: number; error?: unknown } = {}
-        measurement = current
+        refreshing = current
         try {
-          const result = await request<Omit<Sample, "services">>({ op: "benchmark" }, 40000)
+          await request({ op: "refresh" }, 40000)
           if (current.error) throw current.error
-          if (!current.services || !Number.isSafeInteger(result.bytes) || result.bytes <= 0 ||
-              !(result.exchangeMs > 0) || !(result.connectMs >= 0)) throw new Error("Incomplete RSD benchmark")
-          return { ...result, services: current.services }
-        } finally { measurement = undefined }
+          if (!current.services) throw new Error("Incomplete RSD directory refresh")
+        } finally { refreshing = undefined }
       },
       info, services, finished, id: crypto.randomUUID(),
       async battery() {

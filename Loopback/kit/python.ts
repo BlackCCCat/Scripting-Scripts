@@ -1,5 +1,5 @@
 import { Script } from "scripting"
-import { openTunnel, type Tunnel, type Sample } from "./bridge"
+import { openTunnel, type Tunnel, type Sample, type UploadSample } from "./bridge"
 import { toBase64 } from "../core/bytes"
 import { tx } from "../core/i18n"
 import { debugLog } from "../core/debug"
@@ -14,6 +14,8 @@ export type Preflight = { ok: boolean; stage: string; python?: string; openssl?:
 let preflight: Preflight | undefined
 type Measurement = { status: "running" } | { status: "failed"; error: string } | { status: "complete"; sample: Sample }
 let measurement: Measurement | undefined
+type UploadState = { running: boolean; sample?: UploadSample; error?: string }
+let upload: UploadState | undefined
 function packageCache() {
   return (FileManager.applicationSupportDirectory || FileManager.documentsDirectory) + "/Loopback/python-wheels"
 }
@@ -43,7 +45,7 @@ export function update(zh: string, en = zh) {
 export function subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn) } }
 export function snapshot() {
   const preparing = !!checking
-  return { note: tx(...note), busy: busy || preparing || measurement?.status === "running", preparing, failed, preflight, measurement }
+  return { note: tx(...note), busy: busy || preparing || measurement?.status === "running" || !!upload?.running, preparing, failed, preflight, measurement, upload }
 }
 
 export function readyCount(report?: Preflight) {
@@ -156,12 +158,14 @@ export async function startPython(host: string, port: number, key: Uint8Array) {
     mode: "probe", host, port: String(port), psk: toBase64(key), bridgePort: String(bridgePort), token,
   }))
   measurement = undefined
+  upload = undefined
   update(`已读取 ${tunnel.services.size} 项服务`, `Read ${tunnel.services.size} RSD services`)
   return tunnel
 }
 
 export function ended(error?: unknown) {
   measurement = undefined
+  upload = undefined
   failed = !!error
   if (error) update(String(error), "Tunnel connection lost")
   else update("连接已结束", "Connection ended")
@@ -174,11 +178,11 @@ export function benchmark(tunnel: Tunnel) {
   refresh()
   return enqueue(async () => {
     try {
-      debugLog("benchmark", "Reading the RSD directory")
+      debugLog("benchmark", "Measuring TCP connect and service check-in")
       const sample = await tunnel.benchmark()
       if (measurement !== running) return
       measurement = { status: "complete", sample }
-      debugLog("benchmark", "Measurement complete")
+      debugLog("benchmark", sample)
     } catch (error) {
       if (measurement !== running) return
       const detail = error instanceof Error ? error.message : String(error)
@@ -188,3 +192,30 @@ export function benchmark(tunnel: Tunnel) {
   })
 }
 
+export async function benchmarkUpload(tunnel: Tunnel) {
+  if (snapshot().busy) return
+  const current: UploadState = { running: true }
+  upload = current
+  debugLog("upload", "Starting an AFC upload test")
+  refresh()
+  try {
+    const result = await tunnel.uploadTest(sample => {
+      if (upload !== current) return
+      current.sample = sample
+      refresh()
+    })
+    if (upload !== current) return
+    current.sample = result
+    current.error = result.failure
+    debugLog("upload", result)
+  } catch (error) {
+    if (upload !== current) return
+    current.error = error instanceof Error ? error.message : String(error)
+    debugLog("upload", current.error)
+  } finally {
+    if (upload === current) {
+      current.running = false
+      refresh()
+    }
+  }
+}

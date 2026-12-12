@@ -9,7 +9,7 @@
   "description" : "Share device services through native RSD or Python CDTunnel with a single pairing.",
   "entry" : "index.tsx",
   "color" : "rgba(10, 132, 255, 1)",
-  "version" : "2.0.0",
+  "version" : "2.0.3",
   "remoteResource" : {
     "url" : "https:\/\/github.com\/BlackCCCat\/Scripting-Scripts\/tree\/main\/Loopback",
     "hash" : "",
