@@ -7,10 +7,7 @@ import type {
   WorkspaceId,
 } from "../types";
 import { createId } from "./id";
-import { buildPdfPagePreview } from "./preview";
 
-/** When per-page count exceeds this threshold, skip preview generation */
-const PREVIEW_THRESHOLD = 30;
 const LAST_IMPORT_DIRECTORY_KEY = "PDFHelper.lastImportDirectory";
 const LAST_FILE_PICKER_WORKSPACE_KEY = "PDFHelper.lastFilePickerWorkspace";
 
@@ -218,11 +215,11 @@ async function askPdfPageRange(
   return { mode: "per-page", startPage: 1, endPage: pageCount };
 }
 
-async function createPdfSourcePerPage(
+function createPdfSourcePerPage(
   path: string,
   startPage: number,
   endPage: number,
-): Promise<{ source: SourceItem | null; notice?: string }> {
+): { source: SourceItem | null; notice?: string } {
   const fileName = Path.basename(path);
   const document = PDFDocument.fromFilePath(path);
   if (!document) {
@@ -236,26 +233,11 @@ async function createPdfSourcePerPage(
   const pages: SourceItem["pages"] = [];
 
   const start0 = startPage - 1;
-  const end0 = Math.min(endPage - 1, document.pageCount - 1);
-  const totalPages = end0 - start0 + 1;
-  const skipPreview = totalPages > PREVIEW_THRESHOLD;
+  const pageCount = document.pageCount;
+  const end0 = Math.min(endPage, pageCount) - 1;
 
+  // Keep import metadata-only. Thumbnails and export resolve the original page on demand.
   for (let idx = start0; idx <= end0; idx += 1) {
-    const page = document.pageAt(idx);
-    if (!page) continue;
-
-    let previewImage: UIImage | null = null;
-    let previewFilePath: string | null = null;
-
-    if (!skipPreview) {
-      try {
-        const preview = await buildPdfPagePreview(page, document);
-        previewImage = preview.previewImage;
-        previewFilePath = preview.previewFilePath;
-      } catch {
-      }
-    }
-
     pages.push({
       id: createId("page"),
       kind: "pdf" as const,
@@ -264,8 +246,6 @@ async function createPdfSourcePerPage(
       selected: false,
       pdfPath: path,
       pageIndex: idx,
-      previewImage,
-      previewFilePath,
     });
   }
 
@@ -274,9 +254,9 @@ async function createPdfSourcePerPage(
   }
 
   const rangeLabel =
-    startPage === 1 && endPage >= document.pageCount
+    startPage === 1 && endPage >= pageCount
       ? ""
-      : `（第 ${startPage}-${Math.min(endPage, document.pageCount)} 页）`;
+      : `（第 ${startPage}-${end0 + 1} 页）`;
 
   return {
     source: {
@@ -289,9 +269,9 @@ async function createPdfSourcePerPage(
   };
 }
 
-async function createPdfSourceWhole(
+function createPdfSourceWhole(
   path: string,
-): Promise<{ source: SourceItem | null; notice?: string }> {
+): { source: SourceItem | null; notice?: string } {
   const fileName = Path.basename(path);
   const document = PDFDocument.fromFilePath(path);
   if (!document) {
@@ -307,19 +287,6 @@ async function createPdfSourceWhole(
 
   const sourceId = createId("source");
 
-  // Whole mode: generate preview for first page only
-  let previewImage: UIImage | null = null;
-  let previewFilePath: string | null = null;
-  const firstPage = document.pageAt(0);
-  if (firstPage) {
-    try {
-      const preview = await buildPdfPagePreview(firstPage, document);
-      previewImage = preview.previewImage;
-      previewFilePath = preview.previewFilePath;
-    } catch {
-    }
-  }
-
   const wholePage: PdfWholeItem = {
     id: createId("page"),
     kind: "pdf-whole",
@@ -328,8 +295,6 @@ async function createPdfSourceWhole(
     selected: false,
     pdfPath: path,
     pageCount: document.pageCount,
-    previewImage,
-    previewFilePath,
   };
 
   return {
@@ -371,7 +336,7 @@ export async function pickSourcesFromFiles(workspaceId: WorkspaceId = "primary")
       const usePerPage = await Dialog.confirm({
         title: `导入 ${pdfPaths.length} 个 PDF 文件`,
         message:
-          "「按页选择」将按页导入供逐页勾选；页数较多时会自动减少缩略图生成以保持流畅。\n「整体导入」将每个文件作为一个整体项目导入。",
+          "「按页选择」可逐页勾选，缩略图随滚动按需加载。\n「整体导入」将每个文件作为一个整体项目导入。",
         confirmLabel: "按页选择",
         cancelLabel: "整体导入",
       });
@@ -425,7 +390,7 @@ export async function pickSourcesFromFiles(workspaceId: WorkspaceId = "primary")
       continue;
     }
 
-    const maybePdf = await createPdfSourceWhole(filePath);
+    const maybePdf = createPdfSourceWhole(filePath);
     if (maybePdf.source) {
       sources.push(maybePdf.source);
     } else {
@@ -438,11 +403,11 @@ export async function pickSourcesFromFiles(workspaceId: WorkspaceId = "primary")
     if (!pdfOptions) continue;
 
     if (pdfOptions.mode === "whole") {
-      const { source, notice } = await createPdfSourceWhole(filePath);
+      const { source, notice } = createPdfSourceWhole(filePath);
       if (source) sources.push(source);
       if (notice) notices.push(notice);
     } else {
-      const { source, notice } = await createPdfSourcePerPage(
+      const { source, notice } = createPdfSourcePerPage(
         filePath,
         pdfOptions.startPage,
         pdfOptions.endPage,
@@ -492,8 +457,8 @@ export async function importFileCandidates(
     }
 
     const result = choice.mode === "whole"
-      ? await createPdfSourceWhole(candidate.path)
-      : await createPdfSourcePerPage(candidate.path, range.start, range.end);
+      ? createPdfSourceWhole(candidate.path)
+      : createPdfSourcePerPage(candidate.path, range.start, range.end);
     if (result.source) {
       sources.push(result.source);
       assignments.push(choice.workspaceId);

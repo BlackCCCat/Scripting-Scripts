@@ -1,5 +1,6 @@
 import {
   Button,
+  Device,
   GeometryReader,
   Group,
   HStack,
@@ -42,6 +43,7 @@ import {
   pickSourcesFromFiles,
 } from "../utils/importer"
 import { buildOutputFileName } from "../utils/id"
+import { retainThumbnailPaths, setThumbnailScrolling } from "../utils/preview"
 import { convertSelectedImagesToPdf, getSelectedPages, mergeSelectedPagesToPdf } from "../utils/pdf_ops"
 import { moveDraggedItem, resolveDraggedItem } from "../utils/workspace_ops"
 
@@ -49,6 +51,7 @@ const DUAL_ENABLED_KEY = "PDFHelper.workspace.dualEnabled"
 const DUAL_RATIO_KEY = "PDFHelper.workspace.dualRatio"
 const DUAL_LAYOUT_KEY = "PDFHelper.workspace.dualLayout"
 const DISPLAY_MODE_KEY = "PDFHelper.workspace.displayMode"
+const supportsScrollPhase = Number.parseInt(Device.systemVersion, 10) >= 18
 
 function isUserCancelled(error: any): boolean {
   const message = String(error?.message ?? error ?? "").toLowerCase()
@@ -292,6 +295,13 @@ function WorkspacePanel(props: {
   onEnterSelectMode?: (workspaceId: WorkspaceId, sourceId: string, pageId: string) => void
   onDropPayload: (payload: PdfHelperDragPayload, targetWorkspaceId: WorkspaceId, target?: { sourceId?: string; pageId?: string }) => void
 }) {
+  const workspaceId = props.workspace.id
+  const resumeThumbnails = () => setThumbnailScrolling(workspaceId, false)
+  useEffect(() => resumeThumbnails, [workspaceId, props.displayMode])
+  const scrollEvents = supportsScrollPhase ? {
+    onScrollPhaseChange: (_old: string, phase: string) => setThumbnailScrolling(workspaceId, phase !== "idle"),
+    onDisappear: resumeThumbnails,
+  } : {}
   const workspaceDrop = buildPdfHelperDropConfig((payload) => {
     props.onDropPayload(payload, props.workspace.id)
   })
@@ -327,6 +337,7 @@ function WorkspacePanel(props: {
       >
         {props.workspace.sources.length > 0 ? (
           <ScrollView
+            {...scrollEvents}
             background="systemGroupedBackground"
             contentMargins={{ edges: "top", insets: 12, placement: "scrollContent" }}
             frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
@@ -372,6 +383,7 @@ function WorkspacePanel(props: {
     >
       {props.workspace.sources.length > 0 ? (
         <ScrollView
+          {...scrollEvents}
           background="systemGroupedBackground"
           contentMargins={{ edges: "top", insets: 12, placement: "scrollContent" }}
           animation={{ animation: Animation.default(), value: orderKey }}
@@ -496,6 +508,12 @@ export function PDFHelperView() {
     () => getImportedPdfFilePaths(visibleWorkspaces.flatMap((workspace) => workspace.sources)),
     [visibleWorkspaces]
   )
+  useEffect(() => {
+    // Hiding the second workspace is not the same as removing its files.
+    retainThumbnailPaths(dualEnabled ? importedPdfFilePaths : [
+      ...importedPdfFilePaths, ...getImportedPdfFilePaths(workspaces[1].sources),
+    ])
+  }, [workspaces, dualEnabled, importedPdfFilePaths])
   const selectedImageCount = useMemo(
     () => visibleStats.reduce((count, stats) => count + stats.selectedImageCount, 0),
     [visibleStats]

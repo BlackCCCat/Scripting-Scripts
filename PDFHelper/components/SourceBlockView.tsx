@@ -1,20 +1,29 @@
 import {
   Button,
   Circle,
+  Device,
   Divider,
+  ForEach,
   Group,
   type GridItem,
   HStack,
   Image,
   LazyVGrid,
+  LazyVStack,
   RoundedRectangle,
   Spacer,
   Text,
   VStack,
   ZStack,
+  useEffect,
+  useObservable,
+  useRef,
   useState,
 } from "scripting"
-import type { PageItem, PdfHelperDragPayload, SourceItem, WorkspaceId } from "../types"
+import type { PageItem, PdfHelperDragPayload, PdfPageItem, PdfWholeItem, SourceItem, WorkspaceId } from "../types"
+import { cachedThumbnail, requestThumbnail } from "../utils/preview"
+
+const supportsVisibility = Number.parseInt(Device.systemVersion, 10) >= 18
 
 const GRID_COLUMNS: GridItem[] = [
   { size: { type: "flexible" }, spacing: 8, alignment: "center" },
@@ -165,34 +174,47 @@ function cardContextMenu(onPreview: () => void, onDelete: () => void, onSelect?:
   }
 }
 
-function PdfPreview(props: { page: PageItem; compact?: boolean }) {
-  if (props.page.kind === "image") return null
+type PdfPreviewProps = { page: PdfPageItem | PdfWholeItem; compact?: boolean }
+
+function PdfPreview(props: PdfPreviewProps) {
+  const path = props.page.pdfPath
+  const index = props.page.kind === "pdf" ? props.page.pageIndex : 0
+  const [file, setFile] = useState(() => cachedThumbnail(path, index))
+  const cancel = useRef<(() => void) | undefined>(undefined)
   const frame = props.compact ? { width: 68, height: 90 } : { width: 36, height: 48 }
+
+  function stop() {
+    cancel.current?.()
+    cancel.current = undefined
+  }
+  function visibilityChanged(visible: boolean) {
+    if (!visible) return stop()
+    if (!file && !cancel.current) cancel.current = requestThumbnail(path, index, setFile)
+  }
+  useEffect(() => stop, [path, index])
+
+  if (file) {
+    return (
+      <Image filePath={file} resizable scaleToFit frame={frame}
+        clipShape={{ type: "rect", cornerRadius: props.compact ? 8 : 6, style: "continuous" }} />
+    )
+  }
+
+  return (
+    <ZStack
+      frame={frame}
+      onScrollVisibilityChange={supportsVisibility ? { threshold: 0.05, onChanged: visibilityChanged } : undefined}
+      onAppear={supportsVisibility ? undefined : () => visibilityChanged(true)}
+      onDisappear={stop}
+    >
+      <PdfPlaceholder {...props} frame={frame} />
+    </ZStack>
+  )
+}
+
+function PdfPlaceholder(props: PdfPreviewProps & { frame: { width: number; height: number } }) {
+  const { frame } = props
   const cornerRadius = props.compact ? 8 : 6
-
-  if (props.page.previewImage) {
-    return (
-      <Image
-        image={props.page.previewImage}
-        resizable
-        scaleToFit
-        frame={frame}
-        clipShape={{ type: "rect", cornerRadius, style: "continuous" } as any}
-      />
-    )
-  }
-  if (props.page.previewFilePath) {
-    return (
-      <Image
-        filePath={props.page.previewFilePath}
-        resizable
-        scaleToFit
-        frame={frame}
-        clipShape={{ type: "rect", cornerRadius, style: "continuous" } as any}
-      />
-    )
-  }
-
   const pageLabel = props.page.kind === "pdf"
     ? `第 ${props.page.pageIndex + 1} 页`
     : `共 ${props.page.pageCount} 页`
@@ -349,7 +371,7 @@ function ListPageContent(props: SourceViewProps & { page: PageItem }) {
       background="rgba(0,0,0,0.0001)"
       contentShape="rect"
     >
-      <PdfPreview page={props.page} />
+      <PdfPreview key={props.page.id} page={props.page} />
       <VStack alignment="leading" spacing={3}>
         <Text lineLimit={1}>{props.page.title}</Text>
         <Text font="footnote" foregroundStyle="secondaryLabel" lineLimit={1}>{props.page.sourceName}</Text>
@@ -414,7 +436,7 @@ function GridPageContent(props: SourceViewProps & { page: PageItem }) {
       ) : (
         <HStack alignment="center" frame={{ maxWidth: "infinity", height: 90, alignment: "center" as any }}>
           <Spacer />
-          <PdfPreview page={props.page} compact />
+          <PdfPreview key={props.page.id} page={props.page} compact />
           <Spacer />
         </HStack>
       )}
@@ -510,23 +532,32 @@ function GridPageCard(props: SourceViewProps & {
   )
 }
 
+function usePageRows(pages: PageItem[]) {
+  const rows = useObservable(pages)
+  useEffect(() => {
+    if (rows.value !== pages) rows.setValue(pages)
+  }, [pages])
+  return rows
+}
+
 export function SourceBlockView(props: SourceViewProps) {
+  const rows = usePageRows(props.source.pages)
   return (
     <VStack spacing={6} frame={{ maxWidth: "infinity", alignment: "leading" }}>
       <SourceHeader {...props} />
-      <VStack
+      <LazyVStack
         spacing={0}
         frame={{ maxWidth: "infinity", alignment: "leading" }}
         background="secondarySystemGroupedBackground"
         clipShape={{ type: "rect", cornerRadius: 12, style: "continuous" } as any}
       >
-        {props.source.pages.map((page, index) => (
+        <ForEach data={rows} builder={(page, index) => (
           <VStack key={page.id} spacing={0} frame={{ maxWidth: "infinity", alignment: "leading" }}>
             {index > 0 ? <Divider padding={{ leading: 56 }} /> : null}
             <ListPageRow {...props} page={page} />
           </VStack>
-        ))}
-      </VStack>
+        )} />
+      </LazyVStack>
     </VStack>
   )
 }
@@ -547,6 +578,7 @@ function SourceGridBlockView(props: SourceViewProps & {
   activeDrag: PdfHelperDragPayload | null
   onDropTargetChanged: (target: SourceDropTarget | null) => void
 }) {
+  const rows = usePageRows(props.source.pages)
   return (
     <VStack spacing={8} frame={{ maxWidth: "infinity", alignment: "leading" }}>
       {props.showHeader ? <SourceHeader {...props} /> : null}
@@ -556,7 +588,7 @@ function SourceGridBlockView(props: SourceViewProps & {
         spacing={8}
         frame={{ maxWidth: "infinity", alignment: "center" }}
       >
-        {props.source.pages.map((page) => (
+        <ForEach data={rows} builder={(page) => (
           <GridPageCard
             key={page.id}
             {...props}
@@ -564,7 +596,7 @@ function SourceGridBlockView(props: SourceViewProps & {
             isHoverTarget={props.hoverTarget?.pageId === page.id && props.activeDrag?.pageId !== page.id}
             onDropTargetChanged={props.onDropTargetChanged}
           />
-        ))}
+        )} />
       </LazyVGrid>
     </VStack>
   )

@@ -27,8 +27,6 @@ export type PdfPageItem = {
   selectedOrder?: number
   pdfPath: string
   pageIndex: number
-  previewImage: UIImage | null
-  previewFilePath: string | null
 }
 
 export type PdfWholeItem = {
@@ -40,8 +38,6 @@ export type PdfWholeItem = {
   selectedOrder?: number
   pdfPath: string
   pageCount: number
-  previewImage: UIImage | null
-  previewFilePath: string | null
 }
 
 export type ImportResult = {
