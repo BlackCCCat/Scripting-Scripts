@@ -1,44 +1,49 @@
 {
-  "contributors": [],
-  "name": "今日油价",
-  "iconImage": null,
-  "localizedNames": {
-    "zh": "",
-    "pt": "",
-    "de": "",
-    "es": "",
-    "ja": "",
-    "en": "",
-    "fr": "",
-    "it": "",
-    "ru": ""
+  "permissions" : null,
+  "localizedNames" : {
+    "it" : "",
+    "ja" : "",
+    "en" : "",
+    "ru" : "",
+    "de" : "",
+    "pt" : "",
+    "es" : "",
+    "fr" : "",
+    "zh" : ""
   },
-  "localizedDescriptions": {
-    "zh": "",
-    "pt": "",
-    "de": "",
-    "es": "",
-    "ja": "",
-    "en": "",
-    "fr": "",
-    "it": "",
-    "ru": ""
+  "version" : "3.0.4",
+  "runInApp" : false,
+  "author" : {
+    "homepage" : "https:\/\/github.com\/BlackCCCat\/Scripting-Scripts",
+    "email" : null,
+    "name" : "BlackCCCat"
   },
-  "icon": "fuelpump.fill",
-  "description": null,
-  "version": "3.0.3",
-  "color": "rgba(235, 141, 0, 1.00)",
-  "runInApp": false,
-  "author": {
-    "name": "BlackCCCat",
-    "email": null,
-    "homepage": "https://github.com/BlackCCCat/Scripting-Scripts"
+  "description" : null,
+  "entry" : "index.tsx",
+  "localizedDescriptions" : {
+    "es" : "",
+    "ru" : "",
+    "ja" : "",
+    "pt" : "",
+    "zh" : "",
+    "it" : "",
+    "fr" : "",
+    "en" : "",
+    "de" : ""
   },
-  "entry": "index.tsx",
-  "intentInputTypes": [],
-  "remoteResource": {
-    "url": "https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Gas-Info",
-    "hash": "",
-    "autoUpdateInterval": 86400
+  "intentInputTypes" : [
+
+  ],
+  "icon" : "fuelpump.fill",
+  "iconImage" : null,
+  "color" : "rgba(235, 141, 0, 1.00)",
+  "contributors" : [
+
+  ],
+  "name" : "今日油价",
+  "remoteResource" : {
+    "url" : "https:\/\/github.com\/BlackCCCat\/Scripting-Scripts\/tree\/main\/Gas-Info",
+    "hash" : "dab833fee912b8b8ec0c21ae1a9ba240",
+    "autoUpdateInterval" : 86400
   }
 }
