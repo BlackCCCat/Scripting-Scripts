@@ -1,0 +1,62 @@
+{
+  "entry" : "index.tsx",
+  "author" : {
+    "name" : "ios151",
+    "homepage" : "https:\/\/github.com\/ios151",
+    "email" : null
+  },
+  "icon" : "location.fill",
+  "permissions" : [
+    "localDevVPN",
+    "location"
+  ],
+  "iconImage" : "https:\/\/raw.githubusercontent.com\/ios151\/-\/main\/wloc-day.png",
+  "color" : "rgba(52, 199, 89,1)",
+  "runInApp" : true,
+  "contributors" : [
+    {
+      "email" : null,
+      "name" : "ios151",
+      "homepage" : "https:\/\/github.com\/ios151"
+    },
+    {
+      "name" : "BlackCCCat",
+      "email" : null,
+      "homepage" : "https:\/\/github.com\/BlackCCCat\/Scripting-Scripts"
+    }
+  ],
+  "version" : "2.8.0",
+  "intentInputTypes" : [
+    "URLs",
+    "Text"
+  ],
+  "remoteResource" : {
+    "hash" : "",
+    "autoUpdateInterval" : 3600,
+    "url" : "https://github.com/BlackCCCat/Scripting-Scripts/tree/main/WLOC"
+  },
+  "localizedNames" : {
+    "de" : "",
+    "ja" : "",
+    "fr" : "",
+    "pt" : "",
+    "it" : "",
+    "es" : "",
+    "en" : "WLOC",
+    "ru" : "",
+    "zh" : "WLOC 虚拟定位"
+  },
+  "name" : "WLOC ",
+  "description" : "通过 Loopback 调用苹果开发者接口模拟本机定位。界面基于 BlackCCCat 的同名脚本",
+  "localizedDescriptions" : {
+    "es" : "",
+    "ru" : "",
+    "en" : "Simulate this device's location using Loopback and Apple's developer interface. UI based on BlackCCCat's script",
+    "it" : "",
+    "zh" : "通过 Loopback 调用苹果开发者接口模拟本机定位。界面基于 BlackCCCat 的同名脚本",
+    "ja" : "",
+    "pt" : "",
+    "fr" : "",
+    "de" : ""
+  }
+}
