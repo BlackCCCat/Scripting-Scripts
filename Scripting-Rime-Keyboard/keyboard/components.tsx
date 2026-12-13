@@ -381,15 +381,10 @@ export function KeyFace(props: {
   );
   const propsRef = useRef(props);
   propsRef.current = props;
-  const gestureMachineRef = useRef<any>(null);
+  const gestureMachineRef = useRef<ReturnType<typeof createTouchIntentMachine> | null>(null);
   const nativeTouchIdRef = useRef<string | null>(null);
   const cancellingNativeTouchRef = useRef(false);
   const touchOwnerRef = useRef<ManualKeyTouchOwner | null>(null);
-  if (touchOwnerRef.current == null) {
-    touchOwnerRef.current = {
-      settle: () => gestureMachineRef.current?.settle?.(),
-    };
-  }
   const immediateDragConsumedRef = useRef(false);
   const touchEndedRef = useRef(true);
   const touchStartedAtRef = useRef<number | undefined>(undefined);
@@ -440,17 +435,200 @@ export function KeyFace(props: {
     visualInset;
   const visualOffsetY = (props.visualOffsetY ?? (touchHeight - height) / 2) +
     visualInset;
-  const hintPadding = visualWidth < 34 ? 5 : 7;
-  const hintSlotWidth = Math.max(8, (visualWidth - hintPadding * 2) / 2);
-  const hintFontSize = Math.max(7, Math.min(10, visualWidth * 0.3));
-  const modeFontSize = Math.max(
-    11,
-    Math.min(16, visualHeight * 0.32),
-  );
-  const modeInset = Math.max(
-    4,
-    Math.min(9, visualHeight * 0.13),
-  );
+  // Keep the same five child slots while press, popup and swipe state change.
+  const legends = useMemo(() => {
+    const hintPadding = visualWidth < 34 ? 5 : 7;
+    const hintSlotWidth = Math.max(8, (visualWidth - hintPadding * 2) / 2);
+    const hintFontSize = Math.max(7, Math.min(10, visualWidth * 0.3));
+    const modeFontSize = Math.max(
+      11,
+      Math.min(16, visualHeight * 0.32),
+    );
+    const modeInset = Math.max(
+      4,
+      Math.min(9, visualHeight * 0.13),
+    );
+    return {
+      top: props.topCenter
+        ? (
+          <Text
+            font="caption2"
+            foregroundStyle={(props.topCenterForeground ??
+              hintFg) as any}
+            frame={{
+              maxWidth: "infinity" as any,
+              maxHeight: "infinity" as any,
+              alignment: "top" as any,
+            }}
+            padding={{ top: 4 }}
+          >
+            {props.topCenter}
+          </Text>
+        )
+        : null,
+      mode: props.modeTopLeft || props.modeBottomRight
+        ? (
+          <Group>
+            <Text
+              font={modeFontSize}
+              fontWeight="regular"
+              foregroundStyle={(props.modeTopLeftActive
+                ? fg
+                : hintFg) as any}
+              frame={{
+                maxWidth: "infinity" as any,
+                maxHeight: "infinity" as any,
+                alignment: "topLeading" as any,
+              }}
+              padding={{ leading: modeInset, top: modeInset }}
+            >
+              {props.modeTopLeft ?? ""}
+            </Text>
+            <Text
+              font={modeFontSize}
+              fontWeight="regular"
+              foregroundStyle={(props.modeTopLeftActive
+                ? hintFg
+                : fg) as any}
+              frame={{
+                maxWidth: "infinity" as any,
+                maxHeight: "infinity" as any,
+                alignment: "bottomTrailing" as any,
+              }}
+              padding={{ trailing: modeInset, bottom: modeInset }}
+            >
+              {props.modeBottomRight ?? ""}
+            </Text>
+          </Group>
+        )
+        : null,
+      hints: props.topLeft || props.topRight || props.topLeftImage ||
+          props.topRightImage
+        ? (
+          <HStack
+            frame={{
+              maxWidth: "infinity" as any,
+              maxHeight: "infinity" as any,
+              alignment: "top" as any,
+            }}
+            padding={{ horizontal: hintPadding, top: 4 }}
+          >
+            {props.topLeftImage
+              ? (
+                <Image
+                  systemName={props.topLeftImage}
+                  imageScale="small"
+                  font={hintFontSize}
+                  frame={{
+                    width: hintSlotWidth,
+                    height: 10,
+                    alignment: "leading" as any,
+                  }}
+                  foregroundStyle={hintFg as any}
+                />
+              )
+              : (
+                <Text
+                  font={hintFontSize}
+                  foregroundStyle={hintFg as any}
+                  lineLimit={1}
+                  minScaleFactor={0.45}
+                  allowsTightening
+                  frame={{
+                    width: hintSlotWidth,
+                    alignment: "leading" as any,
+                  }}
+                >
+                  {props.topLeft ?? ""}
+                </Text>
+              )}
+            <Spacer />
+            {props.topRightImage
+              ? (
+                <Image
+                  systemName={props.topRightImage}
+                  imageScale="small"
+                  font={hintFontSize}
+                  frame={{
+                    width: hintSlotWidth,
+                    height: 10,
+                    alignment: "trailing" as any,
+                  }}
+                  foregroundStyle={hintFg as any}
+                />
+              )
+              : (
+                <Text
+                  font={hintFontSize}
+                  foregroundStyle={hintFg as any}
+                  lineLimit={1}
+                  minScaleFactor={0.45}
+                  allowsTightening
+                  frame={{
+                    width: hintSlotWidth,
+                    alignment: "trailing" as any,
+                  }}
+                >
+                  {props.topRight ?? ""}
+                </Text>
+              )}
+          </HStack>
+        )
+        : null,
+      label: props.image
+        ? (
+          <Image
+            systemName={props.image}
+            imageScale={props.imageScale ?? "large"}
+            foregroundStyle={fg as any}
+          />
+        )
+        : (
+          <Text
+            font={props.labelFontSize ??
+              (props.label && props.label.length > 2 ? 16 : 28)}
+            fontWeight="regular"
+            lineLimit={1}
+            minScaleFactor={0.62}
+            frame={{
+              maxWidth: "infinity" as any,
+              maxHeight: "infinity" as any,
+              alignment: "center" as any,
+            }}
+            padding={{ horizontal: 3 }}
+          >
+            {props.label ?? ""}
+          </Text>
+        ),
+      bottom: props.bottomRight
+        ? (
+          <HStack
+            frame={{
+              maxWidth: "infinity" as any,
+              maxHeight: "infinity" as any,
+              alignment: "bottomTrailing" as any,
+            }}
+            padding={{ trailing: 8, bottom: 5 }}
+          >
+            <Text
+              font={props.bottomRightFontSize ?? "caption"}
+              foregroundStyle={hintFg as any}
+              lineLimit={1}
+            >
+              {props.bottomRight}
+            </Text>
+          </HStack>
+        )
+        : null,
+    };
+  }, [
+    visualWidth, visualHeight, fg, hintFg,
+    props.topCenter, props.topCenterForeground,
+    props.modeTopLeft, props.modeBottomRight, props.modeTopLeftActive,
+    props.topLeft, props.topRight, props.topLeftImage, props.topRightImage,
+    props.image, props.imageScale, props.label, props.labelFontSize,
+    props.bottomRight, props.bottomRightFontSize,
+  ]);
   const showPopup = props.showPopup ?? true;
   const active = pressVisualController ? managedActive : props.active === true;
   const hasSwipePopup = showPopup && active && swipePopup !== null;
@@ -505,12 +683,6 @@ export function KeyFace(props: {
     style: fg as any,
     shape: KEY_VISUAL_SHAPE,
   };
-  const popupVisualBackground =
-    (useNativeVisualStyle
-      ? props.palette.usesCustomColors ? baseBg : "clear"
-      : props.plain
-      ? HIT_TEST_BACKGROUND
-      : { style: baseBg as any, shape: KEY_VISUAL_SHAPE }) as any;
   const keyVisualShadow = useNativeVisualStyle || props.plain
     ? undefined
     : { color: props.palette.shadow as any, radius: 1, y: 1 };
@@ -518,9 +690,10 @@ export function KeyFace(props: {
     props.onSwipeUp || props.onSwipeDown || props.onSwipeLeft ||
     props.onSwipeRight
   );
-  const needsManualGesture = !props.passive &&
-    (hasSwipe || props.onLongPress || props.onTouchStart || props.onTouchEnd ||
-      props.onImmediateDrag);
+  const needsManualGesture = !props.passive && !!(
+    hasSwipe || props.onLongPress || props.onTouchStart || props.onTouchEnd ||
+    props.onImmediateDrag
+  );
 
   function dragIntent(details: any) {
     if (
@@ -542,9 +715,7 @@ export function KeyFace(props: {
   function beginTouch() {
     touchEndedRef.current = false;
     touchStartedAtRef.current = keyboardActionDiagnosticTimestamp();
-    if (nativeTouchIdRef.current == null) {
-      claimManualKeyTouch(touchOwnerRef.current!);
-    }
+    if (touchOwnerRef.current) claimManualKeyTouch(touchOwnerRef.current);
     propsRef.current.onTouchStart?.();
   }
 
@@ -552,7 +723,7 @@ export function KeyFace(props: {
     if (touchEndedRef.current) return;
     touchEndedRef.current = true;
     nativeTouchIdRef.current = null;
-    releaseManualKeyTouch(touchOwnerRef.current!);
+    if (touchOwnerRef.current) releaseManualKeyTouch(touchOwnerRef.current);
     propsRef.current.onTouchEnd?.();
   }
 
@@ -594,7 +765,13 @@ export function KeyFace(props: {
     setSwipePopup(null);
   }
 
-  if (!gestureMachineRef.current) {
+  // Row-owned keys only subscribe to visual state. Their row tracks each touch.
+  if (needsManualGesture && !gestureMachineRef.current) {
+    if (!USE_NATIVE_KEY_TOUCH) {
+      touchOwnerRef.current = {
+        settle: () => gestureMachineRef.current?.settle?.(),
+      };
+    }
     gestureMachineRef.current = createTouchIntentMachine({
       longPressDuration: () => propsRef.current.longPressDuration ?? 360,
       swipeTriggerDistance: () =>
@@ -685,7 +862,7 @@ export function KeyFace(props: {
 
   useEffect(() => {
     return () => {
-      releaseManualKeyTouch(touchOwnerRef.current!);
+      if (touchOwnerRef.current) releaseManualKeyTouch(touchOwnerRef.current);
       cancellingNativeTouchRef.current = true;
       gestureMachineRef.current?.dispose?.();
     };
@@ -839,7 +1016,7 @@ export function KeyFace(props: {
                     keyWidth={visualWidth}
                     keyHeight={visualHeight}
                     width={popupRenderWidth}
-                    background={popupVisualBackground}
+                    background={keyVisualBackground}
                     foreground={popupForeground}
                     fontSize={(popupTitle?.length ?? 0) > 2 ? 25 : 36}
                     edge={popupEdge}
@@ -882,177 +1059,11 @@ export function KeyFace(props: {
               shadow={keyVisualShadow}
               scaleEffect={active && !props.plain ? 0.965 : 1}
             >
-              {props.topCenter
-                ? (
-                  <Text
-                    font="caption2"
-                    foregroundStyle={(props.topCenterForeground ??
-                      hintFg) as any}
-                    frame={{
-                      maxWidth: "infinity" as any,
-                      maxHeight: "infinity" as any,
-                      alignment: "top" as any,
-                    }}
-                    padding={{ top: 4 }}
-                  >
-                    {props.topCenter}
-                  </Text>
-                )
-                : null}
-              {props.modeTopLeft || props.modeBottomRight
-                ? (
-                  <Group>
-                    <Text
-                      font={modeFontSize}
-                      fontWeight="regular"
-                      foregroundStyle={(props.modeTopLeftActive
-                        ? fg
-                        : hintFg) as any}
-                      frame={{
-                        maxWidth: "infinity" as any,
-                        maxHeight: "infinity" as any,
-                        alignment: "topLeading" as any,
-                      }}
-                      padding={{ leading: modeInset, top: modeInset }}
-                    >
-                      {props.modeTopLeft ?? ""}
-                    </Text>
-                    <Text
-                      font={modeFontSize}
-                      fontWeight="regular"
-                      foregroundStyle={(props.modeTopLeftActive
-                        ? hintFg
-                        : fg) as any}
-                      frame={{
-                        maxWidth: "infinity" as any,
-                        maxHeight: "infinity" as any,
-                        alignment: "bottomTrailing" as any,
-                      }}
-                      padding={{ trailing: modeInset, bottom: modeInset }}
-                    >
-                      {props.modeBottomRight ?? ""}
-                    </Text>
-                  </Group>
-                )
-                : null}
-              {props.topLeft || props.topRight || props.topLeftImage ||
-                  props.topRightImage
-                ? (
-                  <HStack
-                    frame={{
-                      maxWidth: "infinity" as any,
-                      maxHeight: "infinity" as any,
-                      alignment: "top" as any,
-                    }}
-                    padding={{ horizontal: hintPadding, top: 4 }}
-                  >
-                    {props.topLeftImage
-                      ? (
-                        <Image
-                          systemName={props.topLeftImage}
-                          imageScale="small"
-                          font={hintFontSize}
-                          frame={{
-                            width: hintSlotWidth,
-                            height: 10,
-                            alignment: "leading" as any,
-                          }}
-                          foregroundStyle={hintFg as any}
-                        />
-                      )
-                      : (
-                        <Text
-                          font={hintFontSize}
-                          foregroundStyle={hintFg as any}
-                          lineLimit={1}
-                          minScaleFactor={0.45}
-                          allowsTightening
-                          frame={{
-                            width: hintSlotWidth,
-                            alignment: "leading" as any,
-                          }}
-                        >
-                          {props.topLeft ?? ""}
-                        </Text>
-                      )}
-                    <Spacer />
-                    {props.topRightImage
-                      ? (
-                        <Image
-                          systemName={props.topRightImage}
-                          imageScale="small"
-                          font={hintFontSize}
-                          frame={{
-                            width: hintSlotWidth,
-                            height: 10,
-                            alignment: "trailing" as any,
-                          }}
-                          foregroundStyle={hintFg as any}
-                        />
-                      )
-                      : (
-                        <Text
-                          font={hintFontSize}
-                          foregroundStyle={hintFg as any}
-                          lineLimit={1}
-                          minScaleFactor={0.45}
-                          allowsTightening
-                          frame={{
-                            width: hintSlotWidth,
-                            alignment: "trailing" as any,
-                          }}
-                        >
-                          {props.topRight ?? ""}
-                        </Text>
-                      )}
-                  </HStack>
-                )
-                : null}
-              {props.image
-                ? (
-                  <Image
-                    systemName={props.image}
-                    imageScale={props.imageScale ?? "large"}
-                    foregroundStyle={fg as any}
-                  />
-                )
-                : (
-                  <Text
-                    font={props.labelFontSize ??
-                      (props.label && props.label.length > 2 ? 16 : 28)}
-                    fontWeight="regular"
-                    lineLimit={1}
-                    minScaleFactor={0.62}
-                    frame={{
-                      maxWidth: "infinity" as any,
-                      maxHeight: "infinity" as any,
-                      alignment: "center" as any,
-                    }}
-                    padding={{ horizontal: 3 }}
-                  >
-                    {props.label ?? ""}
-                  </Text>
-                )}
-              {props.bottomRight
-                ? (
-                  <HStack
-                    frame={{
-                      maxWidth: "infinity" as any,
-                      maxHeight: "infinity" as any,
-                      alignment: "bottomTrailing" as any,
-                    }}
-                    padding={{ trailing: 8, bottom: 5 }}
-                  >
-                    <Text
-                      font={props.bottomRightFontSize ?? "caption"}
-                      foregroundStyle={hintFg as any}
-                      lineLimit={1}
-                    >
-                      {props.bottomRight}
-                    </Text>
-                  </HStack>
-                )
-                : null}
+              {legends.top}
+              {legends.mode}
+              {legends.hints}
+              {legends.label}
+              {legends.bottom}
             </ZStack>
           </ZStack>
         </HStack>

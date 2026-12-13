@@ -518,7 +518,9 @@ function KeyboardContent(props: {
   }
   const pressedReleaseTimersRef = useRef(new Map<string, any>());
   const activeHitTargetRef = useRef(new Map<string, KeyHitTarget>());
-  const rowGestureMachineRef = useRef(new Map<string, any>());
+  const rowGestureMachineRef = useRef(
+    new Map<string, ReturnType<typeof createTouchIntentMachine>>(),
+  );
   const nativeRowTargetsRef = useRef(new Map<string, KeyHitTarget[]>());
   const nativeRowInputsRef = useRef(
     new Map<string, {
@@ -1475,21 +1477,6 @@ function KeyboardContent(props: {
     return dy >= 4 || vy >= 8 || predictedDy >= 8;
   }
 
-  function cancelRowLongPressIfDragging(rowId: string, details: any) {
-    const machine = getRowGestureMachine(rowId);
-    if (machine.getState() !== "pending") {
-      return;
-    }
-    const target = activeHitTargetRef.current.get(rowId);
-    const isSpace = isSpaceCursorKey(target?.id);
-    if (
-      isSpace ? !isVerticalDragIntent(details) : !isLongPressDragIntent(details)
-    ) {
-      return;
-    }
-    machine.update(details);
-  }
-
   function moveHighlightedCandidateBySpaceDrag(steps: number) {
     const s = sessionRef.current;
     const menu = s?.context?.menu;
@@ -1562,53 +1549,51 @@ function KeyboardContent(props: {
     rowId: string,
     details: any,
     targets: KeyHitTarget[],
+    trackedMachine?: ReturnType<typeof createTouchIntentMachine>,
   ) {
-    const machine = getRowGestureMachine(rowId);
-    if (machine.getState() === "longpress_locked") {
-      machine.update(details);
-      return;
-    }
     const activeTarget = activeHitTargetRef.current.get(rowId);
     if (activeTarget) {
+      const machine = trackedMachine ?? getRowGestureMachine(rowId);
+      // update handles both long-press cancellation and locked drag dispatch.
       machine.update(details);
-      if (isSpaceCursorKey(activeTarget.id)) {
+      if (
+        isSpaceCursorKey(activeTarget.id) &&
+        machine.getState() !== "longpress_locked"
+      ) {
         const consumed = rowSpaceDragConsumedRef.current.get(rowId) ?? false;
         if (trackImmediateSpaceDrag(rowId, details, consumed)) {
           rowSpaceDragConsumedRef.current.set(rowId, true);
           machine.cancel();
-          return;
         }
       }
-      cancelRowLongPressIfDragging(rowId, details);
       return;
     }
     const target = hitTargetFromGesture(details, targets);
-    if (target) activeHitTargetRef.current.set(rowId, target);
-    else activeHitTargetRef.current.delete(rowId);
-    if (target) {
-      if (settings.performanceDiagnostics) {
-        performanceDiagnosticsRef.current?.recordTouchStart(target.id);
-        rowDiagnosticTouchStartedAtRef.current.set(
-          rowId,
-          keyboardActionDiagnosticTimestamp(),
-        );
-      }
-      setKeyPressed(target.id, true);
-      playPressFeedback();
-      playConfiguredClick(settings);
-      rowSpaceDragConsumedRef.current.set(rowId, false);
-      spaceCursorDragXRef.current.delete(rowId);
-      machine.start();
-      machine.update(details);
+    if (!target) return;
+    const machine = trackedMachine ?? getRowGestureMachine(rowId);
+    activeHitTargetRef.current.set(rowId, target);
+    if (settings.performanceDiagnostics) {
+      performanceDiagnosticsRef.current?.recordTouchStart(target.id);
+      rowDiagnosticTouchStartedAtRef.current.set(
+        rowId,
+        keyboardActionDiagnosticTimestamp(),
+      );
     }
+    setKeyPressed(target.id, true);
+    playPressFeedback();
+    playConfiguredClick(settings);
+    rowSpaceDragConsumedRef.current.set(rowId, false);
+    spaceCursorDragXRef.current.delete(rowId);
+    machine.start();
+    machine.update(details);
   }
 
   function handleHitRowGestureEnded(
     rowId: string,
     details: any,
     targets: KeyHitTarget[],
+    machine = getRowGestureMachine(rowId),
   ) {
-    const machine = getRowGestureMachine(rowId);
     const target = activeHitTargetRef.current.get(rowId) ??
       hitTargetFromGesture(details, targets);
     if (!target) {
@@ -1647,19 +1632,18 @@ function KeyboardContent(props: {
     const touchKey = `${rowId}:${event.touchId}`;
     const currentTargets = nativeRowTargetsRef.current.get(rowId) ?? [];
     if (event.phase === "began") {
-      if (!hitTargetFromGesture(event, currentTargets)) return;
       handleHitRowGestureChanged(touchKey, event, currentTargets);
       return;
     }
     const machine = rowGestureMachineRef.current.get(touchKey);
     if (!machine) return;
     if (event.phase === "moved") {
-      handleHitRowGestureChanged(touchKey, event, currentTargets);
+      handleHitRowGestureChanged(touchKey, event, currentTargets, machine);
       return;
     }
     try {
       if (event.phase === "ended") {
-        handleHitRowGestureEnded(touchKey, event, currentTargets);
+        handleHitRowGestureEnded(touchKey, event, currentTargets, machine);
       } else {
         machine.cancel({ invokeTouchEnd: true, invokeLongPressEnd: true });
         clearRowTracking(touchKey);
