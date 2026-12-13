@@ -16,6 +16,7 @@ import {
   Script,
   Spacer,
   Text,
+  Toggle,
   VStack,
   useEffect,
   useState,
@@ -66,7 +67,7 @@ const IS_HOME_TAB = Script.env === "home_screen";
 export function App() {
   const dismiss = Navigation.useDismiss();
   const [connected, setConnected] = useState(deviceHub.connected);
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<boolean | null>(null);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
 
@@ -79,7 +80,8 @@ export function App() {
   const [link, setLink] = useState<LinkKind>("unknown");
   useEffect(() => watchLink(setLink), []);
 
-  const connectionLabel = connected ? "已连接" : "未连接";
+  const busy = pending !== null;
+  const connectionLabel = busy ? (pending ? "连接中…" : "断开中…") : (connected ? "已连接" : "未连接");
 
   // 启动时清掉上一轮留下的电池卡片：卡片的生命周期独立于脚本，划掉 App 后会停在
   // 最后一刻。刚启动时不可能有正在进行的实时刷新，在的卡片都是残留。
@@ -97,15 +99,17 @@ export function App() {
     void deviceHub.refresh();
   }), []);
 
-  async function connect() {
-    setBusy(true);
+  async function changeConnection(enabled: boolean) {
+    if (busy || enabled === deviceHub.connected) return;
+    setPending(enabled);
     setError("");
     try {
-      await deviceHub.get(setStatus);
+      if (enabled) await deviceHub.get(setStatus);
+      else await deviceHub.disconnect();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : describeError(failure));
     } finally {
-      setBusy(false);
+      setPending(null);
       setStatus("");
     }
   }
@@ -163,22 +167,21 @@ export function App() {
             </Text>
           }
         >
-          {busy ? (
-            <HStack spacing={10}>
-              <ProgressView />
-              <Text foregroundStyle="secondaryLabel">{status || "连接设备…"}</Text>
-            </HStack>
-          ) : (
-            <HStack>
-              <Text>{connectionLabel}</Text>
-              <Spacer />
-              {connected ? (
-                <Button title="断开" action={() => void deviceHub.disconnect()} />
-              ) : (
-                <Button title="连接" action={() => void connect()} />
-              )}
-            </HStack>
-          )}
+          <Toggle
+            toggleStyle="switch"
+            value={pending ?? connected}
+            disabled={busy}
+            onChanged={enabled => void changeConnection(enabled)}
+          >
+            {busy ? (
+              <HStack spacing={10}>
+                <ProgressView />
+                <Text foregroundStyle="secondaryLabel">{status || connectionLabel}</Text>
+              </HStack>
+            ) : (
+              <Text>连接</Text>
+            )}
+          </Toggle>
           {link === "unknown" ? null : (
             <HStack>
               <Text>网络</Text>
