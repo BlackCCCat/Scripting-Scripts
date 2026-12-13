@@ -1,3 +1,4 @@
+import { saveSpeed } from "./backend"
 import { Script } from "scripting"
 import { openTunnel, type Tunnel, type Sample, type UploadSample } from "./bridge"
 import { toBase64 } from "../core/bytes"
@@ -207,6 +208,9 @@ export async function benchmarkUpload(tunnel: Tunnel) {
     if (upload !== current) return
     current.sample = result
     current.error = result.failure
+    if (result.done && !result.failure && !result.remaining && result.sent === result.total) {
+      saveSpeed(tunnel.engine, result.sent, result.seconds)
+    }
     debugLog("upload", result)
   } catch (error) {
     if (upload !== current) return

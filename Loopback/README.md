@@ -1,6 +1,6 @@
 # Loopback
 
-Loopback is a Scripting script for pairing an iOS device and keeping a native RSD or Python CDTunnel connection ready for other scripts.
+Loopback is a Scripting script for pairing an iOS device and keeping a WASM, Python CDTunnel or native RSD connection ready for other scripts.
 
 The script stores pairing credentials **only in its own Keychain**. It never returns a pairing record, private key, PSK, or pairing file to another script.
 
@@ -49,23 +49,29 @@ The recommended total client timeout is `180000` ms to allow for pairing and tun
 
 ### Build compatibility
 
-**Automatic** is the default. It uses `DeviceServices` first, then legacy `VPN.localDevVPN` methods. Missing native RSD capabilities trigger Python CDTunnel. Select **Native RSD** or **Python · CDTunnel** to override automatic selection. Loopback remembers your selection.
+**Automatic** tries WASM, Python, then native RSD when no measurements exist. It skips unavailable methods. Manual selection persists and never falls back. Automatic retries can only occur during setup, using fresh pairing verification and a new listener. An active transfer is never moved or resubmitted.
 
-Both methods share the VPN source, address and pairing port in **Connection Settings**. Choose **External VPN** for external reflection. Disconnect before changing the method or these settings. After pairing, **Connect and Keep Open** shows the service directory and lets other scripts reuse the tunnel. **Verify Once** releases the test connection when finished. Python mode also offers package checks and a tunnel speed test.
+- **WASM · smoltcp** uses `node:tls` with TLS 1.2 PSK and the smoltcp module embedded in `kit/wasm/stackBytes.ts` for IPv6 TCP. The host needs WebAssembly and PSK callbacks. Use **Verify Once** to check the handshake.
+- **Python · CDTunnel** uses Python OpenSSL and pmd_pytcp.
+- **Native RSD** uses `DeviceServices` or the legacy `VPN.localDevVPN` API. Select this explicitly to mount a developer image.
 
-**Tunnel Speed Test** measures TCP connection and service check-in using the advertised AFC service. If AFC is unavailable, it checks in with the diagnostics service without requesting diagnostics. This test does not repeat the RemoteXPC directory handshake or refresh the shared directory. **Test Upload Speed** is a separate manual test that writes a uniquely named 32 MiB temporary file over one AFC connection. Average and peak rates include acknowledgements for each 1 MiB write. Loopback removes the file after the test and retries cleanup on a fresh connection after an interruption. Run the test while other transfers are idle. It uses one service channel and temporary device storage.
+To compare performance, run **Upload Test** once each in WASM and Python with the same VPN source. Disconnect and return to **Automatic**. It favors the higher average from each engine’s latest complete, cleaned-up upload for the current Scripting version. A single measured method takes precedence. Repeat after changing networks.
+
+All transports share the VPN source, address and pairing port in **Connection Settings**. Choose **External VPN** for external reflection. Disconnect before changing the method or these settings. After pairing, **Connect and Keep Open** shows the service directory and lets other scripts reuse the tunnel. **Verify Once** releases the test connection when finished. Python mode also offers package checks and a tunnel speed test.
+
+In WASM and Python modes, **Tunnel Speed Test** measures TCP connection and service check-in using the advertised AFC service. If AFC is unavailable, it checks in with the diagnostics service without requesting diagnostics. This test does not repeat the RemoteXPC directory handshake or refresh the shared directory. **Test Upload Speed** is a separate manual test that writes a uniquely named 32 MiB temporary file over one AFC connection. Average and peak rates include acknowledgements for each 1 MiB write. Loopback removes the file after the test and retries cleanup on a fresh connection after an interruption. Run the test while other transfers are idle. It uses one service channel and temporary device storage.
 
 The Python bridge uses the negotiated send MSS and observed traffic to select its read limit. On large-MSS connections, 128 KiB of bulk traffic can trigger 64 KiB reads and TCP_NODELAY. Small segments and control requests keep 16 KiB reads. All paths retain queue backpressure.
 
-The home page checks dependencies automatically on first use of Python mode. A sheet opens for missing packages and shows how many are ready. Reopen it under **Status** if you hide it. It closes on success and offers **Retry** on failure. Checks reuse verified legacy cache files and matching local packages. For missing packages, Loopback runs `pip install` through `Shell.run` with pinned versions and SHA-256 hashes, then verifies imports in the tunnel's Python interpreter. Initial installation requires network access and Shell permission. The private installation works offline. Native RSD requires no Python packages.
+The home page checks dependencies automatically on first use of Python mode. A sheet opens for missing packages and shows how many are ready. Reopen it under **Status** if you hide it. It closes on success and offers **Retry** on failure. Checks reuse verified legacy cache files and matching local packages. For missing packages, Loopback runs `pip install` through `Shell.run` with pinned versions and SHA-256 hashes, then verifies imports in the tunnel's Python interpreter. Initial installation requires network access and Shell permission. The private installation works offline. WASM and native RSD require no Python packages.
 
-`status` and `ensureTunnel` report `backend` and an active `sessionId`. Copy `client/loopback.ts` into your script. Pass the result of `openLoopback()` to `attachLoopbackTunnel(state)` for directory lookup and byte streams on both backends. Close the client handle when finished. Python channels end when Loopback exits or releases its session. Image installation and the following `DeviceServices.openRSDSession` example require native RSD.
+`status` and `ensureTunnel` report `engine`, `backend` and an active `sessionId`. Both WASM and Python report `backend: "python"` to preserve the authenticated localhost protocol for existing clients. Copy `client/loopback.ts` into your script. Pass the result of `openLoopback()` to `attachLoopbackTunnel(state)` for directory lookup and byte streams on all transports. Close the client handle when finished. Local channels end when Loopback exits or releases its session. Image installation and the following `DeviceServices.openRSDSession` example require native RSD.
 
 ### Device services and IPA Tool
 
 Copy all three files in `client/` for the device service adapter. Pass the full `ensureTunnel` response to `attachDeviceTunnel(state)`. Close each operation's handle independently. Use `connect` for bytes or Data and `openSession(plist)` with a codec supporting binary output and XML/binary input.
 
-Native RSD uses the host session directly. Python CDTunnel authenticates a local channel once per service. It uses `DeviceServices.connect` and host AFC upload where available. The portable AFC fallback uploads chunks unchanged, without converting LZFSE ZIP entries. Streaming uses separate control and data connections. If the installation result is unknown, check the device before retrying.
+Native RSD uses the host session directly. Each CDTunnel implementation authenticates a local channel once per service. It uses `DeviceServices.connect` and host AFC upload where available. The portable AFC fallback uploads chunks unchanged, without converting LZFSE ZIP entries. Streaming uses separate control and data connections. If the installation result is unknown, check the device before retrying.
 
 Example native client:
 

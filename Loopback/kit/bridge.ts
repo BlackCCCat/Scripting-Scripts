@@ -16,7 +16,9 @@ export type UploadSample = {
 }
 export type Sample = { bytes: number; connectMs: number; exchangeMs: number; service: string }
 export type Tunnel = {
+  // Legacy SDK discriminator for authenticated localhost channels.
   backend: "python"
+  engine: "python" | "wasm"
   services: Map<string, number>
   info: TunnelInfo
   id: string
@@ -136,7 +138,7 @@ export async function openTunnel(run: (port: number, token: string) => Promise<u
     }
 
     return {
-      backend: "python",
+      backend: "python", engine: "python",
       async openChannel(name: string, plistAuth = false) {
         const port = services?.get(name)
         if (!port) throw new Error("当前设备未提供此 RSD 服务")

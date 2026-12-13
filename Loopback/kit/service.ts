@@ -15,10 +15,10 @@ const LOCATION = "com.apple.instruments.dtservicehub";
 function status() {
   const active = deviceHub.current;
   if (!active) return {
-    status: loadPairing() ? "paired" : "not_paired", ready: false, backend: deviceHub.backend,
+    status: loadPairing() ? "paired" : "not_paired", ready: false, backend: deviceHub.backend === "native" ? "native" : "python", engine: deviceHub.backend,
   };
   return {
-    status: "tunnel_open", ready: true, backend: active.backend, sessionId: active.id,
+    status: "tunnel_open", ready: true, backend: active.backend, engine: deviceHub.backend, sessionId: active.id,
     serviceCount: active.services.size, locationAvailable: active.services.has(LOCATION),
     ...(active.backend === "python" ? { plistChannel: true, serverAddress: active.info.serverAddress, rsdPort: active.info.serverRSDPort } : {}),
   };
@@ -131,7 +131,7 @@ export async function serveLoopback(message: ScriptSession.Value, request: Scrip
     const plistAuth = command === "openServiceChannel" && message.auth === "plist";
     const channel = await session.openChannel(name, plistAuth);
     return { status: command === "openLocationChannel" ? "location_channel" : "service_channel",
-      backend: session.backend, sessionId: session.id, ...(plistAuth ? { auth: "plist" } : {}), ...channel };
+      backend: session.backend, engine: deviceHub.backend, sessionId: session.id, ...(plistAuth ? { auth: "plist" } : {}), ...channel };
   } catch (error) {
     if (error instanceof VpnUnsupportedError) return unsupportedReply(command, error.missing);
     return { status: "error", ready: false, message: error instanceof Error ? error.message : describeError(error) };

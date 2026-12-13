@@ -101,7 +101,7 @@ export function SpeedTest() {
       {sample ? <Row label={tx("TCP 建连", "TCP Connect")} value={sample.connectMs.toFixed(1) + " ms"} /> : null}
       {sample ? <Row label={tx("服务握手", "Service Check-in")} value={sample.exchangeMs.toFixed(1) + " ms"} /> : null}
       {sample ? <Row label={tx("接收数据", "Received")} value={sample.bytes + " B"} /> : null}
-      {sample ? (
+      {sample && sample.exchangeMs > 0 ? (
         <Row
           label={tx("有效接收速率", "Effective Receive Rate")}
           value={(sample.bytes / 1024 / (sample.exchangeMs / 1000)).toFixed(1) + " KiB/s"}
@@ -167,8 +167,8 @@ export function ScriptCommands() {
       footer={
         <Text>
           {tx(
-            "两种 RSD 方式共用这些命令。通过 ScriptSession.call 调用 Loopback，配对记录保存在本脚本的钥匙串中。",
-            "Both RSD methods share these commands. Call Loopback via ScriptSession.call. Pairing stays in this script’s Keychain.",
+            "各 RSD 连接方式共用这些命令。通过 ScriptSession.call 调用 Loopback，配对记录保存在本脚本的钥匙串中。",
+            "All RSD methods share these commands. Call Loopback via ScriptSession.call. Pairing stays in this script’s Keychain.",
           )}
         </Text>
       }

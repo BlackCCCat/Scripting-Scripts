@@ -251,7 +251,7 @@ export function DeveloperImagePage() {
             void installImage();
           }}
         />
-        {deviceHub.backend === "python" ? (
+        {deviceHub.backend !== "native" ? (
           <Text foregroundStyle="secondaryLabel">{tx("挂载镜像需要切换到原生 RSD。", "Switch to native RSD to install the image.")}</Text>
         ) : !channel.supported ? (
           <Text font="caption" foregroundStyle="systemOrange">

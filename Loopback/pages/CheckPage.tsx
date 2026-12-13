@@ -36,9 +36,10 @@ import { deviceHub } from "../kit/hub";
 import { checkPython, serial, snapshot } from "../kit/python";
 import { connectionLocked, useSession } from "./TunnelState";
 import { PythonPackages } from "./PythonPackages";
-import { missingBackend } from "../kit/backend";
+import { loadStack } from "../kit/wasm/transport";
+import { backendTitle, missingBackend } from "../kit/backend";
 import { loadConnectionSettings } from "../kit/settings";
-import { vpnSupport } from "../kit/apiSupport";
+import { unsupportedMessage, vpnSupport } from "../kit/apiSupport";
 import { tx } from "../core/i18n";
 
 const STATE_SYMBOL: Record<CheckState, string> = {
@@ -72,7 +73,10 @@ function checkHolder(): Check {
 
 export function CheckPage() {
   const { busy: sessionBusy, active, note, preparing, preflight } = useSession();
-  const python = deviceHub.backend === "python";
+  const backend = deviceHub.backend;
+  const python = backend === "python";
+  const missing = missingBackend(backend);
+  const [wasmError, setWasmError] = useState("");
   const [baseChecks, setChecks] = useState<Check[] | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -87,7 +91,7 @@ export function CheckPage() {
       */
       const permissions: ("fileSystem" | "localDevVPN" | "pythonExecution")[] = ["fileSystem"];
       if (python && !missingBackend("python").length) permissions.push("pythonExecution");
-      if ((!python && vpnSupport().supported) || loadConnectionSettings().source === "builtIn") permissions.push("localDevVPN");
+      if ((backend === "native" && vpnSupport().supported) || loadConnectionSettings().source === "builtIn") permissions.push("localDevVPN");
       let granted: string[] = [];
       try {
         granted = await Script.requestAccess(permissions);
@@ -95,6 +99,14 @@ export function CheckPage() {
         debugLog("check", "requestAccess 失败", describeError(error));
       }
 
+      if (backend === "wasm" && !missing.length) {
+        try {
+          loadStack();
+          setWasmError("");
+        } catch (error) {
+          setWasmError(tx("加载内置 smoltcp 模块失败。", "Cannot load the embedded smoltcp module. ") + describeError(error));
+        }
+      }
       if (python && snapshot().preparing) {
         await checkPython().catch(() => undefined);
       } else if (python && !connectionLocked() &&
@@ -138,7 +150,13 @@ export function CheckPage() {
         : !preflight ? tx("等待检测", "Awaiting checks")
         : preflight.ok ? tx("Python 包和 OpenSSL 已就绪", "Python packages and OpenSSL are ready")
         : tx("运行环境检测失败，详见下方", "Runtime checks failed. See details below."),
-    } : checkTunnelApi(vpnSupport(), Device.appVersion),
+    } : backend === "native" ? checkTunnelApi(vpnSupport(), Device.appVersion) : {
+      label: backendTitle(backend),
+      state: missing.length || wasmError ? "fail" : "ok",
+      detail: missing.length ? unsupportedMessage(missing)
+        : wasmError || tx("内置 smoltcp 模块已加载，已找到 node:tls。请用「验证一次」测试完整握手。",
+          "Embedded smoltcp loaded and node:tls detected. Use Verify Once to test the handshake."),
+    },
     ...baseChecks.slice(1),
   ];
   const state = checks ? verdict(checks) : "unknown";

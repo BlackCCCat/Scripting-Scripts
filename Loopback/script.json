@@ -1,15 +1,15 @@
 {
   "localizedDescriptions" : {
-    "zh" : "共用配对记录，自动选择原生 RSD 或 Python CDTunnel，为其他脚本提供设备服务。",
-    "en" : "Share device services through native RSD or Python CDTunnel with a single pairing."
+    "zh" : "共用配对记录，自动选择 WASM、Python CDTunnel 或原生 RSD，为其他脚本提供设备服务。",
+    "en" : "Share device services through WASM, Python CDTunnel or native RSD with a single pairing."
   },
   "icon" : "point.3.connected.trianglepath.dotted",
   "remoteDefinitionId" : null,
   "runInApp" : true,
-  "description" : "Share device services through native RSD or Python CDTunnel with a single pairing.",
+  "description" : "Share device services through WASM, Python CDTunnel or native RSD with a single pairing.",
   "entry" : "index.tsx",
   "color" : "rgba(10, 132, 255, 1)",
-  "version" : "2.0.3",
+  "version" : "2.1.2",
   "remoteResource" : {
     "url" : "https:\/\/github.com\/BlackCCCat\/Scripting-Scripts\/tree\/main\/Loopback",
     "hash" : "",

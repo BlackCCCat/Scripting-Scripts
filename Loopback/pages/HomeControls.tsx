@@ -29,13 +29,14 @@ export function BackendPicker({ refresh }: RefreshProps) {
       disabled={connectionLocked()}
       onChanged={(value: string) => {
         if (connectionLocked()) return;
-        setMode(value === "python" || value === "native" ? value : "auto");
+        setMode(value);
         refresh();
       }}
     >
       <Text tag="auto">{tx("自动", "Automatic")}</Text>
-      <Text tag="native">{backendTitle("native")}</Text>
+      <Text tag="wasm">{backendTitle("wasm")}</Text>
       <Text tag="python">{backendTitle("python")}</Text>
+      <Text tag="native">{backendTitle("native")}</Text>
     </Picker>
   );
 }

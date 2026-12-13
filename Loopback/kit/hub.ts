@@ -9,7 +9,7 @@
 // 各功能页进来都会顺手建会话，首页靠 subscribe 跟着刷新「已连接 / 未连接」，
 // 不然从功能页回来，首页还显示进去之前的状态。
 
-import { markIncompleteNative, mode, selectedBackend, missingBackend, type Backend } from "./backend";
+import { backendTitle, candidates, skipEngine, selectedBackend, missingBackend, type Backend } from "./backend";
 import type { Tunnel } from "./bridge";
 import { ended } from "./python";
 import { VpnUnsupportedError, vpnSupport } from "./apiSupport";
@@ -17,7 +17,8 @@ import { debugLog, describeError } from "../core/debug";
 import { loadPairing, type PairingRecord } from "../core/pairing";
 import { HOLDER_RENEW_MS, claimHolder, holderText, readHolder, releaseHolder, selfName } from "../core/shared";
 import { withLinkHint } from "./network";
-import { DeviceSession, type StatusReporter } from "./session";
+import { tx } from "../core/i18n";
+import { DeviceSession, TransportError, type StatusReporter } from "./session";
 import { loadConnectionSettings } from "./settings";
 import { VPNPreparationError } from "./vpn";
 
@@ -32,7 +33,11 @@ class DeviceHub {
 
   get current() { return this.session; }
   get busy() { return this.pending > 0; }
-  get backend() { return this.session?.backend ?? selectedBackend(); }
+  private opening?: Backend;
+  get backend() {
+    if (this.session?.backend === "python") return this.session.engine;
+    return this.session?.backend ?? this.opening ?? selectedBackend();
+  }
 
   private notify() {
     for (const listener of this.listeners) listener(this.connected);
@@ -104,7 +109,7 @@ class DeviceHub {
     return this.enqueue(async () => {
       await this.checkCurrent();
       if (this.session) {
-        if (preferred && this.session.backend !== preferred) throw new Error("请先断开当前隧道 / Disconnect the current tunnel first");
+        if (preferred && this.backend !== preferred) throw new Error("请先断开当前隧道 / Disconnect the current tunnel first");
         return this.session;
       }
       return this.open(log, preferred);
@@ -128,7 +133,28 @@ class DeviceHub {
   }
 
   private async open(log: StatusReporter, preferred?: Backend, candidate?: PairingRecord): Promise<Session> {
-    const backend = preferred ?? selectedBackend();
+    const order = candidates(preferred);
+    try {
+      for (const [index, backend] of order.entries()) {
+        this.opening = backend;
+        this.notify();
+        const next = order[index + 1];
+        try {
+          return await this.attempt(backend, log, candidate);
+        } catch (e) {
+          if (!(e instanceof TransportError) || /cancel|denied|permission|not authorized|取消|权限|拒绝授权/i.test(e.message)) throw e;
+          if (!next) throw await withLinkHint(e);
+          skipEngine(backend);
+          debugLog("fallback", backend, e.message, next);
+          log(tx(backendTitle(backend) + " 连接失败，尝试 " + backendTitle(next),
+            backendTitle(backend) + " failed. Trying " + backendTitle(next)));
+        }
+      }
+      throw new Error("No RSD method available");
+    } finally { this.opening = undefined; }
+  }
+
+  private async attempt(backend: Backend, log: StatusReporter, candidate?: PairingRecord): Promise<Session> {
     const missing = missingBackend(backend);
     if (missing.length) throw new VpnUnsupportedError(missing);
     try {
@@ -146,12 +172,7 @@ class DeviceHub {
       this.setSession(session);
       return session;
     } catch (error) {
-      // A partial native handle is only discoverable after attach/open.
-      if (error instanceof VpnUnsupportedError && backend === "native" && !preferred &&
-          mode() === "auto" && error.missing.some(name => name.startsWith("VPNRSDTunnel."))) {
-        markIncompleteNative();
-        return this.open(log, "python", candidate);
-      }
+      if (error instanceof TransportError) throw error;
       // Preparation/permission/version failures must not be disguised as a stale holder warning.
       if (error instanceof VPNPreparationError || error instanceof VpnUnsupportedError) throw error;
       /*

@@ -17,12 +17,20 @@ import { PairVerifyRejected, RemotePairingClient, RpPairingSocket } from "../cor
 import { withTimeout, type ByteStream } from "../core/stream";
 import { connectTCP, probeTCP } from "../core/tcp";
 import { PlistServiceClient } from "./lockdown";
+import { loadStack, type Stack } from "./wasm/transport";
+import { startWasm } from "./wasm/tunnel";
 import type { Backend } from "./backend";
 import type { Tunnel } from "./bridge";
 import { checkPython, startPython } from "./python";
 import { requireTunnel, requireVpnSupport } from "./apiSupport";
 import { pairingPort, type ConnectionSettings } from "./settings";
 import { prepareVPN } from "./vpn";
+
+// Only transport failures may move Automatic to a new listener. Pairing,
+// permission and VPN errors belong to the shared setup and must be surfaced.
+export class TransportError extends Error {
+  constructor(error: unknown) { super(error instanceof Error ? error.message : String(error)); }
+}
 
 export type StatusReporter = (message: string) => void;
 
@@ -162,17 +170,6 @@ async function openPairing(settings: ConnectionSettings, record: PairingRecord, 
   throw new Error(describeFailure(settings, second.lastError ?? firstTry.lastError));
 }
 
-/**
- * 隧道被收掉了（不是程序出错）。
- *
- * 锁屏、熄屏、切网络时系统会把隧道关掉，挂在上面的长连接会以
- * `RSD_NETWORK_FAILURE` / `networkErrorCode=53`（连接被中止）报错。
- * 对实时监听那几页来说这是常事，不该当成红色报错吓人。
- */
-export function isTunnelDropped(error: unknown): boolean {
-  return /RSD_NETWORK_FAILURE|networkErrorCode=5[34]|transport-read|连接已关闭|已关闭的流/i.test(describeError(error));
-}
-
 // ── 会话 ──────────────────────────────────────────────────────────────────
 
 /** 日志里用的短名：com.apple.mobile.installation_proxy.shim.remote → mobile.installation_proxy */
@@ -235,7 +232,15 @@ export class DeviceSession {
    */
   static async open(record: PairingRecord, settings: ConnectionSettings, backend: Backend, log: StatusReporter): Promise<DeviceSession | Tunnel> {
     const rsd = backend === "native" ? requireVpnSupport().rsd : null;
-    if (!rsd) await checkPython();
+    let stack: Stack | undefined;
+    if (backend === "python") {
+      try { await checkPython(); }
+      catch (e) { throw new TransportError(e); }
+    }
+    if (backend === "wasm") {
+      try { stack = loadStack(); }
+      catch (e) { throw new TransportError(e); }
+    }
     await prepareVPN(settings, log);
     const pairing = await openPairing(settings, record, log);
 
@@ -259,13 +264,15 @@ export class DeviceSession {
     log(tx("建立加密隧道…", "Opening the secure tunnel…"));
     if (!rsd) {
       try {
-        const tunnel = await startPython(pairing.host, port, preSharedKey);
+        const tunnel = stack
+          ? await startWasm(stack, pairing.host, port, preSharedKey)
+          : await startPython(pairing.host, port, preSharedKey);
         const release = () => pairing.client.close().catch(() => undefined);
         void tunnel.finished.then(release, release);
         return tunnel;
       } catch (error) {
         await pairing.client.close().catch(() => undefined);
-        throw error;
+        throw new TransportError(error);
       }
     }
     let tunnel: VPNRSDTunnel;

@@ -66,6 +66,7 @@ export function App({ pairingOnly = false }: { pairingOnly?: boolean } = {}) {
   const { active, busy, preparing, preflight, refresh } = useSession();
   const backend = deviceHub.backend;
   const python = backend === "python";
+  const bridged = backend !== "native";
   const paired = loadPairing() !== null;
   const missing = missingBackend(backend);
   const [working, setWorking] = useState(false);
@@ -147,7 +148,8 @@ export function App({ pairingOnly = false }: { pairingOnly?: boolean } = {}) {
 
   const packages = preflight?.packages ?? [];
   const ready = readyCount(preflight);
-  const checkDetail = !python ? tx("检查设备和原生 RSD 接口", "Check the device and native RSD APIs")
+  const checkDetail = backend === "wasm" ? tx("检查 WebAssembly 与 node:tls", "Check WebAssembly and node:tls")
+    : !python ? tx("检查设备和原生 RSD 接口", "Check the device and native RSD APIs")
     : preparing ? tx("正在准备 Python 环境…", "Preparing Python…")
     : !preflight ? tx("检查设备、Python 包与 OpenSSL", "Check the device, Python packages and OpenSSL")
     : !preflight.ok ? tx("Python 检测失败，查看详情", "Python checks failed · View details")
@@ -179,7 +181,7 @@ export function App({ pairingOnly = false }: { pairingOnly?: boolean } = {}) {
               <VStack alignment="leading" spacing={4}>
                 <Text fontWeight="semibold">{tx("当前版本不支持所选连接方式", "The selected RSD method is unavailable")}</Text>
                 <Text font="caption" foregroundStyle="secondaryLabel">
-                  {python || missingBackend("python").length ? unsupportedMessage(missing)
+                  {bridged || missingBackend("python").length ? unsupportedMessage(missing)
                     : tx("缺少原生 RSD 接口。请在下方选择「自动」或「Python · CDTunnel」。",
                       "Native RSD is unavailable. Select Automatic or Python · CDTunnel below.")}
                 </Text>
@@ -222,14 +224,14 @@ export function App({ pairingOnly = false }: { pairingOnly?: boolean } = {}) {
           <NavigationLink destination={<CheckPage />}>
             <ActionRow title={tx("兼容性自检", "Compatibility Check")} subtitle={checkDetail} systemImage="checklist" color="systemBlue" />
           </NavigationLink>
-          <NavigationLink destination={python ? <ProbePairingPage onChanged={pairingChanged} /> : <PairingPage onChanged={pairingChanged} />}>
+          <NavigationLink destination={bridged ? <ProbePairingPage onChanged={pairingChanged} /> : <PairingPage onChanged={pairingChanged} />}>
             <ActionRow title={tx("配对", "Pair Device")} subtitle={tx("配一次，其他脚本通过服务接入", "Pair once; other scripts use the service")} systemImage="link" color="systemGreen" />
           </NavigationLink>
           <NavigationLink destination={<SettingsPage onChanged={resetFeedback} />}>
             <ActionRow title={tx("连接设置", "Connection Settings")} subtitle={tx("隧道来源、地址和日志", "Tunnel source, address and logs")} systemImage="slider.horizontal.3" color="systemIndigo" />
           </NavigationLink>
           <NavigationLink destination={<DeveloperImagePage />}>
-            <ActionRow title={tx("开发者镜像", "Developer Image")} subtitle={python ? tx("缓存、下载与镜像源", "Cache, download and image source") : tx("下载、缓存与挂载", "Download, cache and install")} systemImage="arrow.down.circle" color="systemTeal" />
+            <ActionRow title={tx("开发者镜像", "Developer Image")} subtitle={bridged ? tx("缓存、下载与镜像源", "Cache, download and image source") : tx("下载、缓存与挂载", "Download, cache and install")} systemImage="arrow.down.circle" color="systemTeal" />
           </NavigationLink>
         </Section>
 

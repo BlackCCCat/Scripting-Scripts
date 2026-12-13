@@ -7,7 +7,6 @@ import { describeError } from "../core/debug";
 import { createHostIdentity, createPIN, pairThisDevice } from "../core/pair_setup";
 import {
   PAIRING_EXPORT_FORMATS,
-  deletePairing,
   exportPairingAsBinary,
   exportPairingAsJson,
   exportPairingAsXml,
@@ -25,7 +24,7 @@ import { prepareVPN } from "../kit/vpn";
 import { releaseKeepAlive, retainKeepAlive } from "../utils/keepalive";
 import { PIN_ORDER_HINT, clearPinNotice, showPinNotice } from "../kit/pinNotice";
 
-export function PairingPage({ onChanged, onPaired, onClose }: { onChanged: () => void; onPaired?: (record: PairingRecord) => void; onClose?: () => void }) {
+export function PairingPage({ onChanged, onClose }: { onChanged: () => void; onClose?: () => void }) {
   const [record, setRecord] = useState<PairingRecord | null>(() => loadPairing());
   const [status, setStatus] = useState("");
   const [isError, setIsError] = useState(false);
@@ -43,7 +42,7 @@ export function PairingPage({ onChanged, onPaired, onClose }: { onChanged: () =>
     let lease = false;
     let pinNoticeStarted = false;
     try {
-      const permissions = deviceHub.backend === "python" && loadConnectionSettings().source === "proxyApp"
+      const permissions = deviceHub.backend !== "native" && loadConnectionSettings().source === "proxyApp"
         ? ["fileSystem"] as const : ["localDevVPN", "fileSystem"] as const;
       const granted = await Script.requestAccess([...permissions]);
       const missing = permissions.filter(permission => !granted.includes(permission));
@@ -82,7 +81,6 @@ export function PairingPage({ onChanged, onPaired, onClose }: { onChanged: () =>
       try { savePairing(paired); }
       catch (error) { await deviceHub.disconnect(); throw error; }
       setRecord(paired);
-      onPaired?.(paired);
       onChanged();
       report(tx("✓ 配对完成，已连上设备。现在可以关闭此页面，其他脚本会通过命令开启隧道并连接。", "✓ Pairing complete and the device is connected. You can close this page now; other scripts can open the tunnel and connect through ScriptSession."));
     } catch (error) {
@@ -151,21 +149,6 @@ export function PairingPage({ onChanged, onPaired, onClose }: { onChanged: () =>
       return;
     }
     importBytes(utf8(text));
-  }
-
-  /** Delete the Keychain-only pairing record. */
-  async function remove() {
-    const ok = await Dialog.confirm({
-      title: tx("删除配对记录？", "Delete pairing record?"),
-      message: tx("配对记录只保存在本脚本 Keychain。", "The pairing record is stored only in this script’s Keychain."),
-      confirmLabel: tx("删除", "Delete"),
-    });
-    if (!ok) return;
-    deletePairing();
-    await deviceHub.disconnect();
-    setRecord(null);
-    onChanged();
-    report(tx("已删除配对记录", "Pairing record deleted"));
   }
 
   return (

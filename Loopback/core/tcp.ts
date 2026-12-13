@@ -1,7 +1,6 @@
 // node:net 的 TCP 客户端包装成 ByteStream。
 //
-// 只用于连接设备的 RemotePairing 端口（隧道外、经回环反射地址）。
-// 隧道内的连接由 VPN.localDevVPN 提供，不走这里。
+// 配对、TLS 和本机服务通道共用，慢速接收端通过 pause/resume 施加背压。
 
 import { createConnection, type Socket } from "node:net";
 import type { ByteStream } from "./stream";
@@ -10,6 +9,7 @@ export function wrapSocket(socket: Socket): ByteStream {
   const queue: Uint8Array[] = [];
   const waiters: {resolve: (chunk: Uint8Array | null) => void; reject: (error: Error) => void}[] = [];
   let queuedBytes = 0;
+  let paused = false;
   let closed = false;
   let failure: Error | null = null;
 
@@ -19,9 +19,13 @@ export function wrapSocket(socket: Socket): ByteStream {
     if (waiter) waiter.resolve(chunk);
     else {
       if (queuedBytes + chunk.length > 4 * 1024 * 1024) {
-        finish(new Error("配对连接缓冲已超限")); socket.destroy(); return;
+        finish(new Error("TCP 接收缓冲已超限")); socket.destroy(); return;
       }
       queue.push(chunk); queuedBytes += chunk.length;
+      if (!paused && queuedBytes >= 1024 * 1024 && typeof socket.pause === "function" && typeof socket.resume === "function") {
+        paused = true;
+        socket.pause();
+      }
     }
   }
 
@@ -48,7 +52,14 @@ export function wrapSocket(socket: Socket): ByteStream {
   return {
     read(): Promise<Uint8Array | null> {
       const chunk = queue.shift();
-      if (chunk) { queuedBytes -= chunk.length; return Promise.resolve(chunk); }
+      if (chunk) {
+        queuedBytes -= chunk.length;
+        if (paused && !closed && queuedBytes <= 256 * 1024) {
+          paused = false;
+          socket.resume();
+        }
+        return Promise.resolve(chunk);
+      }
       if (closed) return failure ? Promise.reject(failure) : Promise.resolve(null);
       return new Promise((resolve, reject) => waiters.push({resolve, reject}));
     },

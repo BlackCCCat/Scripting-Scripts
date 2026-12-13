@@ -35,6 +35,7 @@ export function currentVpnApi(): unknown {
 
 /** 没有 VPN 接口时给用户看的话。`missing` 为空时省略括号。 */
 export function unsupportedMessage(missing: string[]): string {
+  if (missing.some(name => ["WebAssembly", "node:tls"].includes(name))) return tx("WASM 模式缺少 ", "WASM requires ") + missing.join(", ");
   if (missing.includes("Python.runFile")) return tx("当前版本没有 Python.runFile，无法使用 Python CDTunnel。", "Python CDTunnel requires Python.runFile.");
   return tx(
     `当前 Scripting 版本不支持开发者通道相关 API${missing.length > 0 ? `（缺 ${missing.join("、")}）` : ""}。请更新到包含 VPN / RSD 接口的版本，或改用开发版。`,
