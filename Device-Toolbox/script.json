@@ -1,0 +1,52 @@
+{
+  "icon" : "wrench.and.screwdriver.fill",
+  "author" : {
+    "email" : null,
+    "homepage" : "https:\/\/github.com\/ios151",
+    "name" : "ios151"
+  },
+  "entry" : "index.tsx",
+  "remoteResource" : {
+    "url" : "https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Device-Toolbox",
+    "autoUpdateInterval" : 3600,
+    "hash" : ""
+  },
+  "iconImage" : "",
+  "permissions" : [
+    "localDevVPN"
+  ],
+  "remoteDefinitionId" : null,
+  "intentInputTypes" : [
+
+  ],
+  "name" : "设备工具箱",
+  "runInApp" : true,
+  "contributors" : [
+    {
+      "name" : "ios151",
+      "email" : null,
+      "homepage" : "https:\/\/github.com\/ios151"
+    },
+    {
+      "name" : "Waa404",
+      "homepage" : null,
+      "email" : null
+    },
+    {
+      "homepage" : "https:\/\/github.com\/BlackCCCat\/Scripting-Scripts",
+      "name" : "BlackCCCat",
+      "email" : null
+    }
+  ],
+  "version" : "2.1.4",
+  "localizedNames" : {
+    "en" : "Device Toolbox",
+    "zh" : "设备工具箱"
+  },
+  "description" : "用苹果开发者通道管理本机：设备信息、电池健康、主屏布局、应用管理、配置描述文件、签名检查与到期、实时性能、系统事件、硬件规格、通话录音提示音，以及重启 \/ 关机",
+  "color" : "rgba(88, 86, 214, 1)",
+  "localizedDescriptions" : {
+    "en" : "Manage this iPhone via Apple developer services: device info, battery health, Home Screen layout, apps, configuration profiles, code-signing diagnosis, live CPU\/memory, system events, hardware specs, call-recording chime, restart \/ shut down",
+    "zh" : "用苹果开发者通道管理本机：设备信息、电池健康、主屏布局、应用管理、配置描述文件、签名检查与到期、实时性能、系统事件、硬件规格、通话录音提示音，以及重启 \/ 关机"
+  }
+}
