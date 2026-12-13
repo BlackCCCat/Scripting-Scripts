@@ -28,6 +28,8 @@
 | [Reloc-in-Scripting](./Reloc-in-Scripting/) | 基于 [Reloc](https://github.com/Reukix/Reloc) 项目的虚拟定位项目，区别于 [WLOC](https://github.com/ios151/Scripting) ，该方法能够实现尾插定位效果 | [复制链接导入](https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Reloc-in-Scripting) |
 | [Loopback](./Loopback/) | 基于 Scripting 内嵌 Python 运行环境的 CDTunnel 实现，在保留原生 RSD 连接方式的基础上，提供另一种可独立建立 RSD 隧道的方案，降低对特定 Scripting 版本的依赖。| [复制链接导入](https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Loopback) |
 | Redact (UI重置版) | 基于Vision+Apple Intelligence+Rules自动打码照片隐私信息 | [复制链接导入](https://github.com/ScriptingApp/scripts/tree/main/Redact) |
+| [WLOC](./WLOC) | 用苹果官方开发者接口模拟本机定位，与 Xcode 的 Simulate Location 同一套机制，修改自[WLOC虚拟定位](https://github.com/ios151/Scripting/tree/main/WLOC%20虚拟定位) ，移除了已被Scripting移除的原生RSD相关API，需使用[Loopback](./Loopback/) 辅助进行正常使用，**回环仍需自行解决**| [复制链接导入](https://github.com/BlackCCCat/Scripting-Scripts/tree/main/WLOC) |
+| [Device Toolbox](./Device-Toolbox/) | 开发者通道管本机：设备信息、电池健康、主屏布局、应用管理、配置描述文件、签名诊断、实时性能、硬件规格、通话录音提示音，修改自[设备工具箱](https://github.com/ios151/Scripting/tree/main/设备工具箱)，移除了内置的通道连接，需使用[Loopback](./Loopback/)辅助进行正常使用，**回环仍需自行解决** | [复制链接导入](https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Device-Tool) |
 
 **本项目由Codex、Gemini完成**
 
@@ -51,3 +53,5 @@
 - [Workbuddy2API](./Workbuddy2API) 项目复刻自[wb2api-ios](https://github.com/chenyynx/wb2api-ios)，并直接将上游后端在scripting实现，无须登录面板，直接登录账号，任务执行同时合并[WorkBuddy-Daily](https://github.com/L0NE-6/WorkBuddy-Daily)项目中任务的领取和运行
 - [Reloc-in-Scripting](./Reloc-in-Scripting/) 项目复刻自 [Reloc](https://github.com/Reukix/Reloc) ，暴露几个原项目中未公开的设置项，不包含 MFI 凭据，增加快捷指令跳转设置等
 - [Loopback](./Loopback/) 纯原生RSD的Loopback版本作者为[ios151](https://github.com/ios151)，位于[Scripting官方scripts仓库](https://github.com/ScriptingApp/scripts)
+- [WLOC](./WLOC) 修改自[WLOC虚拟定位](https://github.com/ios151/Scripting/tree/main/WLOC%20虚拟定位)，主要修改如下：移除原版[WLOC虚拟定位](https://github.com/ios151/Scripting/tree/main/WLOC%20虚拟定位)中RSD相关功能，配合[Loopback](./Loopback/)进行辅助使用。由于原项目更新较慢，自己维护使用
+- [Deivce-Tool](./Device-Toolbox/) 修改自[设备工具箱](https://github.com/ios151/Scripting/tree/main/设备工具箱)，主要改动如下：移除原版[设备工具箱](https://github.com/ios151/Scripting/tree/main/设备工具箱)中RSD相关功能，配合[Loopback](./Loopback/)进行辅助使用。由于原项目更新较慢，自己维护使用
