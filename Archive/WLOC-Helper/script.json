@@ -1,4 +1,5 @@
 {
+  "contributors": [],
   "version": "3.0.0",
   "localizedNames": {
     "fr": "",
@@ -15,6 +16,11 @@
   "color": "rgba(52, 199, 89,1)",
   "entry": "index.tsx",
   "permissions": null,
+  "author": {
+    "name": "BlackCCCat",
+    "email": null,
+    "homepage": "https://github.com/BlackCCCat/Scripting-Scripts"
+  },
   "localizedDescriptions": {
     "fr": "",
     "pt": "",
@@ -30,5 +36,10 @@
   "description": null,
   "iconImage": null,
   "icon": "location.fill.viewfinder",
-  "runInApp": false
+  "runInApp": false,
+  "remoteResource": {
+    "url": "https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Archive/WLOC-Helper",
+    "hash": "",
+    "autoUpdateInterval": 86400
+  }
 }
