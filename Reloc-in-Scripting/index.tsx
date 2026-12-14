@@ -23,9 +23,11 @@ import {
   DEFAULT_TARGET_LOCATION,
   EMPTY_SNAPSHOT,
 } from "./constants";
+import { withTimeout } from "./core/stream";
 import { AccessoryLocationSession } from "./core/accessory_session";
+import { VirtualTransport, verifyVirtualTransport } from "./services/virtual/transport";
 import { readLoopbackStatus, verifyDeviceConnection } from "./services/rsd/loopback";
-import type { LoopbackStatus } from "./services/rsd/client/loopback";
+import { engineTitle, sameVerifiedTunnel, type ProviderStatus } from "./services/rsd/engine";
 import { clearDebugLog, debugLog, describeError } from "./core/debug";
 import {
   createHostIdentity,
@@ -98,6 +100,11 @@ import {
 } from "./utils/storage";
 
 const MAX_EVENTS = 250;
+// Wait for endpoint teardown before the index/share entry point exits.
+let pendingRelease: Promise<unknown> | undefined;
+export async function waitForRelease() {
+  await pendingRelease;
+}
 
 export function App(props: {
   shared?: { latitude: number; longitude: number; altitude?: number; name?: string };
@@ -175,9 +182,21 @@ export function App(props: {
   const [connectionState, setConnectionState] = useState<ConnectionCheckState>("idle");
   const [connectionSummary, setConnectionSummary] = useState("");
   const verifyingConnRef = useRef(false);
-  const [provider, setProvider] = useState<LoopbackStatus | null>(null);
+  const virtualTest = useRef<VirtualTransport | null>(null);
+  const [provider, setProvider] = useState<ProviderStatus | null>(null);
   const statusRequest = useRef(0);
-  const verifiedSession = useRef<string | undefined>(undefined);
+  const verifiedSession = useRef<ProviderStatus | undefined>(undefined);
+
+  function clearProvider() {
+    verifiedSession.current = undefined;
+    setProvider(null);
+  }
+
+  function markVerified(state: ProviderStatus) {
+    verifiedSession.current = state;
+    setProvider(state);
+    setConnectionState("verified");
+  }
   const startGeneration = useRef(0);
 
   const lastModeRef = useRef<"probe" | "send">("send");
@@ -677,7 +696,7 @@ export function App(props: {
       startGeneration.current++;
       const session = sessionRef.current;
       sessionRef.current = null;
-      void session?.stop();
+      pendingRelease = Promise.allSettled([session?.stop(), virtualTest.current?.close()]);
       void stopLocationMonitorUpdates();
       void releaseKeepAlive("session");
       void releaseKeepAlive("pairing");
@@ -781,11 +800,13 @@ export function App(props: {
     overrideTarget?: PickTarget & { altitude: number },
   ) {
     if (verifyingConnRef.current) {
-      fireToast(liveS().config.testConnChecking);
+      fireToast(settingsRef.current.connectionMethod === "virtual" ? liveS().virtual.preflight : liveS().config.testConnChecking);
       return;
     }
     const generation = ++startGeneration.current;
     statusRequest.current++;
+    const virtual = settingsRef.current.connectionMethod === "virtual";
+    const recovering = isRestoringRef.current;
     const signer = loadMFiSigner();
     if (!signer) {
       fireToast(liveS().sessionToast.missingMFi);
@@ -854,10 +875,29 @@ export function App(props: {
     });
 
     if (generation !== startGeneration.current) return;
+    // Keep a real pre-injection fix for the local accessory's low-accuracy
+    // recovery packet. Do not reuse a previous simulated point during recovery.
+    if (virtual && mode === "send" && !recovering && !lastKnownRealLocationRef.current) {
+      const fix = await withTimeout(Promise.resolve().then(() => Location.requestCurrent({ forceRequest: true })), 4000, "Location timeout")
+        .catch(() => null);
+      if (generation !== startGeneration.current) return;
+      if (fix && fix.timestamp >= sessionStartedAtRef.current - 1000) {
+        lastKnownRealLocationRef.current = {
+          latitude: fix.latitude, longitude: fix.longitude, altitude: settingsRef.current.defaultAltitude,
+          speedKnots: 0, courseDegrees: 0,
+        };
+      }
+    }
     const session = new AccessoryLocationSession(
       wgsTarget,
       (ev) => {
-        if (sessionRef.current === session) appendEvent(ev);
+        if (sessionRef.current !== session) return;
+        if (ev.name === "loopback_connecting") {
+          clearProvider();
+          setConnectionState("idle");
+          setConnectionSummary("");
+        }
+        appendEvent(ev);
       },
       (nextSnap) => {
         if (sessionRef.current !== session) return;
@@ -879,7 +919,10 @@ export function App(props: {
             setConnectionSummary(nextSnap.lastError);
             fireToast(formatText(liveS().sessionToast.sessionEnded, nextSnap.lastError));
           } else if (nextSnap.mode === "probe") {
-            fireToast(liveS().sessionToast.probeDone);
+            fireToast(virtual ? liveS().virtual.done : liveS().sessionToast.probeDone);
+          }
+          if (virtual && nextSnap.mode === "send" && nextSnap.packetsAcknowledged > 0) {
+            beginRealLocationRecovery(session.locationBox.get());
           }
         }
       },
@@ -923,13 +966,21 @@ export function App(props: {
     setConnectionSummary("");
     session.setFallbackRealLocation(lastKnownRealLocationRef.current);
     session.start({
-      configuration: buildSessionConfigFromSettings(settings, mode),
-      onConnected: (backend, service, sessionId) => {
+      configuration: buildSessionConfigFromSettings(settingsRef.current, mode),
+      onProgress: text => {
         if (sessionRef.current !== session) return;
-        verifiedSession.current = sessionId;
-        setProvider({ backend, sessionId, status: "tunnel_open", ready: true });
-        setConnectionState("verified");
-        setConnectionSummary(`Loopback · ${backend === "python" ? "Python CDTunnel" : "RSD"} · ${service}`);
+        setConnectionSummary(text);
+        if (text === liveS().virtual.installing) fireToast(text);
+      },
+      onConnected: (backend, service, sessionId, engine) => {
+        if (sessionRef.current !== session) return;
+        if (backend === "virtual") {
+          setConnectionState("verified");
+          setConnectionSummary(liveS().virtual.passed);
+          return;
+        }
+        markVerified({ backend, engine, sessionId, status: "tunnel_open", ready: true });
+        setConnectionSummary(`Loopback · ${engineTitle({ backend, engine }, liveS().loopback.native)} · ${service}`);
       },
       mfiSigner: signer,
     });
@@ -984,7 +1035,7 @@ export function App(props: {
     startGeneration.current++;
     const session = sessionRef.current;
     const stoppedMode = lastModeRef.current;
-    const stoppedTarget = activeWgs84Target ?? buildTargetWgs84(selectedTarget);
+    const stoppedTarget = session?.locationBox.get() ?? activeWgs84Target ?? buildTargetWgs84(selectedTarget);
     sessionRef.current = null;
     activeSentencesRef.current = [];
     cancelSubscriptionWakeups();
@@ -1009,14 +1060,20 @@ export function App(props: {
   function handleUpdateSettings(next: AppSettings) {
     const prevLang = resolveLanguageCode(settings.language);
     const nextLang = resolveLanguageCode(next.language);
-    if (next.serviceName !== settings.serviceName) {
+    const switched = next.connectionMethod !== settingsRef.current.connectionMethod;
+    if (switched && (sessionRef.current || verifyingConnRef.current || pairingInProgress || snapshot.isRunning)) return;
+    if (switched || next.serviceName !== settings.serviceName) {
+      statusRequest.current++;
+      if (switched) clearProvider();
+      else verifiedSession.current = undefined;
       setConnectionState("idle");
       setConnectionSummary("");
-      verifiedSession.current = undefined;
     }
     liveActivityEnabledRef.current = next.liveActivityEnabled;
+    settingsRef.current = next;
     setSettings(next);
     saveSettings(next);
+    if (switched && next.connectionMethod === "loopback") void refreshProvider();
     if (!next.liveActivityEnabled) {
       void stopAllLiveActivities();
     }
@@ -1175,20 +1232,21 @@ export function App(props: {
   }
 
   async function refreshProvider() {
+    if (settingsRef.current.connectionMethod === "virtual") return;
     if (sessionRef.current || verifyingConnRef.current || isUnsupportedIPad) return;
     const request = ++statusRequest.current;
     try {
       const state = await readLoopbackStatus();
       if (request !== statusRequest.current) return;
       setProvider(state);
-      if (state.status !== "tunnel_open" || !state.ready || state.sessionId !== verifiedSession.current) {
+      if (!sameVerifiedTunnel(state, verifiedSession.current)) {
         verifiedSession.current = undefined;
         setConnectionState("idle");
         setConnectionSummary(state.status === "not_paired" ? liveS().loopback.notPaired : "");
       }
     } catch (error) {
       if (request !== statusRequest.current) return;
-      setProvider(null);
+      clearProvider();
       setConnectionState("failed");
       setConnectionSummary(error instanceof Error ? error.message : String(error));
     }
@@ -1199,20 +1257,33 @@ export function App(props: {
     verifyingConnRef.current = true;
     const request = ++statusRequest.current;
     setConnectionState("checking");
-    setConnectionSummary(liveS().config.testConnChecking);
+    const virtual = settingsRef.current.connectionMethod === "virtual";
+    setConnectionSummary(virtual ? liveS().virtual.preflight : liveS().config.testConnChecking);
     try {
+      if (virtual) {
+        const stream = new VirtualTransport(() => request !== statusRequest.current, text => {
+          if (request === statusRequest.current) setConnectionSummary(text);
+        });
+        virtualTest.current = stream;
+        await verifyVirtualTransport(stream);
+        if (request !== statusRequest.current) return "";
+        const summary = liveS().virtual.passed;
+        setConnectionState("verified");
+        setConnectionSummary(summary);
+        fireToast(summary);
+        return summary;
+      }
+      clearProvider();
       const result = await verifyDeviceConnection(settings.serviceName, () => request !== statusRequest.current);
       if (request !== statusRequest.current) return "";
       const st = liveS().sessionToast;
       const summary = formatText(
         st.probeSummary,
-        result.backend === "python" ? "Python CDTunnel" : "RSD",
+        engineTitle(result, liveS().loopback.native),
         result.servicesCount,
         result.carkitService,
       ) + (result.udid ? ` · ${result.udid.slice(0, 8)}…` : "");
-      verifiedSession.current = result.sessionId;
-      setProvider({ status: "tunnel_open", ready: true, backend: result.backend, sessionId: result.sessionId });
-      setConnectionState("verified");
+      markVerified({ status: "tunnel_open", ready: true, backend: result.backend, engine: result.engine, sessionId: result.sessionId });
       setConnectionSummary(summary);
       fireToast(st.probePassedToast);
       return summary;
@@ -1225,6 +1296,7 @@ export function App(props: {
       fireToast(summary);
       throw error;
     } finally {
+      virtualTest.current = null;
       verifyingConnRef.current = false;
     }
   }
@@ -1246,8 +1318,12 @@ export function App(props: {
         sceneActiveRef.current();
       }
     };
+    const offResume = Script.onResume?.(() => {
+      if (tabSelection.value === 1) void refreshProvider();
+    });
     AppEvents.scenePhase.addListener(onScene);
     return () => {
+      offResume?.();
       AppEvents.scenePhase.removeListener(onScene);
     };
   }, [isUnsupportedIPad]);
@@ -1274,6 +1350,15 @@ export function App(props: {
         <Spacer />
       </VStack>
     );
+  }
+
+  async function closeApp() {
+    if (settingsRef.current.connectionMethod === "virtual") {
+      statusRequest.current++;
+      startGeneration.current++;
+      await Promise.allSettled([sessionRef.current?.stop(), virtualTest.current?.close()]);
+    }
+    dismiss();
   }
 
   const mapPickerProps = {
@@ -1335,7 +1420,7 @@ export function App(props: {
       setInterruptedSession(null);
     },
     onToast: fireToast,
-    onClose: canDismiss ? () => dismiss() : undefined,
+    onClose: canDismiss ? () => void closeApp() : undefined,
     homeTabSwitcher: isHomeScreen
       ? { currentTab: homeTab, onSelectTab: (tab: number) => tabSelection.setValue(tab) }
       : undefined,
@@ -1364,7 +1449,7 @@ export function App(props: {
     onTestConnection: handleTestConnection,
     onToast: fireToast,
     onOpenChangelog: () => void changelog.openManually(),
-    onClose: canDismiss ? () => dismiss() : undefined,
+    onClose: canDismiss ? () => void closeApp() : undefined,
     homeTabSwitcher: isHomeScreen
       ? { currentTab: homeTab, onSelectTab: (tab: number) => tabSelection.setValue(tab) }
       : undefined,
@@ -1392,7 +1477,7 @@ export function App(props: {
       fireToast(s.sessionToast.clearedLogs);
     },
     onToast: fireToast,
-    onClose: canDismiss ? () => dismiss() : undefined,
+    onClose: canDismiss ? () => void closeApp() : undefined,
     homeTabSwitcher: isHomeScreen
       ? { currentTab: homeTab, onSelectTab: (tab: number) => tabSelection.setValue(tab) }
       : undefined,
@@ -1509,6 +1594,7 @@ async function run() {
     element: <App />,
     modalPresentationStyle: "fullScreen",
   });
+  await waitForRelease();
   Script.exit();
 }
 

@@ -1,3 +1,5 @@
+export type ConnectionMethod = "loopback" | "virtual";
+
 export type TunnelSource = "proxyApp" | "builtIn";
 
 export type MapDisplayStyle = "standard" | "satellite" | "hybrid";
@@ -79,6 +81,7 @@ export interface SessionSnapshot {
 }
 
 export interface SessionConfiguration {
+  connectionMethod?: ConnectionMethod;
   serviceName: string;
   mode: SessionMode;
   intervalSeconds: number;
@@ -89,7 +92,10 @@ export interface SessionConfiguration {
 
 export type ConnectionCheckState = "idle" | "checking" | "verified" | "failed";
 
+export type LoopbackEngine = "native" | "python" | "wasm";
+
 export interface ConnectionCheckResult {
+  engine?: LoopbackEngine;
   sessionId?: string;
   udid: string;
   backend: "native" | "python";
@@ -123,7 +129,8 @@ export interface LiveLocationTelemetry {
 }
 
 export interface AppSettings {
-  // 仅保留旧版配置的存储兼容性。连接参数以 Loopback 为准。
+  connectionMethod: ConnectionMethod;
+  // 旧版回环参数仅保留存储兼容性。
   tunnelSource: TunnelSource;
   host: string;
   remotePort: number;

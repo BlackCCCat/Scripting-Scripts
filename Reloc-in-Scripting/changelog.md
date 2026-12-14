@@ -1,3 +1,15 @@
+## v1.5.1
+
+- 默认连接方式改为虚拟外设，保留已保存的连接偏好。可在「设备连接」中切回 Loopback。
+- 修复 Loopback 使用 WASM 时被显示为 Python CDTunnel 的问题。设置、连接测试和定位日志均区分实际引擎与通道类型。
+- 隧道未连接时显示「未连接」。从最小化恢复到设备连接页时刷新状态。
+
+## v1.5.0
+
+- 在「设备连接 → 连接方式」切换 Loopback 和虚拟外设。默认使用 Loopback，停止当前会话后可切换。
+- 虚拟外设通过本机 Objective-C 与 Python 连接 iAP2，无需设备配对、VPN、RSD 或独立探针。首次使用自动通过 pip 安装 rubicon-objc。
+- 两种方式共用 Reloc 的 MFi 凭据、地图、坐标更新和停止恢复。切换到虚拟外设前，请先停止正在占用 Python 的 CDTunnel。
+
 ## v1.4.0
 
 - 测试连接、定位和断线重连统一调用 Loopback，使用其中选择的原生 RSD 或 Python CDTunnel。

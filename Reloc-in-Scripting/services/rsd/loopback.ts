@@ -2,11 +2,12 @@ import { Script } from "scripting";
 import { DEFAULT_SERVICE_NAME, SHIM_SERVICE_NAME } from "../../constants";
 import { performRsdCheckinOnStream, recvFramedPlistDict, sendFramedPlist } from "../../core/rsd_plist";
 import type { ByteStream } from "../../core/stream";
+import type { ProviderStatus } from "./engine";
 import type { ConnectionCheckResult } from "../../types";
 import { getStrings, loadActiveLanguage } from "../../utils/i18n";
 import {
   attachLoopbackTunnel, loopbackStatus, openLoopback,
-  type LoopbackStatus, type LoopbackTunnel,
+  type LoopbackTunnel,
 } from "./client/loopback";
 
 const LOCKDOWN = "com.apple.mobile.lockdown.remote.trusted";
@@ -24,7 +25,7 @@ function setupError(error: unknown): LoopbackSetupError {
   return new LoopbackSetupError(`Loopback · ${message}`);
 }
 
-function checkStatus(state: LoopbackStatus): LoopbackStatus {
+function checkStatus(state: ProviderStatus): ProviderStatus {
   if (!state || state.status === "unsupported" || state.status === "error") {
     throw new LoopbackSetupError(state?.message || strings().unavailable);
   }
@@ -66,7 +67,7 @@ export async function acquireTunnel(cancelled = () => false) {
       await tunnel.close().catch(() => undefined);
       throw new LoopbackSetupError(strings().cancelled);
     }
-    return { tunnel, backend, sessionId: state.sessionId };
+    return { tunnel, backend, engine: state.engine, sessionId: state.sessionId };
   } catch (error) {
     throw setupError(error);
   }
@@ -97,7 +98,7 @@ async function resolveCarKit(handle: Handle, services: Service[], preferred: str
   const direct = chooseService(services, preferred);
   if (direct) return direct;
   // Python 通道只能按已公布的服务打开。仅原生句柄可连接 StartService 返回的临时端口。
-  if (handle.backend === "python") throw new LoopbackSetupError(strings().pythonCarKit);
+  if (handle.backend === "python") throw new LoopbackSetupError(strings().channelCarKit);
   if (!services.some(s => s.name === LOCKDOWN)) throw new LoopbackSetupError(strings().noCarKit);
   // Lockdown 接受设备上的服务名，.shim.remote 只是 RSD 目录别名。
   const name = DEFAULT_SERVICE_NAME;
@@ -138,7 +139,7 @@ export async function verifyDeviceConnection(preferred: string, cancelled = () =
         // 读取设备标识仅用于诊断，不影响已验证的 CarKit 连接。
       }
     }
-    return { backend: handle.backend, sessionId: handle.sessionId, udid, carkitService: serviceName, servicesCount: services.length };
+    return { backend: handle.backend, engine: handle.engine, sessionId: handle.sessionId, udid, carkitService: serviceName, servicesCount: services.length };
   } finally {
     await handle.tunnel.close().catch(() => undefined);
   }

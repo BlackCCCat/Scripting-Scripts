@@ -58,9 +58,9 @@ export class BufferedReader {
 
   private ensureReadPromise(maximum: number): Promise<Uint8Array | null> {
     if (!this.pendingRead) {
-      this.pendingRead = this.stream.read(maximum).finally(() => {
-        this.pendingRead = null;
-      });
+      // A read resolving between two polling slices still belongs to the next
+      // consumer. Clear it only once the result has actually been consumed.
+      this.pendingRead = this.stream.read(maximum);
     }
     return this.pendingRead;
   }
@@ -69,13 +69,19 @@ export class BufferedReader {
     if (this.eof) return "eof";
     const readPromise = this.ensureReadPromise(maximum);
     let chunk: Uint8Array | null;
-    if (timeoutMs !== undefined) {
-      const raced = await awaitWithTimeout(readPromise, timeoutMs);
-      if (raced === TIMEOUT_SENTINEL) return "timeout";
-      chunk = raced;
-    } else {
-      chunk = await readPromise;
+    try {
+      if (timeoutMs !== undefined) {
+        const raced = await awaitWithTimeout(readPromise, timeoutMs);
+        if (raced === TIMEOUT_SENTINEL) return "timeout";
+        chunk = raced;
+      } else {
+        chunk = await readPromise;
+      }
+    } catch (error) {
+      this.pendingRead = null;
+      throw error;
     }
+    this.pendingRead = null;
 
     if (!chunk || chunk.length === 0) {
       this.eof = true;

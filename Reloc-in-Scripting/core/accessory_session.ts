@@ -1,6 +1,8 @@
 import { acquireTunnel, LoopbackSetupError, openCarKitServiceStream } from "../services/rsd/loopback";
+import { VirtualTransport } from "../services/virtual/transport";
 import type { LoopbackTunnel } from "../services/rsd/client/loopback";
 import type {
+  LoopbackEngine,
   ProtocolEvent,
   SessionConfiguration,
   SessionSnapshot,
@@ -47,7 +49,8 @@ export function isCellularGuideCandidate(error: unknown): boolean {
 interface SessionOptions {
   configuration: SessionConfiguration;
   mfiSigner: MFiSigner;
-  onConnected?: (backend: "native" | "python", service: string, sessionId?: string) => void;
+  onProgress?: (text: string) => void;
+  onConnected?: (backend: "native" | "python" | "virtual", service: string, sessionId?: string, engine?: LoopbackEngine) => void;
 }
 
 type SocketRunOutcome =
@@ -66,6 +69,7 @@ export class AccessoryLocationSession {
   private pendingReconnectReason: string | null = null;
   private fallbackRealLocation: TargetLocation | null = null;
   private activeLink: IAP2Link | null = null;
+  private activeVirtual: VirtualTransport | null = null;
   private activeTunnel: LoopbackTunnel | null = null;
   private activeRunPromise: Promise<void> | null = null;
 
@@ -138,9 +142,10 @@ export class AccessoryLocationSession {
   async stop(): Promise<void> {
     this.cancelled = true;
     if (this.activeLink && this.activeRunPromise) {
-      await Promise.race([this.activeRunPromise, delay(900)]);
+      await Promise.race([this.activeRunPromise, delay(this.activeVirtual ? 3200 : 900)]);
     }
     await this.activeLink?.close().catch(() => undefined);
+    await this.activeVirtual?.close().catch(() => undefined);
     await this.activeTunnel?.close().catch(() => undefined);
   }
 
@@ -189,23 +194,49 @@ export class AccessoryLocationSession {
     };
     this.onSnapshot({ ...snapshot });
 
+    const virtual = configuration.connectionMethod === "virtual";
     let reconnectAttempt = 0;
     let cumulativePackets = 0;
 
     while (!this.cancelled) {
       if (overallDeadline !== null && Date.now() >= overallDeadline) break;
 
-      this.emitEvent("loopback_connecting", { attempt: reconnectAttempt + 1 });
+      this.emitEvent(virtual ? "virtual_connecting" : "loopback_connecting", { attempt: reconnectAttempt + 1 });
       let tunnel: LoopbackTunnel | null = null;
+      let local: VirtualTransport | null = null;
 
       try {
-        const handle = await acquireTunnel(() => this.cancelled);
-        tunnel = handle.tunnel;
-        this.activeTunnel = tunnel;
-        const service = await openCarKitServiceStream(handle, configuration.serviceName);
+        let stream: ByteStream;
+        if (virtual) {
+          local = new VirtualTransport(() => this.cancelled, text => {
+            this.emitEvent("virtual_setup", { text });
+            options.onProgress?.(text);
+          });
+          this.activeVirtual = local;
+          await local.open();
+          stream = local;
+          this.emitEvent("virtual_endpoint_connected");
+        } else {
+          const handle = await acquireTunnel(() => this.cancelled);
+          tunnel = handle.tunnel;
+          this.activeTunnel = tunnel;
+          const service = await openCarKitServiceStream(handle, configuration.serviceName);
+          stream = service.stream;
+          if (!this.cancelled) {
+            options.onConnected?.(handle.backend, service.serviceName, handle.sessionId, handle.engine);
+            this.emitEvent("loopback_service_connected", {
+              backend: handle.backend,
+              engine: handle.engine,
+              service: service.serviceName,
+              service_port: service.servicePort,
+              services: service.services.length,
+            });
+          }
+        }
         if (this.cancelled) {
-          await service.stream.close().catch(() => undefined);
-          await tunnel.close().catch(() => undefined);
+          await stream.close().catch(() => undefined);
+          await tunnel?.close().catch(() => undefined);
+          this.activeVirtual = null;
           this.activeTunnel = null;
           break;
         }
@@ -213,13 +244,6 @@ export class AccessoryLocationSession {
         if (overallDeadline === null && configuration.durationSeconds > 0) {
           overallDeadline = Date.now() + configuration.durationSeconds * 1000;
         }
-        options.onConnected?.(handle.backend, service.serviceName, handle.sessionId);
-        this.emitEvent("loopback_service_connected", {
-          backend: handle.backend,
-          service: service.serviceName,
-          service_port: service.servicePort,
-          services: service.services.length,
-        });
 
         const attemptSnapshot: SessionSnapshot = {
           isRunning: true,
@@ -235,7 +259,8 @@ export class AccessoryLocationSession {
         this.onSnapshot({ ...attemptSnapshot });
 
         const outcome = await this.runOnStream({
-          stream: service.stream,
+          stream,
+          onReady: virtual ? () => options.onConnected?.("virtual", "iAP2") : undefined,
           configuration,
           mfiSigner,
           initialSnapshot: attemptSnapshot,
@@ -243,7 +268,9 @@ export class AccessoryLocationSession {
           keepRunningOnExit: configuration.mode === "send",
         });
 
-        await tunnel.close().catch(() => undefined);
+        await local?.close();
+        this.activeVirtual = null;
+        await tunnel?.close().catch(() => undefined);
         this.activeTunnel = null;
 
         if (outcome.kind === "completed") {
@@ -293,6 +320,11 @@ export class AccessoryLocationSession {
           continue;
         }
 
+        if (virtual && !cumulativePackets && reconnectAttempt >= 2) {
+          snapshot.lastError = outcome.error;
+          this.emitEvent("error", { detail: outcome.error }, true);
+          break;
+        }
         if (outcome.didSendPackets) reconnectAttempt = 0;
         reconnectAttempt += 1;
         const delaySec = Math.min(5.0, Math.pow(1.5, reconnectAttempt - 1));
@@ -311,19 +343,21 @@ export class AccessoryLocationSession {
         this.emitEvent("reconnecting", { attempt: reconnectAttempt, delay_s: delaySec, reason: outcome.error }, true);
         await this.sleepCancellable(delaySec * 1000, overallDeadline);
       } catch (error) {
+        await local?.close().catch(() => undefined);
+        this.activeVirtual = null;
         await tunnel?.close().catch(() => undefined);
         this.activeTunnel = null;
 
         if (this.cancelled) break;
         const errText = error instanceof Error ? error.message : String(error);
 
-        if (reconnectAttempt === 0 && isCellularGuideCandidate(error)) {
+        if (!virtual && reconnectAttempt === 0 && isCellularGuideCandidate(error)) {
           this.onUnrecoverableGuide?.(error);
         }
 
         if (
           configuration.mode !== "send" ||
-          error instanceof LoopbackSetupError ||
+          virtual || error instanceof LoopbackSetupError ||
           (cumulativePackets === 0 && reconnectAttempt >= 2)
         ) {
           snapshot.lastError = errText;
@@ -368,6 +402,7 @@ export class AccessoryLocationSession {
 
   private async runOnStream(options: {
     stream: ByteStream;
+    onReady?: () => void;
     configuration: SessionConfiguration;
     mfiSigner: MFiSigner;
     initialSnapshot: SessionSnapshot;
@@ -379,11 +414,14 @@ export class AccessoryLocationSession {
     const initialPacketCount = snapshot.packetsAcknowledged;
     this.onSnapshot({ ...snapshot });
 
+    const virtual = configuration.connectionMethod === "virtual";
     const link = new IAP2Link(stream, (event, details) => this.emitEvent(event, details));
     this.activeLink = link;
+    let resetSent = false;
 
     try {
       await link.handshake();
+      if (!this.cancelled) options.onReady?.();
       snapshot.linkReady = true;
       this.onSnapshot({ ...snapshot });
 
@@ -416,6 +454,7 @@ export class AccessoryLocationSession {
               }
             }
             await link.sendReset();
+            resetSent = true;
             this.emitEvent("iap2_link_reset_sent", { reason });
             await delay(50);
           }
@@ -427,12 +466,17 @@ export class AccessoryLocationSession {
         }
 
         const now = Date.now();
-        if (deadline !== null && now >= deadline) break;
-        if (!snapshot.authenticated && now >= authDeadline) {
+        if (deadline !== null && now >= deadline) {
+          if (virtual && (!snapshot.identified || !snapshot.authenticated)) {
+            throw new IAP2LinkError("timeout", "Accessory identification/authentication timed out");
+          }
+          break;
+        }
+        if ((!snapshot.authenticated || (virtual && !snapshot.identified)) && now >= authDeadline) {
           throw new IAP2LinkError("timeout", "Accessory identification/authentication timed out");
         }
 
-        let pollSliceMs = 1000;
+        let pollSliceMs = virtual ? 150 : 1000;
         if (
           configuration.mode === "send" &&
           snapshot.identified &&
@@ -460,6 +504,7 @@ export class AccessoryLocationSession {
         }
 
         const message = await link.receive(pollSliceMs);
+        if (virtual && this.cancelled) break;
         if (message) {
           const fields = IAP2Parameter.parseParameters(message.body);
           this.emitEvent("message", {
@@ -593,6 +638,7 @@ export class AccessoryLocationSession {
             }
           }
 
+          if (virtual && this.cancelled) break;
           const tickNow = Date.now();
           const burstActive = !this.coreLocationConfirmed && tickNow < this.fastBurstUntil;
           const due = [...activeSentences]
@@ -642,12 +688,12 @@ export class AccessoryLocationSession {
         }
       }
 
-      if (this.cancelled && snapshot.authenticated) {
+      if ((this.cancelled || virtual) && snapshot.authenticated) {
         // 停止三步柔和退位（同步上游 v1.0.2）：
         // 1) 向真实回落坐标发送高误差 (HDOP=35.0) 劣化报文让室内 Wi-Fi/蜂窝优先接管；
         // 2) 发送无效定位报文 (quality=0 / V)；
         // 3) 发送 iAP2 RST 通知系统立即卸载外设源。
-        if (activeSentences.size > 0) {
+        if (activeSentences.size > 0 && (!virtual || snapshot.packetsAcknowledged > initialPacketCount)) {
           const sortedIds = [...activeSentences].sort((a, b) => a - b);
           const degradeLoc = this.fallbackRealLocation ?? this.locationBox.get();
           const degradedMap = NMEAGenerator.locationSentences(degradeLoc, new Date(), {
@@ -657,7 +703,7 @@ export class AccessoryLocationSession {
           const degradedOutgoing = sortedIds
             .map((id) => degradedMap[id])
             .filter((s): s is string => typeof s === "string");
-          if (degradedOutgoing.length > 0) {
+          if (degradedOutgoing.length > 0 && (!virtual || this.fallbackRealLocation)) {
             await link.sendBestEffort(NMEAGenerator.locationMessage(degradedOutgoing), 200);
             this.emitEvent("location_degraded_sent", {
               hdop: 35.0,
@@ -677,6 +723,7 @@ export class AccessoryLocationSession {
           }
         }
         await link.sendReset();
+        resetSent = true;
         this.emitEvent("iap2_link_reset_sent");
         await delay(40);
       }
@@ -686,7 +733,7 @@ export class AccessoryLocationSession {
         authenticated: snapshot.authenticated,
         location_packets_acknowledged: snapshot.packetsAcknowledged,
       });
-      if (!keepRunningOnExit) {
+      if (!virtual && !keepRunningOnExit) {
         snapshot.isRunning = false;
         this.onSnapshot({ ...snapshot });
       }
@@ -694,7 +741,7 @@ export class AccessoryLocationSession {
     } catch (error) {
       if (this.cancelled) {
         this.emitEvent("stopped", { reason: "user_cancelled" });
-        if (!keepRunningOnExit) {
+        if (!virtual && !keepRunningOnExit) {
           snapshot.isRunning = false;
           this.onSnapshot({ ...snapshot });
         }
@@ -707,7 +754,7 @@ export class AccessoryLocationSession {
         snapshot.lastError = message;
         this.emitEvent("error", { detail: message }, true);
         snapshot.isRunning = false;
-        this.onSnapshot({ ...snapshot });
+        if (!virtual) this.onSnapshot({ ...snapshot });
         return isFatal
           ? { kind: "fatalError", error: message }
           : {
@@ -724,6 +771,7 @@ export class AccessoryLocationSession {
         packetCount: snapshot.packetsAcknowledged,
       };
     } finally {
+      if (virtual && snapshot.linkReady && !resetSent) await link.sendReset();
       await link.close().catch(() => undefined);
       this.activeLink = null;
     }

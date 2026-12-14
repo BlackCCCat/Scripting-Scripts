@@ -30,7 +30,9 @@ export function loadSettings(): AppSettings {
   const rawLang: string | undefined = saved?.language;
   const language: AppSettings["language"] =
     rawLang === "en" || rawLang === "zh-Hans" || rawLang === "system" ? rawLang : "system";
-  return { ...DEFAULT_SETTINGS, ...(saved ?? {}), tunnelSource, language };
+  const connectionMethod = saved?.connectionMethod === "loopback" || saved?.connectionMethod === "virtual"
+    ? saved.connectionMethod : DEFAULT_SETTINGS.connectionMethod;
+  return { ...DEFAULT_SETTINGS, ...(saved ?? {}), connectionMethod, tunnelSource, language };
 }
 
 export function saveSettings(settings: AppSettings): boolean {
@@ -42,6 +44,7 @@ export function buildSessionConfigFromSettings(
   mode: "probe" | "send",
 ) {
   return {
+    connectionMethod: settings.connectionMethod,
     serviceName: settings.serviceName.trim() || DEFAULT_SERVICE_NAME,
     mode,
     intervalSeconds: Math.min(5, Math.max(0.25, settings.intervalSeconds || 1.0)),

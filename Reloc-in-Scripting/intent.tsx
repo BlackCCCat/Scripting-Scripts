@@ -1,5 +1,5 @@
 import { Intent, Navigation, Script } from "scripting";
-import { App } from "./index";
+import { App, waitForRelease } from "./index";
 import { parseAndConvertToMapCoord } from "./utils/coords";
 import { formatText, getStrings, loadActiveLanguage } from "./utils/i18n";
 
@@ -35,6 +35,7 @@ async function run() {
     element: <App shared={shared} />,
     modalPresentationStyle: "fullScreen",
   });
+  await waitForRelease();
   Script.exit();
 }
 

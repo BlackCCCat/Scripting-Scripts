@@ -408,7 +408,7 @@ export function MapPickerView(props: MapPickerViewProps) {
           ? s.map.statusChecking
           : props.connectionState === "failed"
             ? s.map.statusFailed
-            : s.map.statusPendingVerify;
+            : settings.connectionMethod === "virtual" ? s.virtual.pending : s.map.statusPendingVerify;
 
   const cardAccentColor: Color = hasPendingShift
     ? RELOC_COLORS.amber

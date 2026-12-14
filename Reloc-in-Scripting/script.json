@@ -2,7 +2,7 @@
   "name": "Reloc in Scripting",
   "icon": "mappin.and.ellipse",
   "color": "#2B73F5",
-  "version": "1.4.0",
+  "version": "1.5.1",
   "runInApp": true,
   "permissions": [
     "localDevVPN",
@@ -16,10 +16,10 @@
     "en": "Reloc in Scripting",
     "zh": "Reloc in Scripting"
   },
-  "description": "通过 Loopback 复用原生 RSD 或 Python CDTunnel，使用本地 MFi 凭据与 CarKit / iAP2 / NMEA 模拟定位。",
+  "description": "支持本机虚拟外设与 Loopback 两种连接方式，使用本地 MFi 凭据和 iAP2 模拟定位。",
   "localizedDescriptions": {
-    "en": "Peripheral location simulation using CarKit, iAP2 and local MFi credentials over native RSD or Python CDTunnel provided by Loopback.",
-    "zh": "通过 Loopback 复用原生 RSD 或 Python CDTunnel，使用本地 MFi 凭据与 CarKit / iAP2 / NMEA 模拟定位。"
+    "en": "Simulate location via a local virtual accessory or Loopback with iAP2 and local MFi credentials.",
+    "zh": "支持本机虚拟外设与 Loopback 两种连接方式，使用本地 MFi 凭据和 iAP2 模拟定位。"
   },
   "remoteResource": {
     "autoUpdateInterval": 86400,

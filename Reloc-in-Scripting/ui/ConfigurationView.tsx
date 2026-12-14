@@ -45,7 +45,7 @@ import type {
   MapDisplayStyle,
   PairingStatus,
 } from "../types";
-import type { LoopbackStatus } from "../services/rsd/client/loopback";
+import { currentEngineTitle, type ProviderStatus } from "../services/rsd/engine";
 import { formatText, getStrings } from "../utils/i18n";
 import {
   clearMFiCredentials,
@@ -67,7 +67,7 @@ interface ConfigurationViewProps {
   settings: AppSettings;
   mfiStatus: MFiStatus;
   pairingStatus: PairingStatus;
-  provider: LoopbackStatus | null;
+  provider: ProviderStatus | null;
   pairingInProgress: boolean;
   pairingPIN: string;
   pairingStepMessage: string;
@@ -240,6 +240,7 @@ export function ConfigurationView(props: ConfigurationViewProps) {
     }
   }
 
+  const virtual = settings.connectionMethod === "virtual";
   const paired = props.provider?.status === "paired" || props.provider?.status === "tunnel_open";
   const allReady = mfiStatus.isLoaded && connVerified === true;
   const partialReady = paired || mfiStatus.isLoaded;
@@ -370,10 +371,10 @@ export function ConfigurationView(props: ConfigurationViewProps) {
 
               <VStack alignment="leading" spacing={3}>
                 <Text font="headline">
-                  {allReady ? s.config.heroReadyTitle : s.config.heroSetupTitle}
+                  {allReady ? s.config.heroReadyTitle : virtual ? s.virtual.setup : s.config.heroSetupTitle}
                 </Text>
                 <Text font="caption" foregroundStyle="secondaryLabel">
-                  {allReady ? s.config.heroReadySub : s.config.heroSetupSub}
+                  {allReady ? s.config.heroReadySub : virtual ? s.virtual.hint : s.config.heroSetupSub}
                 </Text>
               </VStack>
               <Spacer />
@@ -381,9 +382,9 @@ export function ConfigurationView(props: ConfigurationViewProps) {
 
             <HStack spacing={10}>
               <MetricTile
-                title={s.config.tilePairing}
-                value={paired ? s.config.tilePairingSaved : props.provider ? s.config.tilePairingEmpty : "—"}
-                tint={paired ? RELOC_COLORS.emerald : "secondaryLabel"}
+                title={virtual ? s.virtual.method : s.config.tilePairing}
+                value={virtual ? s.virtual.local : paired ? s.config.tilePairingSaved : props.provider ? s.config.tilePairingEmpty : "—"}
+                tint={virtual ? RELOC_COLORS.accent : paired ? RELOC_COLORS.emerald : "secondaryLabel"}
               />
               <MetricTile
                 title={s.config.tileMFi}
@@ -391,7 +392,7 @@ export function ConfigurationView(props: ConfigurationViewProps) {
                 tint={mfiStatus.isLoaded ? RELOC_COLORS.emerald : RELOC_COLORS.amber}
               />
               <MetricTile
-                title={s.config.tileService}
+                title={virtual ? "iAP2" : s.config.tileService}
                 value={serviceStatusText}
                 tint={serviceStatusTint}
               />
@@ -399,14 +400,24 @@ export function ConfigurationView(props: ConfigurationViewProps) {
           </VStack>
         </Section>
 
-        <Section header={<StepSectionHeader number="01" title={s.config.step1Title} />}>
-          <LabeledContent title={s.loopback.method}>
-            <Text foregroundStyle="secondaryLabel">
-              {props.provider?.backend === "python" ? "Python CDTunnel" : props.provider?.backend === "native" ? s.loopback.native : "Loopback"}
-            </Text>
-          </LabeledContent>
-          <Text font="caption" foregroundStyle="secondaryLabel">{s.loopback.guide}</Text>
+        <Section header={<StepSectionHeader number="01" title={s.virtual.method} />}>
           <Picker
+            title={s.virtual.method}
+            value={settings.connectionMethod}
+            onChanged={(v: string) => updateSetting("connectionMethod", v === "loopback" ? "loopback" : "virtual")}
+            disabled={testingConn || props.isSessionRunning || props.pairingInProgress}
+            pickerStyle="segmented"
+          >
+            <Text tag="virtual">{s.virtual.name}</Text>
+            <Text tag="loopback">Loopback</Text>
+          </Picker>
+          {virtual ? null : <LabeledContent title={s.loopback.method}>
+            <Text foregroundStyle="secondaryLabel">
+              {currentEngineTitle(props.provider, s.loopback)}
+            </Text>
+          </LabeledContent>}
+          <Text font="caption" foregroundStyle="secondaryLabel">{virtual ? s.virtual.guide : s.loopback.guide}</Text>
+          {virtual ? null : <Picker
             disabled={testingConn || props.isSessionRunning || props.pairingInProgress}
             label={
               <HStack spacing={10}>
@@ -419,7 +430,7 @@ export function ConfigurationView(props: ConfigurationViewProps) {
           >
             <Text tag={DEFAULT_SERVICE_NAME}>{DEFAULT_SERVICE_NAME}</Text>
             <Text tag={SHIM_SERVICE_NAME}>{SHIM_SERVICE_NAME}</Text>
-          </Picker>
+          </Picker>}
 
           <Button
             disabled={testingConn || props.isSessionRunning || props.pairingInProgress}
@@ -448,8 +459,8 @@ export function ConfigurationView(props: ConfigurationViewProps) {
               )}
               <Text foregroundStyle="label">
                 {testingConn
-                  ? s.config.testConnChecking
-                  : connVerified === true
+                  ? (virtual ? s.virtual.preflight : s.config.testConnChecking)
+                  : virtual ? s.virtual.test : connVerified === true
                     ? s.config.testConnRetest
                     : s.config.testConnRun}
               </Text>
@@ -464,7 +475,7 @@ export function ConfigurationView(props: ConfigurationViewProps) {
         </Section>
 
         {/* 02 设备配对 (Remote Pairing) */}
-        <Section header={<StepSectionHeader number="02" title={s.config.step2Title} />}>
+        {virtual ? null : <Section header={<StepSectionHeader number="02" title={s.config.step2Title} />}>
           <Text font="caption" foregroundStyle="secondaryLabel">{s.loopback.pairingGuide}</Text>
           <DisclosureGroup title={s.loopback.localTools}>
             <Text font="caption" foregroundStyle="secondaryLabel">{s.loopback.localHint}</Text>
@@ -679,10 +690,10 @@ export function ConfigurationView(props: ConfigurationViewProps) {
               </Button>
             ) : null}
           </DisclosureGroup>
-        </Section>
+        </Section>}
 
         {/* 03 MFi 本地凭据导入 */}
-        <Section header={<StepSectionHeader number="03" title={s.config.step3Title} />}>
+        <Section header={<StepSectionHeader number={virtual ? "02" : "03"} title={s.config.step3Title} />}>
           <HStack spacing={10}>
             <SettingsIconBadge
               systemName={mfiStatus.isLoaded ? "checkmark.shield.fill" : "shield.slash.fill"}
@@ -783,7 +794,7 @@ export function ConfigurationView(props: ConfigurationViewProps) {
         </Section>
 
         {/* 04 定位与外观选项 */}
-        <Section header={<StepSectionHeader number="04" title={s.config.step4Title} />}>
+        <Section header={<StepSectionHeader number={virtual ? "03" : "04"} title={s.config.step4Title} />}>
           <Stepper
             onIncrement={() => {
               const next = Math.min(5.0, Math.round((settings.intervalSeconds + 0.25) * 100) / 100);
@@ -909,7 +920,7 @@ export function ConfigurationView(props: ConfigurationViewProps) {
         </Section>
 
         {/* 05 海外搜索服务 */}
-        <Section header={<StepSectionHeader number="05" title={s.config.step5Title} />}>
+        <Section header={<StepSectionHeader number={virtual ? "04" : "05"} title={s.config.step5Title} />}>
           <HStack spacing={10}>
             <SettingsIconBadge systemName="magnifyingglass.circle.fill" color="systemBlue" />
             <TextField
@@ -928,7 +939,7 @@ export function ConfigurationView(props: ConfigurationViewProps) {
         </Section>
 
         {/* 06 快捷指令配置 */}
-        <Section header={<StepSectionHeader number="06" title={s.config.step6Title} />}>
+        <Section header={<StepSectionHeader number={virtual ? "05" : "06"} title={s.config.step6Title} />}>
           <Toggle
             value={settings.shortcutButtonEnabled}
             onChanged={(v) => updateSetting("shortcutButtonEnabled", v)}

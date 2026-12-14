@@ -56,6 +56,7 @@ export const DEFAULT_FAVORITES: FavoriteLocation[] = [
 export const DEFAULT_GLOBAL_SEARCH_ENDPOINT = "https://wloc-pages.pages.dev/api/search";
 
 export const DEFAULT_SETTINGS: AppSettings = {
+  connectionMethod: "virtual",
   tunnelSource: "proxyApp",
   host: DEFAULT_HOST,
   remotePort: DEFAULT_REMOTE_PORT,
