@@ -1,12 +1,13 @@
 import { tx } from "../core/i18n";
 import { vpnSupport } from "./apiSupport";
+import { sdkMissing } from "./sdkRuntime";
 import { wasmMissing } from "./wasm/transport";
 
-export type Backend = "native" | "python" | "wasm";
+export type Backend = "native" | "python" | "wasm" | "sdk";
 export type Mode = Backend | "auto";
 const MODE = "loopback.rsd.mode";
 const unavailable = new Set<Backend>();
-type Measured = "wasm" | "python";
+type Measured = Exclude<Backend, "native">;
 
 function speedKey(engine: Measured) {
   return "loopback.rsd.upload.v1." + Device.appVersion + "." + engine;
@@ -23,7 +24,7 @@ export function speed(engine: Measured) {
 }
 
 function normalizeMode(value: unknown): Mode {
-  return value === "native" || value === "python" || value === "wasm" ? value : "auto";
+  return value === "native" || value === "python" || value === "wasm" || value === "sdk" ? value : "auto";
 }
 
 export function mode(): Mode {
@@ -40,9 +41,11 @@ export function setMode(value: string) {
 export function skipEngine(engine: Backend) { unavailable.add(engine); }
 
 function automaticOrder(): Backend[] {
-  const order: Backend[] = speed("python") > speed("wasm") ? ["python", "wasm"] : ["wasm", "python"];
-  order.push("native");
-  return order.filter(engine => !missingBackend(engine).length);
+  const order: Measured[] = ["wasm", "python", "sdk"];
+  const ranked = order.map(engine => ({ engine, score: speed(engine) }));
+  ranked.sort((a, b) => b.score - a.score);
+  const all: Backend[] = [...ranked.map(item => item.engine), "native"];
+  return all.filter(engine => !missingBackend(engine).length);
 }
 
 export function selectedBackend(): Backend {
@@ -60,11 +63,13 @@ export function candidates(preferred?: Backend): Backend[] {
 export function missingBackend(backend = selectedBackend()): string[] {
   if (backend === "native") return vpnSupport().missing;
   if (backend === "wasm") return wasmMissing();
+  if (backend === "sdk") return sdkMissing();
   return typeof Python !== "undefined" && typeof Python.runFile === "function" ? [] : ["Python.runFile"];
 }
 
 export function backendTitle(backend: Backend) {
   if (backend === "wasm") return "WASM · smoltcp";
+  if (backend === "sdk") return "rsd-sdk · TypeScript";
   return backend === "python" ? "Python · CDTunnel" : tx("原生 RSD", "Native RSD");
 }
 

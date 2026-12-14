@@ -18,6 +18,8 @@ import { withTimeout, type ByteStream } from "../core/stream";
 import { connectTCP, probeTCP } from "../core/tcp";
 import { PlistServiceClient } from "./lockdown";
 import { loadStack, type Stack } from "./wasm/transport";
+import { checkSdk } from "./sdkSetup";
+import { startSdk } from "./sdkTunnel";
 import { startWasm } from "./wasm/tunnel";
 import type { Backend } from "./backend";
 import type { Tunnel } from "./bridge";
@@ -234,8 +236,8 @@ export class DeviceSession {
   static async open(record: PairingRecord, settings: ConnectionSettings, backend: Backend, log: StatusReporter): Promise<DeviceSession | Tunnel> {
     const rsd = backend === "native" ? requireVpnSupport().rsd : null;
     let stack: Stack | undefined;
-    if (backend === "python") {
-      try { await checkPython(); }
+    if (backend === "python" || backend === "sdk") {
+      try { await (backend === "sdk" ? checkSdk() : checkPython()); }
       catch (e) { throw new TransportError(e); }
     }
     if (backend === "wasm") {
@@ -267,7 +269,9 @@ export class DeviceSession {
       try {
         const tunnel = stack
           ? await startWasm(stack, pairing.host, port, preSharedKey)
-          : await startPython(pairing.host, port, preSharedKey);
+          : backend === "sdk"
+            ? await startSdk(pairing.host, port, preSharedKey)
+            : await startPython(pairing.host, port, preSharedKey);
         const release = () => pairing.client.close().catch(() => undefined);
         void tunnel.finished.then(release, release);
         return tunnel;

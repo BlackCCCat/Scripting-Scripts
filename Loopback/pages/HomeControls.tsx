@@ -36,6 +36,7 @@ export function BackendPicker({ refresh }: RefreshProps) {
       <Text tag="auto">{tx("自动", "Automatic")}</Text>
       <Text tag="wasm">{backendTitle("wasm")}</Text>
       <Text tag="python">{backendTitle("python")}</Text>
+      <Text tag="sdk">{backendTitle("sdk")}</Text>
       <Text tag="native">{backendTitle("native")}</Text>
     </Picker>
   );

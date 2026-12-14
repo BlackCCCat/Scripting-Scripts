@@ -31,7 +31,8 @@ import { backendTitle, missingBackend } from "./kit/backend";
 import { unsupportedMessage } from "./kit/apiSupport";
 import { PairingPage as ProbePairingPage } from "./pages/probe/PairingPage";
 import { connectionLocked, Row, Working, useSession } from "./pages/TunnelState";
-import { PythonPackageSheet } from "./pages/PythonPackages";
+import { PackageSheet } from "./pages/PackageSheet";
+import { checkSdk, sdkBusy, sdkSetup } from "./kit/sdkSetup";
 import { checkPython, readyCount, snapshot } from "./kit/python";
 import { ScriptCommands, ServiceDirectory, SpeedTest, UploadSpeedTest } from "./pages/TunnelDetails";
 import { homeToolbar, LanguageSection, BackendPicker } from "./pages/HomeControls";
@@ -64,7 +65,7 @@ function ActionRow({ title, subtitle, systemImage, color }: { title: string; sub
 
 export function App({ pairingOnly = false }: { pairingOnly?: boolean } = {}) {
   const dismiss = Navigation.useDismiss();
-  const { active, busy, preparing, preflight, refresh } = useSession();
+  const { active, busy, preparing, preflight, sdk, refresh } = useSession();
   const backend = deviceHub.backend;
   const python = backend === "python";
   const bridged = backend !== "native";
@@ -83,21 +84,23 @@ export function App({ pairingOnly = false }: { pairingOnly?: boolean } = {}) {
   }, []);
 
   useEffect(() => {
-    if (pairingOnly || !python || missing.length || busy || active || preflight || connectionLocked()) return;
-    void checkPython().catch(() => undefined);
-  }, [pairingOnly, python, missing.length, busy, active, preflight]);
+    if (pairingOnly || missing.length || busy || active || connectionLocked()) return;
+    if (python && !preflight) void checkPython().catch(() => undefined);
+    if (backend === "sdk" && sdk.stage === "idle") void checkSdk().catch(() => undefined);
+  }, [pairingOnly, backend, missing.length, busy, active, preflight, sdk.stage]);
 
   const [showPackages, setShowPackages] = useState(false);
-  const installing = preflight?.packages.some(pkg => pkg.state === "installing") ?? false;
+  const installing = backend === "sdk" ? sdkBusy() : python && !!preflight?.packages.some(pkg => pkg.state === "installing");
+  const setupError = backend === "sdk" ? sdk.error : python ? preflight?.error : undefined;
   useEffect(() => {
-    if (pairingOnly || !python || preflight?.ok) setShowPackages(false);
-    else if (installing || preflight?.error) setShowPackages(true);
-  }, [pairingOnly, python, installing, preflight?.ok, preflight?.error]);
+    if (pairingOnly || (!installing && !setupError && !(python && preparing))) setShowPackages(false);
+    else if (installing || setupError) setShowPackages(true);
+  }, [pairingOnly, python, preparing, installing, setupError]);
 
   function retryPackages() {
     if (connectionLocked()) return;
     setError("");
-    void checkPython().catch(() => undefined);
+    void (backend === "sdk" ? checkSdk() : checkPython()).catch(() => undefined);
   }
 
   function resetFeedback() {
@@ -126,7 +129,8 @@ export function App({ pairingOnly = false }: { pairingOnly?: boolean } = {}) {
       setOccupied("");
     } catch (failure) {
       // The installation sheet already shows package errors and a retry action.
-      setError(snapshot().preflight?.error && deviceHub.backend === "python" ? ""
+      const reported = deviceHub.backend === "sdk" ? sdkSetup().error : deviceHub.backend === "python" && snapshot().preflight?.error;
+      setError(reported ? ""
         : failure instanceof Error ? failure.message : describeError(failure));
       setOccupied(holderText(readHolder(), selfName()));
     } finally {
@@ -150,6 +154,7 @@ export function App({ pairingOnly = false }: { pairingOnly?: boolean } = {}) {
   const packages = preflight?.packages ?? [];
   const ready = readyCount(preflight);
   const checkDetail = backend === "wasm" ? tx("检查 WebAssembly 与 node:tls", "Check WebAssembly and node:tls")
+    : backend === "sdk" ? tx("检查 rsd-sdk 和 Scripting 适配器", "Check rsd-sdk and the Scripting adapter")
     : !python ? tx("检查设备和原生 RSD 接口", "Check the device and native RSD APIs")
     : preparing ? tx("正在准备 Python 环境…", "Preparing Python…")
     : !preflight ? tx("检查设备、Python 包与 OpenSSL", "Check the device, Python packages and OpenSSL")
@@ -167,7 +172,7 @@ export function App({ pairingOnly = false }: { pairingOnly?: boolean } = {}) {
       sheet={{
         isPresented: showPackages,
         onChanged: setShowPackages,
-        content: <PythonPackageSheet close={() => setShowPackages(false)} retry={retryPackages} />,
+        content: <PackageSheet npm={backend === "sdk"} close={() => setShowPackages(false)} retry={retryPackages} />,
       }}
     >
       <List
@@ -182,9 +187,8 @@ export function App({ pairingOnly = false }: { pairingOnly?: boolean } = {}) {
               <VStack alignment="leading" spacing={4}>
                 <Text fontWeight="semibold">{tx("当前版本不支持所选连接方式", "The selected RSD method is unavailable")}</Text>
                 <Text font="caption" foregroundStyle="secondaryLabel">
-                  {bridged || missingBackend("python").length ? unsupportedMessage(missing)
-                    : tx("缺少原生 RSD 接口。请在下方选择「自动」或「Python · CDTunnel」。",
-                      "Native RSD is unavailable. Select Automatic or Python · CDTunnel below.")}
+                  {bridged ? unsupportedMessage(missing)
+                    : tx("缺少原生 RSD 接口，请选择「自动」尝试其他方式。", "Native RSD is unavailable. Select Automatic to try another method.")}
                 </Text>
               </VStack>
             </HStack>
@@ -215,8 +219,8 @@ export function App({ pairingOnly = false }: { pairingOnly?: boolean } = {}) {
           {!working && !active && paired ? (
             <Button title={tx("验证一次", "Verify Once")} systemImage="bolt.horizontal.circle" disabled={busy || !!missing.length} action={() => connect("verify")} />
           ) : null}
-          {python && (installing || preflight?.error) ? (
-            <Button title={installing ? tx("查看安装进度", "View Installation Progress") : tx("查看 Python 检测错误", "View Python Error")}
+          {installing || setupError ? (
+            <Button title={installing ? tx("查看安装进度", "View Installation Progress") : python ? tx("查看 Python 检测错误", "View Python Error") : tx("查看 npm 安装错误", "View npm Error")}
               systemImage={installing ? "arrow.down.circle" : "exclamationmark.circle"} action={() => setShowPackages(true)} />
           ) : null}
         </Section>

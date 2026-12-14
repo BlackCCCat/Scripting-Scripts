@@ -1,7 +1,7 @@
-import { Button, HStack, List, NavigationStack, ProgressView, Section, Spacer, Text, VStack } from "scripting";
+import { Button, HStack, ProgressView, Section, Spacer, Text, VStack } from "scripting";
 import { tx } from "../core/i18n";
 import { readyCount, type Preflight } from "../kit/python";
-import { Row, useSession, Working } from "./TunnelState";
+import { Row, Working } from "./TunnelState";
 
 type Props = {
   report?: Preflight;
@@ -46,24 +46,5 @@ export function PythonPackages({ report, preparing, details, retry }: Props) {
       {report?.error ? <Text font="footnote" foregroundStyle="systemRed">{report.error}</Text> : null}
       {report?.error && retry ? <Button title={tx("重试", "Retry")} systemImage="arrow.clockwise" action={retry} /> : null}
     </Section>
-  );
-}
-
-export function PythonPackageSheet({ close, retry }: { close: () => void; retry: () => void }) {
-  const { preflight, preparing, busy, active } = useSession();
-  return (
-    <NavigationStack presentationDetents={["medium", "large"]} presentationDragIndicator="visible">
-      <List
-        listStyle="insetGroup"
-        navigationTitle={preflight?.error ? tx("Python 环境检测失败", "Python Setup Failed") : tx("安装 Python 依赖", "Install Python Packages")}
-        navigationBarTitleDisplayMode="inline"
-        toolbar={{
-          cancellationAction: <Button title={preparing ? tx("收起", "Hide") : tx("关闭", "Close")}
-            systemImage={preparing ? "chevron.down" : "xmark"} labelStyle="iconOnly" action={close} />,
-        }}
-      >
-        <PythonPackages report={preflight} preparing={preparing} retry={busy || active ? undefined : retry} />
-      </List>
-    </NavigationStack>
   );
 }

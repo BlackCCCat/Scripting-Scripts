@@ -1,6 +1,6 @@
 # Loopback
 
-Loopback is a Scripting script for pairing an iOS device and keeping a WASM, Python CDTunnel or native RSD connection ready for other scripts.
+Loopback is a Scripting script for pairing an iOS device and keeping a WASM, Python CDTunnel, rsd-sdk or native RSD connection ready for other scripts.
 
 The script stores pairing credentials **only in its own Keychain**. It never returns a pairing record, private key, PSK, or pairing file to another script.
 
@@ -16,7 +16,7 @@ Invocation and pairing behavior:
 - For an already paired device, `ensureTunnel` opens a tunnel directly when needed without opening the UI.
 - If no pairing exists, `ensureTunnel` opens or reuses the pairing page and waits up to 120 seconds for the pairing record to be saved successfully before opening the tunnel. Successful pairing does not require closing the page.
 - Closing the page while still unpaired returns `not_paired` to the waiting `ensureTunnel` call.
-- **Connection Settings → Background** has two independent options, both off by default. **Exit When Idle** waits 1, 3, 5 or 10 minutes (default 1) while connected with the page hidden. Open WASM and Python channels prevent exit. The timer restarts when the last channel closes. Status checks do not reset it. Native RSD checks and releases only Loopback’s own handle. The Home tab disconnects without exiting.
+- **Connection Settings → Background** has two independent options, both off by default. **Exit When Idle** waits 1, 3, 5 or 10 minutes (default 1) while connected with the page hidden. Open WASM, Python and rsd-sdk channels prevent exit. The timer restarts when the last channel closes. Status checks do not reset it. Native RSD checks and releases only Loopback’s own handle. The Home tab disconnects without exiting.
 - **Background Keep-Alive** uses Location by default or Audio if selected. When enabled, it requests the selected resource only while connected and releases it on disconnect or exit. Loopback requests coarse location (about 3 km when used alone) without reading or storing coordinates. Other active location requests may affect the accuracy used by the system. iOS can still suspend the script and delay exit. Pairing uses a separate temporary request.
 - After pairing, minimize the page if desired. Other scripts can call `ensureTunnel` and then attach their own RSD tunnel handle.
 - `status` and `releaseTunnel` never open the UI.
@@ -51,23 +51,24 @@ The recommended total client timeout is `180000` ms to allow for pairing and tun
 
 ### Build compatibility
 
-**Automatic** tries WASM, Python, then native RSD when no measurements exist. It skips unavailable methods. Manual selection persists and never falls back. Automatic retries can only occur during setup, using fresh pairing verification and a new listener. An active transfer is never moved or resubmitted.
+**Automatic** tries WASM, Python, rsd-sdk, then native RSD when no measurements exist. It skips unavailable methods. Manual selection persists and never falls back. Automatic retries can only occur during setup, using fresh pairing verification and a new listener. An active transfer is never moved or resubmitted.
 
 - **WASM · smoltcp** uses `node:tls` with TLS 1.2 PSK and the smoltcp module embedded in `kit/wasm/stackBytes.ts` for IPv6 TCP. The host needs WebAssembly and PSK callbacks. Use **Verify Once** to check the handshake.
 - **Python · CDTunnel** uses Python OpenSSL and pmd_pytcp.
+- **rsd-sdk · TypeScript** uses the npm package’s Scripting adapter and `openTunnel` for TLS-PSK and IPv6 TCP. It shares Loopback’s pairing, RemoteXPC handshake and directory, without Python or WebAssembly. Loopback checks the package when selected or reached by Automatic. If missing, it runs `npm install rsd-sdk@0.1.3` through `Shell.run` in the script directory. The setup sheet closes after the adapter loads and offers Retry on failure. Status queries never install packages.
 - **Native RSD** uses `DeviceServices` or the legacy `VPN.localDevVPN` API. Select this explicitly to mount a developer image.
 
-To compare performance, run **Upload Test** once each in WASM and Python with the same VPN source. Disconnect and return to **Automatic**. It favors the higher average from each engine’s latest complete, cleaned-up upload for the current Scripting version. A single measured method takes precedence. Repeat after changing networks.
+To compare performance, run **Upload Test** once each in WASM, Python and rsd-sdk with the same VPN source. Disconnect and return to **Automatic**. It favors the higher average from each engine’s latest complete, cleaned-up upload for the current Scripting version. A single measured method takes precedence. Repeat after changing networks.
 
-All transports share the VPN source, address and pairing port in **Connection Settings**. Choose **External VPN** for external reflection. Disconnect before changing the method or these settings. After pairing, **Connect and Keep Open** shows the service directory and lets other scripts reuse the tunnel. **Verify Once** releases the test connection when finished. Python mode also offers package checks and a tunnel speed test.
+All transports share the VPN source, address and pairing port in **Connection Settings**. Choose **External VPN** for external reflection. Disconnect before changing the method or these settings. After pairing, **Connect and Keep Open** shows the service directory and lets other scripts reuse the tunnel. **Verify Once** releases the test connection when finished. Python mode also offers package checks.
 
-In WASM and Python modes, **Tunnel Speed Test** measures TCP connection and service check-in using the advertised AFC service. If AFC is unavailable, it checks in with the diagnostics service without requesting diagnostics. This test does not repeat the RemoteXPC directory handshake or refresh the shared directory. **Test Upload Speed** is a separate manual test that writes a uniquely named 32 MiB temporary file over one AFC connection. Average and peak rates include acknowledgements for each 1 MiB write. Loopback removes the file after the test and retries cleanup on a fresh connection after an interruption. Run the test while other transfers are idle. It uses one service channel and temporary device storage.
+In WASM, Python and rsd-sdk modes, **Tunnel Speed Test** measures TCP connection and service check-in using the advertised AFC service. If AFC is unavailable, it checks in with the diagnostics service without requesting diagnostics. This test does not repeat the RemoteXPC directory handshake or refresh the shared directory. **Test Upload Speed** is a separate manual test that writes a uniquely named 32 MiB temporary file over one AFC connection. Average and peak rates include acknowledgements for each 1 MiB write. Loopback removes the file after the test and retries cleanup on a fresh connection after an interruption. Run the test while other transfers are idle. It uses one service channel and temporary device storage.
 
 The Python bridge uses the negotiated send MSS and observed traffic to select its read limit. On large-MSS connections, 128 KiB of bulk traffic can trigger 64 KiB reads and TCP_NODELAY. Small segments and control requests keep 16 KiB reads. All paths retain queue backpressure.
 
 The home page checks dependencies automatically on first use of Python mode. A sheet opens for missing packages and shows how many are ready. Reopen it under **Status** if you hide it. It closes on success and offers **Retry** on failure. Checks reuse verified legacy cache files and matching local packages. For missing packages, Loopback runs `pip install` through `Shell.run` with pinned versions and SHA-256 hashes, then verifies imports in the tunnel's Python interpreter. Initial installation requires network access and Shell permission. The private installation works offline. WASM and native RSD require no Python packages.
 
-`status` and `ensureTunnel` report `engine`, `backend` and an active `sessionId`. Both WASM and Python report `backend: "python"` to preserve the authenticated localhost protocol for existing clients. Copy `client/loopback.ts` into your script. Pass the result of `openLoopback()` to `attachLoopbackTunnel(state)` for directory lookup and byte streams on all transports. Close the client handle when finished. Local channels end when Loopback exits or releases its session. Image installation and the following `DeviceServices.openRSDSession` example require native RSD.
+`status` and `ensureTunnel` report `engine`, `backend` and an active `sessionId`. The three local engines (`wasm`, `python` and `sdk`) report `backend: "python"` to preserve the authenticated localhost protocol for existing clients. Copy `client/loopback.ts` into your script. Pass the result of `openLoopback()` to `attachLoopbackTunnel(state)` for directory lookup and byte streams on all transports. Close the client handle when finished. Local channels end when Loopback exits or releases its session. Image installation and the following `DeviceServices.openRSDSession` example require native RSD.
 
 ### Device services and IPA Tool
 

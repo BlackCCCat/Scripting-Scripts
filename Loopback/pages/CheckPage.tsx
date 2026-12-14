@@ -33,6 +33,7 @@ import {
 } from "../kit/capability";
 import { LINK_LABEL, classifyLink, linkHint, needsAttention, type LinkKind } from "../kit/network";
 import { deviceHub } from "../kit/hub";
+import { checkSdk } from "../kit/sdkSetup";
 import { checkPython, serial, snapshot } from "../kit/python";
 import { connectionLocked, useSession } from "./TunnelState";
 import { PythonPackages } from "./PythonPackages";
@@ -72,7 +73,7 @@ function checkHolder(): Check {
 }
 
 export function CheckPage() {
-  const { busy: sessionBusy, active, note, preparing, preflight } = useSession();
+  const { busy: sessionBusy, active, note, preparing, preflight, sdk } = useSession();
   const backend = deviceHub.backend;
   const python = backend === "python";
   const missing = missingBackend(backend);
@@ -106,6 +107,9 @@ export function CheckPage() {
         } catch (error) {
           setWasmError(tx("加载内置 smoltcp 模块失败。", "Cannot load the embedded smoltcp module. ") + describeError(error));
         }
+      }
+      if (backend === "sdk" && !missing.length && !active && (recheck || sdk.stage !== "failed")) {
+        await checkSdk().catch(() => undefined);
       }
       if (python && snapshot().preparing) {
         await checkPython().catch(() => undefined);
@@ -150,6 +154,13 @@ export function CheckPage() {
         : !preflight ? tx("等待检测", "Awaiting checks")
         : preflight.ok ? tx("Python 包和 OpenSSL 已就绪", "Python packages and OpenSSL are ready")
         : tx("运行环境检测失败，详见下方", "Runtime checks failed. See details below."),
+    } : backend === "sdk" ? {
+      label: backendTitle(backend),
+      state: missing.length || sdk.error ? "fail" : sdk.stage === "ready" ? "ok" : "unknown",
+      detail: missing.length ? unsupportedMessage(missing) : sdk.error || (sdk.stage !== "ready"
+        ? tx("正在准备 rsd-sdk…", "Preparing rsd-sdk…")
+        : tx("rsd-sdk 已加载，Scripting 适配器已就绪。请用「验证一次」测试完整握手。",
+          "rsd-sdk and its Scripting adapter are ready. Use Verify Once to test the handshake.")),
     } : backend === "native" ? checkTunnelApi(vpnSupport(), Device.appVersion) : {
       label: backendTitle(backend),
       state: missing.length || wasmError ? "fail" : "ok",
@@ -167,7 +178,7 @@ export function CheckPage() {
       navigationBarTitleDisplayMode="inline"
       listStyle="insetGroup"
       toolbar={{
-        topBarTrailing: <Button title={tx("重新检查", "Check Again")} systemImage="arrow.clockwise" disabled={busy || (python && (sessionBusy || !!active))} action={() => void run(true)} />,
+        topBarTrailing: <Button title={tx("重新检查", "Check Again")} systemImage="arrow.clockwise" disabled={busy || ((python || backend === "sdk") && (sessionBusy || !!active))} action={() => void run(true)} />,
       }}
     >
       <Section
@@ -175,6 +186,7 @@ export function CheckPage() {
           <Text foregroundStyle="tertiaryLabel">
             {python ? active ? tx("显示建立当前隧道时的检测结果。", "Showing the checks from this connection.")
               : tx("优先复用本机已有的依赖。缺少所需版本时，自动通过 Shell 运行 pip install。", "Reuses local packages and runs pip install through Shell for missing versions.")
+              : backend === "sdk" ? tx("缺少 rsd-sdk 时会自动运行 npm install，安装后验证加载。", "Missing rsd-sdk packages are installed with npm and checked before use.")
               : tx("仅检查本机能力。开发者模式需要连接设备才能确认。", "Local checks only. Confirming Developer Mode requires a device connection.")}
           </Text>
         }

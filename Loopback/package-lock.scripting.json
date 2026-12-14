@@ -1,0 +1,16 @@
+{
+  "lockfileVersion": 1,
+  "packages": {
+    "rsd-sdk@0.1.3": {
+      "dependencies": {},
+      "integrity": "sha512-GzUUqawQB6matdaP0NFu4CBF+l1z8OmkUnhA11hhj7IB8Oix3f6K/j1hdnNf3rJYSBYEXOYT4lwLhK6s/hB7HQ==",
+      "name": "rsd-sdk",
+      "shasum": "3fab1bc886f3d4753758eebab5fb92d6a4da758c",
+      "tarball": "https://registry.npmjs.org/rsd-sdk/-/rsd-sdk-0.1.3.tgz",
+      "version": "0.1.3"
+    }
+  },
+  "roots": {
+    "rsd-sdk": "0.1.3"
+  }
+}
