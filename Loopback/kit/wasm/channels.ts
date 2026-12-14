@@ -26,6 +26,7 @@ async function pump(reader: BufferedReader, writer: ByteStream) {
 // pairing data crosses the local socket. The next frame may follow the token.
 export function channels(dial: (port: number) => Promise<ByteStream>) {
   const active = new Set<() => void>()
+  let lastClose = 0
   let closed = false
   async function open(port: number, plist: boolean) {
     if (closed || active.size >= 4) throw new Error("CDTunnel channel unavailable")
@@ -42,7 +43,7 @@ export function channels(dial: (port: number) => Promise<ByteStream>) {
       if (server.listening) server.close()
       for (const peer of peers) peer.destroy()
       void remote?.close()
-      active.delete(dispose)
+      if (active.delete(dispose)) lastClose = Date.now()
     }
     async function accept(socket: Socket) {
       if (expired || claimed || peers.size >= 4) { socket.destroy(); return }
@@ -83,5 +84,9 @@ export function channels(dial: (port: number) => Promise<ByteStream>) {
       return { port: addr.port, token }
     } catch (e) { dispose(); throw e }
   }
-  return { open, close() { closed = true; for (const release of active) release() } }
+  return {
+    open,
+    idleForMs: () => active.size ? null : Math.max(0, Date.now() - lastClose),
+    close() { closed = true; for (const release of active) release() },
+  }
 }

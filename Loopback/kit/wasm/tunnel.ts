@@ -35,6 +35,7 @@ export async function startWasm(stack: Stack, host: string, port: number, key: U
     return {
       backend: "python", engine: "wasm", id: crypto.randomUUID(), services, refreshServices,
       info: link.info, finished: link.finished, close: link.close,
+      idleForMs: async () => bridge.idleForMs(),
       openChannel: async (name, plist = false) => bridge.open(lookup(name), plist),
       ...checks(link.mtu, services, async name => {
         // Exercise the same authenticated channel used by the binary SDK.

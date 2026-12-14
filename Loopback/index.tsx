@@ -25,6 +25,7 @@ import { CheckPage } from "./pages/CheckPage";
 import { DeveloperImagePage } from "./pages/DeveloperImagePage";
 import { PairingPage } from "./pages/PairingPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { monitorTunnel } from "./kit/lifecycle";
 import { serveLoopback } from "./kit/service";
 import { backendTitle, missingBackend } from "./kit/backend";
 import { unsupportedMessage } from "./kit/apiSupport";
@@ -246,19 +247,21 @@ export function App({ pairingOnly = false }: { pairingOnly?: boolean } = {}) {
 }
 
 async function run() {
+  const lifecycle = monitorTunnel(pages);
   Script.onResume(event => {
     // Each resume has its own source; the initial snapshot never changes.
     if (!isServiceInvocation(event.invocation?.source ?? "other")) {
+      lifecycle.resume();
       void deviceHub.refresh();
-      openPage();
+      if (Script.env !== "home_screen") openPage();
     }
   });
 
-  ScriptSession.serve((message, request) => serveLoopback(message, request, pages));
+  ScriptSession.serve((message, request) => lifecycle.serve(message, () => serveLoopback(message, request, pages)));
 
   // Only ensureTunnel may request pairing UI on a service cold start.
   // Manual/Script.run launches open UI. Dismissal never exits this service.
-  if (!isServiceInvocation(Script.invocation?.source ?? "other")) openPage();
+  if (Script.env !== "home_screen" && !isServiceInvocation(Script.invocation?.source ?? "other")) openPage();
 }
 
 void run();

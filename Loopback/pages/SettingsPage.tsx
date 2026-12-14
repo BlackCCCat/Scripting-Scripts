@@ -3,6 +3,7 @@
 
 import { Button, List, Picker, Section, Text, TextField, Toggle, useState } from "scripting";
 import { clearDebugLog, debugEcho, debugLogCount, debugLogText, setDebugEcho } from "../core/debug";
+import { IdleSettingsSection } from "./IdleSettings";
 import { copyWithFeedback } from "./common";
 import { tx } from "../core/i18n";
 import { canManageVPN } from "../kit/backend";
@@ -64,8 +65,8 @@ export function SettingsPage({ onChanged }: { onChanged: () => void }) {
           <Text foregroundStyle="tertiaryLabel">
             {disabled ? tx("请在空闲且断开连接后修改来源、地址和端口。", "Disconnect and wait for pending operations to finish before editing the source, address or port.")
               : !canManageVPN() ? tx("此版本无法管理 Scripting VPN，请用外部 VPN 提供回环。", "This build cannot manage Scripting VPN. Use an external VPN for loopback.")
-              : tx("两种 RSD 方式共用此设置。Scripting 按需启动本机开发 VPN，可能请求授权并替换外部 VPN。选择代理工具时请自行开启回环。断开隧道不会停止 VPN。",
-                "Both RSD methods share this setting. Scripting can start LocalDevVPN and may request permission or replace an external VPN. With External VPN, enable loopback in your proxy app. Disconnecting leaves the VPN running.")}
+              : tx("所有 RSD 方式共用此设置。Scripting 按需启动本机开发 VPN，可能请求授权并替换外部 VPN。选择代理工具时请自行开启回环。断开隧道不会停止 VPN。",
+                "All RSD methods share this setting. Scripting can start LocalDevVPN and may request permission or replace an external VPN. With External VPN, enable loopback in your proxy app. Disconnecting leaves the VPN running.")}
           </Text>
         }
       >
@@ -85,8 +86,8 @@ export function SettingsPage({ onChanged }: { onChanged: () => void }) {
         header={<Text>{tx("对端地址", "Remote Address")}</Text>}
         footer={
           <Text foregroundStyle="tertiaryLabel">
-            {tx(`设备配对服务的回环地址。留空或输入无效时使用 ${DEFAULT_HOST}。两种连接方式共用此地址。`,
-              `Both methods use this pairing address. An empty or invalid address defaults to ${DEFAULT_HOST}.`)}
+            {tx(`设备配对服务的回环地址。留空或输入无效时使用 ${DEFAULT_HOST}。所有连接方式共用此地址。`,
+              `All methods use this pairing address. An empty or invalid address defaults to ${DEFAULT_HOST}.`)}
           </Text>
         }
       >
@@ -103,6 +104,8 @@ export function SettingsPage({ onChanged }: { onChanged: () => void }) {
         </Button>
         {portError ? <Text font="footnote" foregroundStyle="systemRed">{portError}</Text> : null}
       </Section>
+
+      <IdleSettingsSection />
 
       <Section
         header={<Text>{tx("调试日志", "Debug Log")}</Text>}

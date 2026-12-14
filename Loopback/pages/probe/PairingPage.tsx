@@ -9,6 +9,7 @@ import { deletePairing, loadPairing, parsePairingFile, savePairing } from "../..
 import { deviceHub } from "../../kit/hub"
 import { prepareVPN } from "../../kit/vpn"
 import { loadConnectionSettings } from "../../kit/settings"
+import { releaseKeepAlive, retainKeepAlive } from "../../utils/keepalive"
 import { Working, run, useSession } from "../TunnelState"
 
 export function PairingPage({ onChanged }: { onChanged: () => void }) {
@@ -24,7 +25,7 @@ export function PairingPage({ onChanged }: { onChanged: () => void }) {
     await prepareVPN(loadConnectionSettings(), update)
     const host = await createHostIdentity()
     const code = createPIN()
-    const kept = await BackgroundKeeper.keepAlive().catch(() => false)
+    await retainKeepAlive("pairing").catch(() => false)
     setPin(code)
     try {
       await Notification.schedule({ title: PAIRING_DISPLAY_NAME + " · " + code, body: pinHint, threadIdentifier: "cdtunnel-pin" }).catch(() => false)
@@ -36,7 +37,7 @@ export function PairingPage({ onChanged }: { onChanged: () => void }) {
     } finally {
       host.privateKey.fill(0)
       setPin("")
-      if (kept) await BackgroundKeeper.stopKeepAlive().catch(() => undefined)
+      await releaseKeepAlive("pairing")
       await Notification.removeAllDeliveredsOfCurrentScript().catch(() => undefined)
     }
   }

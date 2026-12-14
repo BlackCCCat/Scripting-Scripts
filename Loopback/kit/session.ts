@@ -181,6 +181,7 @@ export class DeviceSession {
   readonly backend = "native";
   readonly id = crypto.randomUUID();
   private activeServices = 0;
+  private lastServiceActivity = Date.now();
   private readonly waiting: (() => void)[] = [];
   private statePending: Promise<boolean> | null = null;
   private closed = false;
@@ -311,7 +312,7 @@ export class DeviceSession {
   private releaseSlot(): void {
     const next = this.waiting.shift();
     if (next) next();
-    else this.activeServices--;
+    else if (--this.activeServices === 0) this.lastServiceActivity = Date.now();
   }
 
   hasService(name: string): boolean {
@@ -372,6 +373,18 @@ export class DeviceSession {
       this.releaseSlot();
       debugLog("session", `${label} 用完归还，共 ${Date.now() - started} ms`);
     }
+  }
+
+  // Native counters are per handle. Other scripts own independent handles.
+  async idleForMs(): Promise<number | null> {
+    const s = await this.tunnel.getState();
+    if (this.activeServices || (s.state === "open" && (
+      s.connectionCount !== 0 || s.bufferedReceiveBytes !== 0 || s.bufferedWriteBytes !== 0
+    ))) {
+      this.lastServiceActivity = Date.now();
+      return null;
+    }
+    return Math.max(0, Date.now() - this.lastServiceActivity);
   }
 
   /** 隧道还通不通。锁屏、断网之后它会被系统收掉。同类查询只挂一个。 */

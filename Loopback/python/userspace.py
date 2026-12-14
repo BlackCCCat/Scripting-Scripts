@@ -151,6 +151,10 @@ async def run_rsd(reader, writer, response, params, report):
                     if not 0 < size <= 1024:
                         raise ValueError("控制帧长度无效")
                     command = json.loads(await local.readexactly(size))
+                    if command.get("op") == "idle":
+                        uploading = upload.task is not None and not upload.task.done()
+                        await reply({"idleMs": None if uploading else channels.idle_ms()})
+                        continue
                     if command.get("op") == "checkin":
                         try:
                             result = await probe_service(channels, lambda: stack_socket(AF_INET6, SOCK_STREAM),

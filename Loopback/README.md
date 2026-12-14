@@ -16,6 +16,8 @@ Invocation and pairing behavior:
 - For an already paired device, `ensureTunnel` opens a tunnel directly when needed without opening the UI.
 - If no pairing exists, `ensureTunnel` opens or reuses the pairing page and waits up to 120 seconds for the pairing record to be saved successfully before opening the tunnel. Successful pairing does not require closing the page.
 - Closing the page while still unpaired returns `not_paired` to the waiting `ensureTunnel` call.
+- **Connection Settings → Background** has two independent options, both off by default. **Exit When Idle** waits 1, 3, 5 or 10 minutes (default 1) while connected with the page hidden. Open WASM and Python channels prevent exit. The timer restarts when the last channel closes. Status checks do not reset it. Native RSD checks and releases only Loopback’s own handle. The Home tab disconnects without exiting.
+- **Background Keep-Alive** uses Location by default or Audio if selected. When enabled, it requests the selected resource only while connected and releases it on disconnect or exit. Loopback requests coarse location (about 3 km when used alone) without reading or storing coordinates. Other active location requests may affect the accuracy used by the system. iOS can still suspend the script and delay exit. Pairing uses a separate temporary request.
 - After pairing, minimize the page if desired. Other scripts can call `ensureTunnel` and then attach their own RSD tunnel handle.
 - `status` and `releaseTunnel` never open the UI.
 

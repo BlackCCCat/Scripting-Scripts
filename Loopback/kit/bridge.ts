@@ -23,6 +23,8 @@ export type Tunnel = {
   info: TunnelInfo
   id: string
   finished: Promise<void>
+  /** null while a service is in use, including pending local authentication. */
+  idleForMs(): Promise<number | null>
   openChannel(name: string, plistAuth?: boolean): Promise<{ port: number; token: string }>
   refreshServices(): Promise<void>
   benchmark(): Promise<Sample>
@@ -31,11 +33,15 @@ export type Tunnel = {
   close(): Promise<void>
 }
 
-async function readMessage<T>(reader: BufferedReader, timeout = 22000): Promise<T> {
-  const bytes = await withTimeout(reader.readExact(4), timeout, "Local bridge read timed out")
+async function readMessage<T>(reader: BufferedReader, timeout: number | null = 22000): Promise<T> {
+  // A suspended idle check must never time out and tear down active channels.
+  // Keep its reply in the queue until the worker answers or closes the socket.
+  const read = (size: number, ms: number | null) => ms === null
+    ? reader.readExact(size) : withTimeout(reader.readExact(size), ms, "Local bridge read timed out")
+  const bytes = await read(4, timeout)
   const size = new DataView(bytes.buffer, bytes.byteOffset).getUint32(0)
   if (!size || size > 65536) throw new Error("本机会话返回无效消息长度")
-  return JSON.parse(fromUtf8(await withTimeout(reader.readExact(size), 3000, "Local bridge read timed out"))) as T
+  return JSON.parse(fromUtf8(await read(size, timeout === null ? null : 3000))) as T
 }
 
 export async function openTunnel(run: (port: number, token: string) => Promise<unknown>): Promise<Tunnel> {
@@ -116,12 +122,12 @@ export async function openTunnel(run: (port: number, token: string) => Promise<u
     const finished = worker
     // The control socket has one reply stream, shared by UI and ScriptSession.
     let queue = Promise.resolve()
-    function request<T>(command: object, timeout: number) {
+    function request<T>(command: object, timeout: number | null) {
       const job = queue.then(() => exchange<T>(command, timeout))
       queue = job.then(() => undefined, () => undefined)
       return job
     }
-    async function exchange<T>(command: object, timeout: number): Promise<T> {
+    async function exchange<T>(command: object, timeout: number | null): Promise<T> {
       const body = utf8(JSON.stringify(command))
       const header = new Uint8Array(4)
       new DataView(header.buffer).setUint32(0, body.length)
@@ -139,6 +145,11 @@ export async function openTunnel(run: (port: number, token: string) => Promise<u
 
     return {
       backend: "python", engine: "python",
+      async idleForMs() {
+        // Local worker bookkeeping only. Never poll RSD or send a keepalive to the device.
+        const { idleMs } = await request<{ idleMs: number | null }>({ op: "idle" }, null)
+        return typeof idleMs === "number" && Number.isFinite(idleMs) && idleMs >= 0 ? idleMs : null
+      },
       async openChannel(name: string, plistAuth = false) {
         const port = services?.get(name)
         if (!port) throw new Error("当前设备未提供此 RSD 服务")

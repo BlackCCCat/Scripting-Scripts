@@ -16,6 +16,7 @@ import {
   type PairingExportFormat,
   type PairingRecord,
 } from "../core/pairing";
+import { run } from "./TunnelState";
 import { copyWithFeedback } from "./common";
 import { tx } from "../core/i18n";
 import { deviceHub } from "../kit/hub";
@@ -55,10 +56,7 @@ export function PairingPage({ onChanged, onClose }: { onChanged: () => void; onC
       }
       await prepareVPN(loadConnectionSettings(), report);
 
-      /*
-        保活照 utils/keepalive.ts 那三条规矩：在前台就申请、看返回值、只走 retain/release。
-        输 PIN 要切到「设置」，本页在后台等，保活没起来就可能被回收。
-      */
+      // 输入 PIN 需要切到「设置」，在前台先申请临时保活。
       try {
         const started = await retainKeepAlive("pairing");
         lease = true;
@@ -195,7 +193,7 @@ export function PairingPage({ onChanged, onClose }: { onChanged: () => void; onC
           </Text>
         }
       >
-        <Button title={busy ? tx("配对中…", "Pairing…") : tx("开始配对", "Start Pairing")} systemImage="link" action={() => void (busy ? undefined : runPairing())} />
+        <Button title={busy ? tx("配对中…", "Pairing…") : tx("开始配对", "Start Pairing")} systemImage="link" action={() => { if (!busy) run(runPairing); }} />
       </Section>
 
       <Section

@@ -81,6 +81,8 @@ class DeveloperImage {
   private installReady = false;
   private installFailure = "";
 
+  get working() { return this.busy || this.installBusy; }
+
   /** 最近一次读盘/下载/删除后的快照；不会同步访问文件系统。 */
   get state(): DeveloperImageState {
     return {

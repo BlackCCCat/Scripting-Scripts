@@ -4,6 +4,7 @@ import hmac
 import plistlib
 import secrets
 import socket
+import time
 from contextlib import suppress
 
 from tunnel_stream import forward_stream
@@ -30,6 +31,16 @@ async def read_token(reader, plist_auth):
 class ServiceBridge:
     def __init__(self):
         self.tasks = set()
+        self.last_close = time.monotonic()
+
+    def _finished(self, task):
+        self.tasks.discard(task)
+        self.last_close = time.monotonic()
+
+    def idle_ms(self):
+        if self.tasks:
+            return None
+        return max(0, int((time.monotonic() - self.last_close) * 1000))
 
     async def open(self, create_socket, address, plist_auth=False, *, metrics=None):
         if len(self.tasks) >= 4:
@@ -51,7 +62,7 @@ class ServiceBridge:
             port = listener.getsockname()[1]
             task = asyncio.create_task(self.serve(listener, inner, token.encode("ascii"), plist_auth, metrics))
             self.tasks.add(task)
-            task.add_done_callback(self.tasks.discard)
+            task.add_done_callback(self._finished)
             await asyncio.sleep(0)
             return {"port": port, "token": token}
         except BaseException:

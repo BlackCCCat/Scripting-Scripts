@@ -12,6 +12,8 @@ export class PageCoordinator {
     private readonly hasPairing: () => boolean,
   ) {}
 
+  onVisibilityChange?: () => void;
+
   get visible() { return this.presentation !== null; }
 
   open(pairingOnly = false): Promise<void> {
@@ -19,10 +21,14 @@ export class PageCoordinator {
     // Assign before invoking native presentation, including synchronous/reentrant calls.
     const pending = Promise.resolve().then(() => this.present(pairingOnly));
     const tracked = pending.finally(() => {
-      if (this.presentation === tracked) this.presentation = null;
+      if (this.presentation === tracked) {
+        this.presentation = null;
+        this.onVisibilityChange?.();
+      }
       this.notifyPairingChanged();
     });
     this.presentation = tracked;
+    this.onVisibilityChange?.();
     return tracked;
   }
 
