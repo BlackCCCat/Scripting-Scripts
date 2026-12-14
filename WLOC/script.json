@@ -1,0 +1,40 @@
+{
+  "entry" : "index.tsx",
+  "icon" : "location.fill",
+  "permissions" : [
+    "localDevVPN",
+    "location"
+  ],
+  "iconImage" : "https:\/\/raw.githubusercontent.com\/ios151\/-\/main\/wloc-day.png",
+  "color" : "rgba(52, 199, 89,1)",
+  "runInApp" : true,
+  "version" : "2.8.0",
+  "intentInputTypes" : [
+    "URLs",
+    "Text"
+  ],
+  "localizedNames" : {
+    "de" : "",
+    "ja" : "",
+    "fr" : "",
+    "pt" : "",
+    "it" : "",
+    "es" : "",
+    "en" : "WLOC",
+    "ru" : "",
+    "zh" : "WLOC 虚拟定位"
+  },
+  "name" : "WLOC ",
+  "description" : "通过 Loopback 调用苹果开发者接口模拟本机定位。",
+  "localizedDescriptions" : {
+    "es" : "",
+    "ru" : "",
+    "en" : "Simulate this device's location using Loopback and Apple's developer interface.",
+    "it" : "",
+    "zh" : "通过 Loopback 调用苹果开发者接口模拟本机定位。",
+    "ja" : "",
+    "pt" : "",
+    "fr" : "",
+    "de" : ""
+  }
+}

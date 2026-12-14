@@ -25,6 +25,8 @@
 | [AI-Dashboard](./AI-Dashboard) | AI用量看板，支持大量AI供应商数据接入，可展示账号额度、积分、余额等信息，支持多种登录方式（API Key、auth登录、钥匙串导入）；codex同时可显示重置卡数量、重置时间预测等信息 | [复制链接导入](https://github.com/BlackCCCat/Scripting-Scripts/tree/main/AI-Dashboard) |
 | [Workbuddy2API](./Workbuddy2API) | WorkBuddy反代API多账号管理，支持登录、钥匙串导入，查看及执行账号任务，提供本机或局域网HTTP API服务，账号轮询及用量统计等 | [复制链接导入](https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Workbuddy2API) |
 | [Loopback](./Loopback/) | 基于 Scripting 内嵌 Python 运行环境的 CDTunnel 实现，在保留原生 RSD 连接方式的基础上，提供另一种可独立建立 RSD 隧道的方案，降低对特定 Scripting 版本的依赖。| [复制链接导入](https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Loopback) |
+| [WLOC](./WLOC/) | 通过苹果开发者接口模拟本机定位，使用与 Xcode 的 Simulate Location 相同的机制。需配合 [Loopback](./Loopback/) 使用，**回环需自行配置**。 | [复制链接导入](https://github.com/BlackCCCat/Scripting-Scripts/tree/main/WLOC) |
+| [WLOC-Helper](./Archive/WLOC-Helper/)（已归档） | 旧版 WLOC 虚拟定位辅助脚本，依赖的 MitM 方式已失效，仅保留源码供参考。 | [查看归档](https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Archive/WLOC-Helper) |
 | Redact (UI重置版) | 基于Vision+Apple Intelligence+Rules自动打码照片隐私信息 | [复制链接导入](https://github.com/ScriptingApp/scripts/tree/main/Redact) |
 | [Device Toolbox](./Device-Toolbox/) | 开发者通道管本机：设备信息、电池健康、主屏布局、应用管理、配置描述文件、签名诊断、实时性能、硬件规格、通话录音提示音，修改自[设备工具箱](https://github.com/ios151/Scripting/tree/main/设备工具箱)，移除了内置的通道连接，需使用[Loopback](./Loopback/)辅助进行正常使用，**回环仍需自行解决** | [复制链接导入](https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Device-Tool) |
 
@@ -48,4 +50,6 @@
 - [AI-Dashboard](./AI-Dashboard) 接口访问等参考项目[TokenPulse](https://github.com/hqwuzhaoyi/TokenPulse)， Antigravity账号请求分析数据参考项目[Antigravity Manager](https://github.com/lbjlaq/Antigravity-Manager)，Codex账号部分数据获取方式参考项目[AI Usage](https://github.com/StarYunLee/Scripting/tree/main/AI%20Usage)
 - [Workbuddy2API](./Workbuddy2API) 项目复刻自[wb2api-ios](https://github.com/chenyynx/wb2api-ios)，并直接将上游后端在scripting实现，无须登录面板，直接登录账号，任务执行同时合并[WorkBuddy-Daily](https://github.com/L0NE-6/WorkBuddy-Daily)项目中任务的领取和运行
 - [Loopback](./Loopback/) 纯原生RSD的Loopback版本作者为[ios151](https://github.com/ios151)，位于[Scripting官方scripts仓库](https://github.com/ScriptingApp/scripts)
+- [WLOC](./WLOC/) 修改自 [ios151 的 WLOC 虚拟定位](https://github.com/ios151/Scripting/tree/main/WLOC%20虚拟定位)，移除了原版的 RSD 连接功能，改用 [Loopback](./Loopback/) 建立连接。
+- [WLOC-Helper](./Archive/WLOC-Helper/) 修改自 Scripting 群组中 `@Waa404` 分享的脚本，定位功能基于 [wloc](https://github.com/Yu9191/wloc) 实现。
 - [Deivce-Tool](./Device-Toolbox/) 修改自[设备工具箱](https://github.com/ios151/Scripting/tree/main/设备工具箱)，主要改动如下：移除原版[设备工具箱](https://github.com/ios151/Scripting/tree/main/设备工具箱)中RSD相关功能，配合[Loopback](./Loopback/)进行辅助使用。由于原项目更新较慢，自己维护使用
