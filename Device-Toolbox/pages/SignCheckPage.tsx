@@ -1,3 +1,5 @@
+import { pageSurface } from "./appearance";
+import { tr } from "../core/i18n";
 // 签名检查：按证书分组看自签的包，点进去逐条诊断「为什么装不上 / 打不开」。
 //
 // 只看非 App Store / 非 TestFlight 的 App——那两类由 Apple 重签，不吃设备上的描述文件。
@@ -63,7 +65,7 @@ function shortSigner(signer: string): string {
 }
 
 function expiryLabel(expires: string | null): { text: string; color: Color } {
-  if (!expires) return { text: "无描述文件", color: "secondaryLabel" };
+  if (!expires) return { text: tr("无描述文件"), color: "secondaryLabel" };
   const state = expiryState(expires);
   return { text: state.text, color: LEVEL_COLOR[state.level === "expired" ? "fail" : state.level === "soon" ? "warn" : "ok"] };
 }
@@ -79,7 +81,7 @@ function SignDetailPage({ app, snapshot }: { app: AppEntry; snapshot: Snapshot }
   const conclusion = result ? summarize(result.items) : null;
 
   return (
-    <List navigationTitle={app.name} navigationBarTitleDisplayMode="inline" listStyle="insetGroup" refreshable={task.reload}>
+    <List {...pageSurface()} navigationTitle={app.name} navigationBarTitleDisplayMode="inline" listStyle="insetGroup" refreshable={task.reload}>
       <TaskStateSection task={task} />
 
       {result && conclusion ? (
@@ -89,18 +91,18 @@ function SignDetailPage({ app, snapshot }: { app: AppEntry; snapshot: Snapshot }
             <Text fontWeight="semibold">{conclusion.text}</Text>
           </HStack>
           <Button
-            title="复制诊断报告"
+            title={tr("复制诊断报告")}
             systemImage="doc.on.doc"
             action={() => {
               copyWithFeedback(reportText(result.subject, result.items, snapshot.deviceLine));
-              setCopied("✓ 报告已复制（不含 UDID 和序列号）");
+              setCopied(tr("✓ 报告已复制（不含 UDID 和序列号）"));
             }}
           />
         </Section>
       ) : null}
 
       {result ? (
-        <Section header={<Text>逐项</Text>}>
+        <Section header={<Text>{tr("逐项")}</Text>}>
           {result.items.map((item: CheckItem, index) => (
             <HStack key={`${item.title}-${index}`} alignment="top" spacing={10}>
               <Image systemName={LEVEL_ICON[item.level]} foregroundStyle={LEVEL_COLOR[item.level]} />
@@ -122,11 +124,11 @@ export function SignCheckPage() {
   const [clockTick, setClockTick] = useState(0);
   const refreshClock = () => setClockTick((value) => value + 1);
   const task = useDeviceTask(async (session, log): Promise<Snapshot> => {
-    log("读取应用列表…");
+    log(tr("读取应用列表…"));
     const all = await readApps(session);
-    log("读取描述文件…");
+    log(tr("读取描述文件…"));
     const profiles = await readProfiles(session).catch(() => [] as ProfileEntry[]);
-    log("读取设备环境…");
+    log(tr("读取设备环境…"));
     const udid = await readDeviceUdid(session).catch(() => null);
     const image = await readImageStatus(session).catch(() => ({ mounted: null, signatureBytes: null, developerMode: null }));
     /*
@@ -142,8 +144,8 @@ export function SignCheckPage() {
     */
     const productType = text("ProductType");
     const named = marketingName(productType);
-    const model = !named ? "未知机型" : named === productType ? named : `${named}（${productType}）`;
-    const deviceLine = `设备：${model} · iOS ${text("ProductVersion") ?? "?"}（${text("BuildVersion") ?? "?"}）`;
+    const model = !named ? tr("未知机型") : named === productType ? named : `${named}（${productType}）`;
+    const deviceLine = tr("设备：{0} · iOS {1}（{2}）", model, text("ProductVersion") ?? "?", text("BuildVersion") ?? "?");
     return {
       // App Store 和 TestFlight 的包由 Apple 重签，不吃设备上的描述文件，不用查
       apps: all.filter((app) => app.source !== "appStore" && app.source !== "testFlight"),
@@ -157,7 +159,7 @@ export function SignCheckPage() {
   const appOf = (bundleId: string) => snapshot!.apps.find((app) => app.bundleId === bundleId)!;
 
   return (
-    <List navigationTitle="签名检查" navigationBarTitleDisplayMode="inline" listStyle="insetGroup" refreshable={task.reload}>
+    <List {...pageSurface()} navigationTitle={tr("签名检查")} navigationBarTitleDisplayMode="inline" listStyle="insetGroup" refreshable={task.reload}>
       <TaskStateSection task={task} />
       <TestClockBanner key={`banner-${clockTick}`} onChanged={refreshClock} />
 
@@ -165,26 +167,25 @@ export function SignCheckPage() {
         <Section
           footer={
             <Text foregroundStyle="tertiaryLabel">
-              只列非 App Store / TestFlight 的包，按签名证书分组。
-              {snapshot.env.udid ? "" : "没读到本机 UDID，设备限制那一项会显示查不到。"}
+              {tr("只列非 App Store / TestFlight 的包，按签名证书分组。")}{snapshot.env.udid ? "" : tr("没读到本机 UDID，设备限制那一项会显示查不到。")}
             </Text>
           }
         >
           <HStack>
-            <Text>自签的包</Text>
+            <Text>{tr("自签的包")}</Text>
             <Spacer />
-            <Text foregroundStyle="secondaryLabel">{`${snapshot.apps.length} 个 · ${snapshot.profiles.length} 份描述文件`}</Text>
+            <Text foregroundStyle="secondaryLabel">{tr("{0} 个 · {1} 份描述文件", snapshot.apps.length, snapshot.profiles.length)}</Text>
           </HStack>
           <Text font="caption" foregroundStyle="secondaryLabel">{snapshot.deviceLine}</Text>
           <HStack>
-            <Text>开发者模式</Text>
+            <Text>{tr("开发者模式")}</Text>
             <Spacer />
             <Text
               foregroundStyle={
                 snapshot.env.developerMode === true ? "systemGreen" : snapshot.env.developerMode === false ? "systemOrange" : "secondaryLabel"
               }
             >
-              {snapshot.env.developerMode === true ? "已开启" : snapshot.env.developerMode === false ? "未开启" : "查不到"}
+              {snapshot.env.developerMode === true ? tr("已开启") : snapshot.env.developerMode === false ? tr("未开启") : tr("查不到")}
             </Text>
           </HStack>
         </Section>
@@ -192,7 +193,7 @@ export function SignCheckPage() {
 
       {snapshot && groups.length === 0 ? (
         <Section>
-          <Text foregroundStyle="tertiaryLabel">没有自签的包。App Store 和 TestFlight 的 App 不在这里。</Text>
+          <Text foregroundStyle="tertiaryLabel">{tr("没有自签的包。App Store 和 TestFlight 的 App 不在这里。")}</Text>
         </Section>
       ) : null}
 
@@ -207,7 +208,7 @@ export function SignCheckPage() {
                     <HStack>
                       <VStack alignment="leading" spacing={2}>
                         <Text lineLimit={1}>{shortSigner(group.signer)}</Text>
-                        <Text font="caption" foregroundStyle="secondaryLabel">{`${group.bundleIds.length} 个 App`}</Text>
+                        <Text font="caption" foregroundStyle="secondaryLabel">{tr("{0} 个 App", group.bundleIds.length)}</Text>
                       </VStack>
                       <Spacer />
                       <Text font="caption" foregroundStyle={expiry.color}>{expiry.text}</Text>

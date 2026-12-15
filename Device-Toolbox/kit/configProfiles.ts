@@ -1,3 +1,4 @@
+import { tr } from "../core/i18n";
 // 配置描述文件：系统设置 →「VPN 与设备管理」里的那些。
 //
 // 和「签名到期」看的**不是一回事**：那边是打包签名用的 provisioning profile（misagent），
@@ -86,10 +87,10 @@ export function parseProfiles(reply: unknown): ConfigProfile[] {
 export type ProfileKind = "proxyCa" | "webClip" | "udid" | "other";
 
 export const KIND_LABEL: Record<ProfileKind, string> = {
-  proxyCa: "代理工具的根证书",
-  webClip: "桌面图标（Web Clip）",
-  udid: "UDID 获取",
-  other: "其他",
+  get proxyCa() { return tr("代理工具的根证书") },
+  get webClip() { return tr("桌面图标（Web Clip）") },
+  get udid() { return tr("UDID 获取") },
+  get other() { return tr("其他") },
 };
 
 /**
@@ -128,7 +129,7 @@ export async function readConfigProfiles(session: DeviceSession): Promise<Config
  *   - 删掉代理工具的根证书，那个工具就解不了 HTTPS 了，得回去重新生成安装。
  */
 export async function removeConfigProfile(session: DeviceSession, profile: ConfigProfile): Promise<void> {
-  if (profile.locked) throw new Error("这一份标了不允许删除（PayloadRemovalDisallowed），设备不会接受。");
+  if (profile.locked) throw new Error(tr("这一份标了不允许删除（PayloadRemovalDisallowed），设备不会接受。"));
   const stub = encodeBplist({
     PayloadType: "Configuration",
     PayloadIdentifier: profile.identifier,
@@ -140,16 +141,16 @@ export async function removeConfigProfile(session: DeviceSession, profile: Confi
   );
   const status = text(reply.Status);
   if (status !== "Acknowledged") {
-    throw new Error(`设备没有删掉：${status || "回包里没有 Status"}`);
+    throw new Error(tr("设备没有删掉：{0}", status || tr("回包里没有 Status")));
   }
 }
 
 export function profilesText(profiles: ConfigProfile[]): string {
-  const lines = [`配置描述文件，共 ${profiles.length} 份`, ""];
+  const lines = [tr("配置描述文件，共 {0} 份", profiles.length), ""];
   for (const profile of profiles) {
     lines.push(`▸ ${profile.name}`);
-    if (profile.organization) lines.push(`    组织：${profile.organization}`);
-    lines.push(`    ${profile.active ? "生效中" : "未生效"}${profile.locked ? " · 不可删除" : ""}`);
+    if (profile.organization) lines.push(tr("    组织：{0}", profile.organization));
+    lines.push(`    ${profile.active ? tr("生效中") : tr("未生效")}${profile.locked ? tr("· 不可删除") : ""}`);
     lines.push(`    ${profile.identifier}`);
     lines.push("");
   }

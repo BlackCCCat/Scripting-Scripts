@@ -1,3 +1,4 @@
+import { pageSurface } from "./appearance";
 // 通话录音提示音：把「开始录音 / 结束录音」的系统提示音换成静音，或者还原回原声。
 //
 // 这一页不自动连设备、也不自动读设备上的文件：那两个文件在媒体域之外，读写都要走
@@ -120,7 +121,7 @@ export function BeepPage() {
   }
 
   return (
-    <List navigationTitle="通话录音提示音" navigationBarTitleDisplayMode="inline" listStyle="insetGroup">
+    <List {...pageSurface()} navigationTitle="通话录音提示音" navigationBarTitleDisplayMode="inline" listStyle="insetGroup">
       <Section
         header={<Text>状态</Text>}
         footer={<Text foregroundStyle="tertiaryLabel">「未知」只是本机没记下结果，不代表设备上的状态；点「重新检查设备状态」会真去读一遍。</Text>}

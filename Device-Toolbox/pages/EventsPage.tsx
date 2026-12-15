@@ -1,3 +1,5 @@
+import { pageSurface, toolbarIcon } from "./appearance";
+import { tr } from "../core/i18n";
 // 系统事件探针：勾几类事件，开着就实时往下滚。
 //
 // 平时这些事件只在系统各组件之间传。装个 App、锁一下屏、改个设置，
@@ -23,7 +25,7 @@ import { describeError } from "../core/debug";
 import { deviceHub } from "../kit/hub";
 import { hms } from "../kit/dates";
 import { isTunnelDropped } from "../kit/session";
-import { EVENT_GROUPS, EVENT_KINDS, watchEvents, type DeviceEvent } from "../kit/notifications";
+import { eventGroups, EVENT_KINDS, watchEvents, type DeviceEvent } from "../kit/notifications";
 import { withKeepAlive } from "../utils/keepalive";
 import { copyWithFeedback } from "./common";
 
@@ -82,7 +84,7 @@ export function EventsPage() {
       });
     } catch (failure) {
       // 锁屏、熄屏、切网络都会把隧道收掉，这不是出错——而测事件时恰恰经常要锁屏
-      setError(isTunnelDropped(failure) ? "连接断开了（锁屏、熄屏、切网络都会断）。点右上角重新开始。" : describeError(failure));
+      setError(isTunnelDropped(failure) ? tr("连接断开了（锁屏、熄屏、切网络都会断）。点右上角重新开始。") : describeError(failure));
     } finally {
       runningRef.current = false;
       setRunning(false);
@@ -96,15 +98,14 @@ export function EventsPage() {
   }
 
   return (
-    <List
-      navigationTitle="系统事件"
+    <List {...pageSurface()}
+      navigationTitle={tr("系统事件")}
       navigationBarTitleDisplayMode="inline"
       listStyle="insetGroup"
       toolbar={{
         topBarTrailing: (
           <Button
-            title={running ? "停止" : "开始"}
-            systemImage={running ? "pause.circle.fill" : "play.circle"}
+            {...toolbarIcon(running ? tr("停止") : tr("开始"), running ? "stop.fill" : "play.fill")}
             disabled={!running && selected.length === 0}
             action={toggle}
           />
@@ -117,34 +118,34 @@ export function EventsPage() {
             {error ||
               (running
                 ? listening
-                  ? "听着呢。去装个 App、锁一下屏、改个设置试试，事件会当场跳出来。"
-                  : "正在订阅…"
-                : "只订阅和接收，不往系统里发任何东西。离开这一页就停。")}
+                  ? tr("听着呢。去装个 App、锁一下屏、改个设置试试，事件会当场跳出来。")
+                  : tr("正在订阅…")
+                : tr("只订阅和接收，不往系统里发任何东西。离开这一页就停。"))}
           </Text>
         }
       >
         <HStack>
-          <Text>状态</Text>
+          <Text>{tr("状态")}</Text>
           <Spacer />
           {running ? (
             <HStack spacing={8}>
               <ProgressView />
               <Text foregroundStyle={listening ? "systemGreen" : "secondaryLabel"}>
-                {listening ? `监听 ${selected.length} 类` : "订阅中"}
+                {listening ? tr("监听 {0} 类", selected.length) : tr("订阅中")}
               </Text>
             </HStack>
           ) : (
-            <Text foregroundStyle="secondaryLabel">未开始</Text>
+            <Text foregroundStyle="secondaryLabel">{tr("未开始")}</Text>
           )}
         </HStack>
         <HStack>
-          <Text>已收到</Text>
+          <Text>{tr("已收到")}</Text>
           <Spacer />
-          <Text foregroundStyle="secondaryLabel">{`${events.length} 条`}</Text>
+          <Text foregroundStyle="secondaryLabel">{tr("{0} 条", events.length)}</Text>
         </HStack>
         {events.length > 0 ? (
           <Button
-            title="清空"
+            title={tr("清空")}
             systemImage="trash"
             role="destructive"
             action={() => setEvents([])}
@@ -157,8 +158,8 @@ export function EventsPage() {
           每个开关必须是列表里独立的一行。早先把一组包进 VStack，真机上开关全挤在
           右侧叠成一列，和左边的名字对不上——列表的行高是按「一个子节点一行」算的。
         */}
-        <DisclosureGroup title={`要听哪几类（${selected.length}/${EVENT_KINDS.length}）`}>
-          {EVENT_GROUPS.flatMap((group) => [
+        <DisclosureGroup title={tr("要听哪几类（{0}/{1}）", selected.length, EVENT_KINDS.length)}>
+          {eventGroups().flatMap((group) => [
             <Text key={`group-${group}`} font="caption" foregroundStyle="secondaryLabel">
               {group}
             </Text>,
@@ -176,23 +177,23 @@ export function EventsPage() {
       </Section>
 
       <Section
-        header={<Text>事件</Text>}
+        header={<Text>{tr("事件")}</Text>}
         footer={
           events.length >= LIMIT ? (
-            <Text foregroundStyle="tertiaryLabel">{`只留最近 ${LIMIT} 条，更早的已经丢掉。`}</Text>
+            <Text foregroundStyle="tertiaryLabel">{tr("只留最近 {0} 条，更早的已经丢掉。", LIMIT)}</Text>
           ) : undefined
         }
       >
         {events.length === 0 ? (
           <Text foregroundStyle="tertiaryLabel">
-            {running ? "还没有事件。系统平时挺安静的，动一下设备试试。" : "点右上角「开始」。"}
+            {running ? tr("还没有事件。系统平时挺安静的，动一下设备试试。") : tr("点右上角的播放按钮开始监听。")}
           </Text>
         ) : (
           events.map((event, index) => (
             <Button
               key={`${event.at}-${index}`}
               action={() => copyWithFeedback(event.name)}
-              contextMenu={{ menuItems: <Button title="复制事件名" systemImage="doc.on.doc" action={() => copyWithFeedback(event.name)} /> }}
+              contextMenu={{ menuItems: <Button title={tr("复制事件名")} systemImage="doc.on.doc" action={() => copyWithFeedback(event.name)} /> }}
             >
               <HStack spacing={10}>
                 <Image systemName="bolt.horizontal.circle" foregroundStyle="systemIndigo" />

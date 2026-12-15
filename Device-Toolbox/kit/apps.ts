@@ -1,3 +1,4 @@
+import { tr } from "../core/i18n";
 // 应用管理：列出用户装的 App（版本、占用空间、安装来源），以及卸载。
 //
 // 请求格式照 idevice（installation_proxy.rs）：
@@ -40,9 +41,9 @@ export type AppSource = "appStore" | "testFlight" | "development" | "distributio
 export const SOURCE_LABEL: Record<AppSource, string> = {
   appStore: "App Store",
   testFlight: "TestFlight",
-  development: "开发签",
-  distribution: "企业 / Ad Hoc",
-  other: "其他签名",
+  get development() { return tr("开发签") },
+  get distribution() { return tr("企业 / Ad Hoc") },
+  get other() { return tr("其他签名") },
 };
 
 export interface AppEntry {
@@ -140,12 +141,12 @@ export function installTimes(raw: PlistValue): Map<string, number> {
 export function sinceText(at: number | undefined, now = Date.now()): string {
   if (at === undefined) return "—";
   const days = Math.floor((now - at) / 86400000);
-  if (days < 0) return "刚刚";
-  if (days === 0) return "今天";
-  if (days === 1) return "昨天";
-  if (days < 30) return `${days} 天前`;
+  if (days < 0) return tr("刚刚");
+  if (days === 0) return tr("今天");
+  if (days === 1) return tr("昨天");
+  if (days < 30) return tr("{0} 天前", days);
   const months = Math.floor(days / 30);
-  return months < 12 ? `${months} 个月前` : `${Math.floor(days / 365)} 年前`;
+  return months < 12 ? tr("{0} 个月前", months) : tr("{0} 年前", Math.floor(days / 365));
 }
 
 /** LookupResult → 列表，默认按占用空间从大到小。 */
@@ -175,7 +176,7 @@ export function parseApps(result: unknown): AppEntry[] {
 }
 
 /** 卸载 Scripting 自己等于把正在跑的脚本连根拔掉，界面上不给这个按钮。 */
-export function isScriptingItself(app: AppEntry): boolean {
+export function isScriptingItself(app: Pick<AppEntry, "name" | "bundleId">): boolean {
   return app.name.toLowerCase() === "scripting" || app.bundleId.toLowerCase().endsWith(".scripting");
 }
 
@@ -206,13 +207,13 @@ const LIST_CHUNK = 50;
  */
 export async function readApps(session: DeviceSession, report: (status: string) => void = () => {}): Promise<AppEntry[]> {
   const result = await session.withService(INSTALLATION_PROXY_SERVICE, async (client) => {
-    report("读取应用列表…");
+    report(tr("读取应用列表…"));
     const started = Date.now();
     const idReply = await client.request(
       { Command: "Lookup", ClientOptions: { ApplicationType: "User", ReturnAttributes: ["CFBundleIdentifier"] } },
       30000,
     );
-    if (!isPlistDict(idReply.LookupResult)) throw new Error("设备没有返回应用列表");
+    if (!isPlistDict(idReply.LookupResult)) throw new Error(tr("设备没有返回应用列表"));
     const ids = Object.keys(idReply.LookupResult);
     debugLog("apps", `Lookup（只要 ID）回包 ${Date.now() - started} ms，${ids.length} 个`);
 
@@ -226,7 +227,7 @@ export async function readApps(session: DeviceSession, report: (status: string) 
         30000,
       );
       if (isPlistDict(reply.LookupResult)) Object.assign(merged, reply.LookupResult);
-      if (ids.length > LIST_CHUNK) report(`读取应用信息 ${Math.min(offset + LIST_CHUNK, ids.length)}/${ids.length}…`);
+      if (ids.length > LIST_CHUNK) report(tr("读取应用信息 {0}/{1}…", Math.min(offset + LIST_CHUNK, ids.length), ids.length));
     }
     debugLog("apps", `Lookup 分 ${Math.ceil(ids.length / LIST_CHUNK)} 批取完，共 ${Date.now() - started} ms`);
     return merged;
@@ -247,21 +248,21 @@ export async function readAppDetail(session: DeviceSession, bundleId: string): P
   );
   const result = response.LookupResult;
   const detail = isPlistDict(result) ? result[bundleId] : undefined;
-  if (!isPlistDict(detail)) throw new Error("设备没有返回这个 App 的信息");
+  if (!isPlistDict(detail)) throw new Error(tr("设备没有返回这个 App 的信息"));
   debugLog("apps", `${bundleId} 完整信息 ${Object.keys(detail).length} 个字段`);
   return detail;
 }
 
 /** Info.plist 里对开发者最常用的几项，详情页上直接列出来。 */
-export const INFO_HIGHLIGHTS: [string, string][] = [
-  ["CFBundleShortVersionString", "版本"],
-  ["CFBundleVersion", "构建号"],
-  ["MinimumOSVersion", "最低系统"],
-  ["DTPlatformVersion", "打包 SDK"],
+export const infoHighlights = (): [string, string][] => [
+  ["CFBundleShortVersionString", tr("版本")],
+  ["CFBundleVersion", tr("构建号")],
+  ["MinimumOSVersion", tr("最低系统")],
+  ["DTPlatformVersion", tr("打包 SDK")],
   ["DTXcode", "Xcode"],
-  ["DTSDKName", "SDK 名称"],
-  ["UIBackgroundModes", "后台模式"],
-  ["LSApplicationQueriesSchemes", "可查询的 URL scheme"],
+  ["DTSDKName", tr("SDK 名称")],
+  ["UIBackgroundModes", tr("后台模式")],
+  ["LSApplicationQueriesSchemes", tr("可查询的 URL scheme")],
 ];
 
 /** 这个 App 对外注册的 URL scheme（做跳转集成时要）。 */
@@ -277,13 +278,13 @@ export function urlSchemes(detail: PlistDict): string[] {
 }
 
 /** entitlements 里最常看的几项，附带人话解释。 */
-export const ENTITLEMENT_HIGHLIGHTS: [string, string][] = [
-  ["aps-environment", "推送环境"],
+export const entitlementHighlights = (): [string, string][] => [
+  ["aps-environment", tr("推送环境")],
   ["com.apple.security.application-groups", "App Groups"],
-  ["keychain-access-groups", "Keychain 共享组"],
-  ["com.apple.developer.associated-domains", "关联域名"],
-  ["get-task-allow", "可调试"],
-  ["beta-reports-active", "TestFlight 测试"],
+  ["keychain-access-groups", tr("Keychain 共享组")],
+  ["com.apple.developer.associated-domains", tr("关联域名")],
+  ["get-task-allow", tr("可调试")],
+  ["beta-reports-active", tr("TestFlight 测试")],
 ];
 
 export function entitlementsOf(detail: PlistDict): PlistDict {
@@ -388,10 +389,10 @@ export function saveSizeCache(sizes: Map<string, AppSizes>, now = Date.now()): v
 /** 「3 分钟前」这类说法。 */
 export function formatAge(ms: number): string {
   const minutes = Math.floor(ms / 60000);
-  if (minutes < 1) return "刚刚";
-  if (minutes < 60) return `${minutes} 分钟前`;
+  if (minutes < 1) return tr("刚刚");
+  if (minutes < 60) return tr("{0} 分钟前", minutes);
   const hours = Math.floor(minutes / 60);
-  return hours < 24 ? `${hours} 小时前` : `${Math.floor(hours / 24)} 天前`;
+  return hours < 24 ? tr("{0} 小时前", hours) : tr("{0} 天前", Math.floor(hours / 24));
 }
 
 /** 卸载。App 和它的数据一起删掉，不可恢复——确认放在界面上做。 */
@@ -414,7 +415,7 @@ export async function uninstallApp(
         }
       })(),
       120000,
-      "卸载超时",
+      tr("卸载超时"),
     );
   });
 }

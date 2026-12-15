@@ -1,3 +1,4 @@
+import { tr } from "../core/i18n";
 // X.509 证书的最小解析：只取主体、颁发者和有效期。
 //
 // 描述文件的 DeveloperCertificates 里是一串 DER 编码的证书。签名工具最关心的是
@@ -38,19 +39,19 @@ interface Node {
 
 /** 读一个 TLV。DER 不用不定长，所以长度一定是确定的。 */
 function readNode(bytes: Uint8Array, offset: number): Node {
-  if (offset + 2 > bytes.length) throw new Error("证书数据不完整");
+  if (offset + 2 > bytes.length) throw new Error(tr("证书数据不完整"));
   const tag = bytes[offset];
   let cursor = offset + 1;
   let length = bytes[cursor++];
   if (length & 0x80) {
     const count = length & 0x7f;
     // 长度本身超过 4 字节的证书不存在，多半是数据坏了
-    if (count === 0 || count > 4 || cursor + count > bytes.length) throw new Error("证书长度字段无效");
+    if (count === 0 || count > 4 || cursor + count > bytes.length) throw new Error(tr("证书长度字段无效"));
     length = 0;
     for (let i = 0; i < count; i++) length = length * 256 + bytes[cursor++];
   }
   const end = cursor + length;
-  if (end > bytes.length) throw new Error("证书数据被截断");
+  if (end > bytes.length) throw new Error(tr("证书数据被截断"));
   return { tag, start: cursor, end, next: end };
 }
 

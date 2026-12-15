@@ -1,3 +1,5 @@
+import { pageSurface, toolbarIcon } from "./appearance";
+import { tr } from "../core/i18n";
 // 设备信息：型号、系统、存储、各类标识，一屏看完。
 
 import { Button, List, NavigationLink, Section, Text, useState } from "scripting";
@@ -13,15 +15,14 @@ export function InfoPage() {
   const info = task.data;
 
   return (
-    <List
-      navigationTitle="设备信息"
+    <List {...pageSurface()}
+      navigationTitle={tr("设备信息")}
       navigationBarTitleDisplayMode="inline"
       listStyle="insetGroup"
       toolbar={{
         topBarTrailing: (
           <Button
-            title={reveal ? "隐藏标识" : "显示标识"}
-            systemImage={reveal ? "eye.slash" : "eye"}
+            {...toolbarIcon(reveal ? tr("隐藏标识") : tr("显示标识"), reveal ? "eye.slash" : "eye")}
             action={() => setReveal(!reveal)}
           />
         ),
@@ -45,9 +46,9 @@ export function InfoPage() {
           key={section.title}
           header={<Text>{section.title}</Text>}
           footer={
-            section.title === "标识" ? (
+            section.title === tr("标识") ? (
               <Text foregroundStyle="tertiaryLabel">
-                {copied ? `✓ 已复制「${copied}」` : "默认打码，右上角可以显示。点一行复制它的值。"}
+                {copied ? tr("✓ 已复制「{0}」", copied) : tr("默认打码，右上角可以显示。点一行复制它的值。")}
               </Text>
             ) : undefined
           }
@@ -66,8 +67,8 @@ export function InfoPage() {
 
       {info ? (
         <Section>
-          <NavigationLink destination={<RawListPage title="全部属性" rows={info.raw} />}>
-            <Text>{`全部属性（${info.raw.length} 项）`}</Text>
+          <NavigationLink destination={<RawListPage title={tr("全部属性")} rows={info.raw} />}>
+            <Text>{tr("全部属性（{0} 项）", info.raw.length)}</Text>
           </NavigationLink>
         </Section>
       ) : null}

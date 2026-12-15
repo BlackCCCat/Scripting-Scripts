@@ -1,3 +1,5 @@
+import { pageSurface } from "./appearance";
+import { tr } from "../core/i18n";
 // 硬件树：IORegistry 里能翻出什么。
 //
 // MobileGestalt 在 iOS 27 上被停用之后，这是剩下唯一能看到硬件内情的路。
@@ -54,17 +56,17 @@ export function HardwarePage() {
 
   async function query(entries: RegistryQuery[]) {
     if (busy) return;
-    setBusy("连接设备…");
+    setBusy(tr("连接设备…"));
     setNote("");
     try {
       const found = await readRegistry(await deviceHub.get(), entries, (done, total, label) =>
-        setBusy(label ? `查 ${label}（${done + 1}/${total}）…` : "收尾…"),
+        setBusy(label ? tr("查 {0}（{1}/{2}）…", label, done + 1, total) : tr("收尾…")),
       );
       setResults((current) => new Map([...current, ...found.map((item) => [queryText(item.query), item] as const)]));
       const hit = found.filter((item) => item.rows.length > 0).length;
-      setNote(`查了 ${found.length} 个，${hit} 个有内容`);
+      setNote(tr("查了 {0} 个，{1} 个有内容", found.length, hit));
     } catch (error) {
-      setNote(`查不动：${describeError(error)}`);
+      setNote(tr("查不动：{0}", describeError(error)));
     } finally {
       setBusy("");
     }
@@ -73,11 +75,11 @@ export function HardwarePage() {
   function addCustom() {
     const name = draft.trim();
     if (!isRegistryKey(name)) {
-      setNote("节点名只能是字母开头的字母、数字、下划线。");
+      setNote(tr("节点名只能是字母开头的字母、数字、下划线。"));
       return;
     }
     if (custom.includes(name)) {
-      setNote(`「${name}」已经在列表里了。`);
+      setNote(tr("「{0}」已经在列表里了。", name));
       return;
     }
     const next = [...custom, name];
@@ -113,7 +115,7 @@ export function HardwarePage() {
         </VStack>
         <Spacer />
         <Text font="caption" foregroundStyle="secondaryLabel">
-          {!result ? "" : result.rows.length > 0 ? `${result.rows.length} 项` : result.error ? "出错" : "没有"}
+          {!result ? "" : result.rows.length > 0 ? tr("{0} 项", result.rows.length) : result.error ? tr("出错") : tr("没有")}
         </Text>
       </HStack>
     );
@@ -125,13 +127,13 @@ export function HardwarePage() {
   }
 
   return (
-    <List navigationTitle="硬件树" navigationBarTitleDisplayMode="inline" listStyle="insetGroup">
+    <List {...pageSurface()} navigationTitle={tr("硬件树")} navigationBarTitleDisplayMode="inline" listStyle="insetGroup">
       <Section
         footer={
           <Text foregroundStyle="tertiaryLabel">
             {note ||
-              "IORegistry 是设备的硬件树。预设的类名是按通行叫法猜的，" +
-                "查不到很正常——IOKit 的类名按芯片代次会变。点一行单查，有内容的点进去看。"}
+              tr("IORegistry 是设备的硬件树。预设的类名是按通行叫法猜的，") +
+                tr("查不到很正常——IOKit 的类名按芯片代次会变。点一行单查，有内容的点进去看。")}
           </Text>
         }
       >
@@ -144,7 +146,7 @@ export function HardwarePage() {
           </HStack>
         ) : (
           <Button
-            title={`全部查一遍（${allEntries.length} 个）`}
+            title={tr("全部查一遍（{0} 个）", allEntries.length)}
             systemImage="play.circle"
             action={() => void query(allEntries)}
           />
@@ -153,13 +155,13 @@ export function HardwarePage() {
           ? [
               <Button
                 key="export"
-                title="导出成 txt"
+                title={tr("导出成 txt")}
                 systemImage="square.and.arrow.up"
-                action={() => void exportText("硬件树", resultsText(done)).then(setNote)}
+                action={() => void exportText(tr("硬件树"), resultsText(done)).then(setNote)}
               />,
               <Button
                 key="copy"
-                title={`复制（${hit.length} 个有内容）`}
+                title={tr("复制（{0} 个有内容）", hit.length)}
                 systemImage="doc.on.doc"
                 action={() => copyWithFeedback(resultsText(done))}
               />,
@@ -176,19 +178,16 @@ export function HardwarePage() {
       ))}
 
       <Section
-        header={<Text>自己加节点</Text>}
+        header={<Text>{tr("自己加节点")}</Text>}
         footer={
           <Text foregroundStyle="tertiaryLabel">
-            按 IOKit 类名查（EntryClass）。加完会立刻查一次。
-            找名字的窍门：**别猜，从已经查到的节点里捡**——点进任意一个有内容的，
-            里面的 `IOClass` / `IOProviderClass` / `IONameMatched` 都是设备自己报的真名字。
-            类名试不中时试节点名（像 `isp`、`bluetooth` 这种小写短名）。
+            {tr("按 IOKit 类名查询，添加后立即读取。可从已有节点的 IOClass、IOProviderClass 或 IONameMatched 中查找名称，也可试用 isp、bluetooth 等节点名。")}
           </Text>
         }
       >
         <HStack>
-          <TextField title="" value={draft} prompt="IOKit 类名" onChanged={setDraft} />
-          <Button title="加" action={addCustom} disabled={draft.trim().length === 0} />
+          <TextField title="" value={draft} prompt={tr("IOKit 类名")} onChanged={setDraft} />
+          <Button title={tr("加")} action={addCustom} disabled={draft.trim().length === 0} />
         </HStack>
         {customEntries.map((entry) => (
           <Row key={queryText(entry)} entry={entry} />

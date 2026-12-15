@@ -1,3 +1,4 @@
+import { tr } from "../core/i18n";
 // 充电曲线：实时刷新时每来一份电池报告就记一个点，画功率 / 电流 / 温度 / 电量随时间的变化。
 //
 // 只存在内存里，离开电池页就没了——要的是「这一次充电」的样子，不做历史记录。
@@ -19,10 +20,10 @@ export interface CurveSample {
 export const CURVE_LIMIT = 1800;
 
 export const METRIC_INFO: Record<CurveMetric, { title: string; unit: string; digits: number }> = {
-  power: { title: "功率", unit: "W", digits: 1 },
-  current: { title: "电流", unit: "mA", digits: 0 },
-  temperature: { title: "温度", unit: "°C", digits: 1 },
-  charge: { title: "电量", unit: "%", digits: 0 },
+  power: { get title() { return tr("功率") }, unit: "W", digits: 1 },
+  current: { get title() { return tr("电流") }, unit: "mA", digits: 0 },
+  temperature: { get title() { return tr("温度") }, unit: "°C", digits: 1 },
+  charge: { get title() { return tr("电量") }, unit: "%", digits: 0 },
 };
 
 function valueOf(sample: CurveSample, metric: CurveMetric): number | null {
@@ -105,7 +106,7 @@ export function formatMetric(value: number, metric: CurveMetric): string {
 /** 「3 分 20 秒」这类说法。 */
 export function formatSpan(ms: number): string {
   const seconds = Math.round(ms / 1000);
-  if (seconds < 60) return `${seconds} 秒`;
+  if (seconds < 60) return tr("{0} 秒", seconds);
   const minutes = Math.floor(seconds / 60);
-  return minutes < 60 ? `${minutes} 分 ${seconds % 60} 秒` : `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分`;
+  return minutes < 60 ? tr("{0} 分 {1} 秒", minutes, seconds % 60) : tr("{0} 小时 {1} 分", Math.floor(minutes / 60), minutes % 60);
 }

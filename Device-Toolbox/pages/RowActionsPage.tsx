@@ -1,3 +1,5 @@
+import { pageSurface } from "./appearance";
+import { tr } from "../core/i18n";
 // 自定义应用列表的长按菜单：放哪几项、什么顺序。
 //
 // 上面一节是菜单里已有的，顺序就是长按时从上到下的顺序；下面一节是还能加的。
@@ -59,17 +61,16 @@ export function RowActionsPage({ value, onChanged }: { value: RowActionId[]; onC
   const isDefault = ids.length === DEFAULT_ROW_ACTIONS.length && ids.every((id, index) => id === DEFAULT_ROW_ACTIONS[index]);
 
   return (
-    <List navigationTitle="长按菜单" navigationBarTitleDisplayMode="inline" listStyle="insetGroup">
+    <List {...pageSurface()} navigationTitle={tr("长按菜单")} navigationBarTitleDisplayMode="inline" listStyle="insetGroup">
       <Section
-        header={<Text>{`菜单里的（${chosen.length}）`}</Text>}
+        header={<Text>{tr("菜单里的（{0}）", chosen.length)}</Text>}
         footer={
           <Text foregroundStyle="tertiaryLabel">
-            右边的序号就是长按时从上到下的次序，第 1 项离手指最近。点一行可以调次序或移除。
-          </Text>
+            {tr("右边的序号就是长按时从上到下的次序，第 1 项离手指最近。点一行可以调次序或移除。")}</Text>
         }
       >
         {chosen.length === 0 ? (
-          <Text foregroundStyle="tertiaryLabel">一项都没有，长按会弹个空菜单。从下面加几项。</Text>
+          <Text foregroundStyle="tertiaryLabel">{tr("一项都没有，长按会弹个空菜单。从下面加几项。")}</Text>
         ) : (
           chosen.map((action, index) => (
             <Menu
@@ -89,19 +90,19 @@ export function RowActionsPage({ value, onChanged }: { value: RowActionId[]; onC
               }
             >
               <Button
-                title="上移"
+                title={tr("上移")}
                 systemImage="arrow.up"
                 disabled={index === 0}
                 action={() => apply(moveRowAction(ids, action.id, -1))}
               />
               <Button
-                title="下移"
+                title={tr("下移")}
                 systemImage="arrow.down"
                 disabled={index === chosen.length - 1}
                 action={() => apply(moveRowAction(ids, action.id, 1))}
               />
               <Button
-                title="从菜单移除"
+                title={tr("从菜单移除")}
                 systemImage="minus.circle"
                 role="destructive"
                 action={() => apply(toggleRowAction(ids, action.id, false))}
@@ -112,7 +113,7 @@ export function RowActionsPage({ value, onChanged }: { value: RowActionId[]; onC
       </Section>
 
       {rest.length > 0 ? (
-        <Section header={<Text>还能加</Text>} footer={<Text foregroundStyle="tertiaryLabel">点一下加到菜单末尾。</Text>}>
+        <Section header={<Text>{tr("还能加")}</Text>} footer={<Text foregroundStyle="tertiaryLabel">{tr("点一下加到菜单末尾。")}</Text>}>
           {rest.map((action) => (
             <Button key={action.id} action={() => apply(toggleRowAction(ids, action.id, true))}>
               <ActionRow action={action} trailing={<Image systemName="plus.circle" foregroundStyle="tertiaryLabel" />} />
@@ -124,12 +125,11 @@ export function RowActionsPage({ value, onChanged }: { value: RowActionId[]; onC
       <Section
         footer={
           <Text foregroundStyle="tertiaryLabel">
-            左滑卸载不受这里影响，一直都在。「在 App Store 打开」和「分享链接」要先按 bundle ID 查一次链接，查不到会提示。
-          </Text>
+            {tr("左滑卸载不受这里影响，一直都在。「在 App Store 打开」和「分享链接」要先按 bundle ID 查一次链接，查不到会提示。")}</Text>
         }
       >
         <Button
-          title="恢复默认"
+          title={tr("恢复默认")}
           systemImage="arrow.uturn.backward"
           disabled={isDefault}
           action={() => apply([...DEFAULT_ROW_ACTIONS])}

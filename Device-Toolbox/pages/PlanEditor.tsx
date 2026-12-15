@@ -1,3 +1,5 @@
+import { pageSurface, toolbarIcon } from "./appearance";
+import { tr } from "../core/i18n";
 // 文件夹方案的手动调整：改名、删文件夹、把 App 挪到别的文件夹或留在原位。
 // 以半屏 sheet 呈现，点「完成」把改好的方案交回去。
 
@@ -38,16 +40,16 @@ export function PlanEditor({
 
   async function rename(index: number) {
     const value = await Dialog.prompt({
-      title: "文件夹名",
+      title: tr("文件夹名"),
       defaultValue: plan.folders[index].name,
-      placeholder: `不超过 ${FOLDER_NAME_LIMIT} 个字`,
+      placeholder: tr("不超过 {0} 个字", FOLDER_NAME_LIMIT),
       selectAll: true,
     });
     if (value === null) return;
     const name = value.trim().slice(0, FOLDER_NAME_LIMIT);
     if (!name) return;
     if (plan.folders.some((folder, i) => i !== index && folder.name === name)) {
-      setNotice("已经有同名的文件夹了");
+      setNotice(tr("已经有同名的文件夹了"));
       return;
     }
     updateFolders((folders) => {
@@ -59,11 +61,11 @@ export function PlanEditor({
 
   return (
     <NavigationStack>
-      <List
-        navigationTitle="调整方案"
+      <List {...pageSurface()}
+        navigationTitle={tr("调整方案")}
         navigationBarTitleDisplayMode="inline"
         listStyle="insetGroup"
-        toolbar={{ confirmationAction: <Button title="完成" action={() => onDone(plan)} /> }}
+        toolbar={{ confirmationAction: <Button {...toolbarIcon(tr("完成"), "checkmark")} action={() => onDone(plan)} /> }}
       >
         {notice ? (
           <Section>
@@ -79,9 +81,9 @@ export function PlanEditor({
                 <Text>{`${folder.name}（${folder.bundleIds.length}）`}</Text>
                 <Spacer />
                 <Menu title="" systemImage="ellipsis.circle">
-                  <Button title="改名" systemImage="pencil" action={() => void rename(index)} />
+                  <Button title={tr("改名")} systemImage="pencil" action={() => void rename(index)} />
                   <Button
-                    title="删掉这个文件夹"
+                    title={tr("删掉这个文件夹")}
                     systemImage="trash"
                     role="destructive"
                     action={() => updateFolders((folders) => folders.filter((_, i) => i !== index))}
@@ -98,10 +100,10 @@ export function PlanEditor({
                 <Menu title="" systemImage="arrow.right.circle">
                   {plan.folders.map((other, otherIndex) =>
                     otherIndex === index ? null : (
-                      <Button key={otherIndex} title={`移到「${other.name}」`} action={() => moveApp(id, otherIndex)} />
+                      <Button key={otherIndex} title={tr("移到「{0}」", other.name)} action={() => moveApp(id, otherIndex)} />
                     ),
                   )}
-                  <Button title="不放进文件夹" action={() => moveApp(id, null)} />
+                  <Button title={tr("不放进文件夹")} action={() => moveApp(id, null)} />
                 </Menu>
               </HStack>
             ))}
@@ -109,8 +111,8 @@ export function PlanEditor({
         ))}
 
         {plan.unassigned.length > 0 ? (
-          <Section footer={<Text foregroundStyle="tertiaryLabel">这些 App 留在原位不动，也可以手动放进某个文件夹。</Text>}>
-            <DisclosureGroup title={`不放进文件夹（${plan.unassigned.length}）`}>
+          <Section footer={<Text foregroundStyle="tertiaryLabel">{tr("这些 App 留在原位不动，也可以手动放进某个文件夹。")}</Text>}>
+            <DisclosureGroup title={tr("不放进文件夹（{0}）", plan.unassigned.length)}>
               {plan.unassigned.map((id) => (
                 <HStack key={id} spacing={10}>
                   <ItemIcon item={appItem(id)} icons={icons} size={28} />
@@ -118,7 +120,7 @@ export function PlanEditor({
                   <Spacer />
                   <Menu title="" systemImage="plus.circle">
                     {plan.folders.map((folder, index) => (
-                      <Button key={index} title={`放进「${folder.name}」`} action={() => moveApp(id, index)} />
+                      <Button key={index} title={tr("放进「{0}」", folder.name)} action={() => moveApp(id, index)} />
                     ))}
                   </Menu>
                 </HStack>

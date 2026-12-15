@@ -1,3 +1,4 @@
+import { tr } from "../core/i18n";
 // 缓存：图标落盘，其余散在 Storage 里的也在这里统一登记，好一起看、一起清。
 //
 // 为什么要缓存图标：一百多个 App 的图标是一个个取的，每次进应用管理都重取一遍，
@@ -137,7 +138,7 @@ export interface CacheEntry {
 
 async function iconCacheInfo(): Promise<CacheEntry> {
   const dir = iconDirectory();
-  if (!(await FileManager.exists(dir))) return { name: "App 图标", detail: "没有缓存", bytes: 0 };
+  if (!(await FileManager.exists(dir))) return { name: tr("App 图标"), detail: "没有缓存", bytes: 0 };
   try {
     const names = await FileManager.readDirectory(dir);
     let total = 0;
@@ -145,10 +146,10 @@ async function iconCacheInfo(): Promise<CacheEntry> {
       const path = name.startsWith("/") ? name : `${dir}/${name}`;
       total += (await FileManager.stat(path)).size;
     }
-    return { name: "App 图标", detail: `${names.length} 个`, bytes: total };
+    return { name: tr("App 图标"), detail: tr("{0} 个", names.length), bytes: total };
   } catch (error) {
     debugLog("cache", "算图标缓存大小失败", describeError(error));
-    return { name: "App 图标", detail: "算不出来", bytes: null };
+    return { name: tr("App 图标"), detail: tr("算不出来"), bytes: null };
   }
 }
 
@@ -157,10 +158,10 @@ export async function cacheSummary(): Promise<CacheEntry[]> {
   const entries: CacheEntry[] = [await iconCacheInfo()];
   const sizes = Storage.get<{ sizes?: Record<string, unknown> }>("appSizes");
   const sizeCount = sizes?.sizes ? Object.keys(sizes.sizes).length : 0;
-  entries.push({ name: "App 占用空间", detail: sizeCount > 0 ? `${sizeCount} 个` : "没有缓存", bytes: null });
+  entries.push({ name: tr("App 占用空间"), detail: sizeCount > 0 ? tr("{0} 个", sizeCount) : "没有缓存", bytes: null });
   const links = Storage.get<Record<string, unknown>>("storeLinks");
   const linkCount = links ? Object.keys(links).length : 0;
-  entries.push({ name: "App Store 链接", detail: linkCount > 0 ? `${linkCount} 个` : "没有缓存", bytes: null });
+  entries.push({ name: tr("App Store 链接"), detail: linkCount > 0 ? tr("{0} 个", linkCount) : "没有缓存", bytes: null });
   return entries;
 }
 

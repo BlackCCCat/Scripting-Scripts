@@ -1,3 +1,5 @@
+import { pageSurface } from "./appearance";
+import { tr } from "../core/i18n";
 // 配置描述文件：系统设置 →「VPN 与设备管理」里那些。
 //
 // 和「签名到期」看的不是一回事——那边是打包签名用的，这边是 VPN、证书、Web Clip。
@@ -62,14 +64,14 @@ function DetailPage({ profile, onRemoved }: { profile: ConfigProfile; onRemoved:
   async function remove() {
     if (busy) return;
     const ok = await Dialog.confirm({
-      title: `删掉「${profile.name}」？`,
+      title: tr("删掉「{0}」？", profile.name),
       message:
         `${profile.identifier}\n\n` +
         (kind === "proxyCa"
-          ? "这是个根证书。删了以后对应的代理工具就解不了 HTTPS，要回那个工具里重新生成并安装一份。"
-          : "删了就没了，要回来得重新装一遍。") +
-        "\n\n系统可能会要求输设备密码。",
-      confirmLabel: "删除",
+          ? tr("这是个根证书。删了以后对应的代理工具就解不了 HTTPS，要回那个工具里重新生成并安装一份。")
+          : tr("删了就没了，要回来得重新装一遍。")) +
+        tr("系统可能会要求输设备密码。"),
+      confirmLabel: tr("删除"),
     });
     if (!ok) return;
     setBusy(true);
@@ -86,23 +88,22 @@ function DetailPage({ profile, onRemoved }: { profile: ConfigProfile; onRemoved:
   }
 
   return (
-    <List navigationTitle={profile.name} navigationBarTitleDisplayMode="inline" listStyle="insetGroup">
-      <Section header={<Text>基本</Text>} footer={<Text foregroundStyle="tertiaryLabel">点一行或长按都能复制。</Text>}>
-        <ValueRow label="名称" value={profile.name} />
-        <ValueRow label="组织" value={profile.organization || "—"} />
-        <ValueRow label="状态" value={profile.active ? "生效中" : "未生效"} />
-        <ValueRow label="能否删除" value={profile.locked ? "装上就删不掉" : "可以在设置里删"} />
-        <ValueRow label="标识" value={profile.identifier} />
+    <List {...pageSurface()} navigationTitle={profile.name} navigationBarTitleDisplayMode="inline" listStyle="insetGroup">
+      <Section header={<Text>{tr("基本")}</Text>} footer={<Text foregroundStyle="tertiaryLabel">{tr("点一行或长按都能复制。")}</Text>}>
+        <ValueRow label={tr("名称")} value={profile.name} />
+        <ValueRow label={tr("组织")} value={profile.organization || "—"} />
+        <ValueRow label={tr("状态")} value={profile.active ? tr("生效中") : tr("未生效")} />
+        <ValueRow label={tr("能否删除")} value={profile.locked ? tr("装上就删不掉") : tr("可以在设置里删")} />
+        <ValueRow label={tr("标识")} value={profile.identifier} />
         <ValueRow label="UUID" value={profile.uuid || "—"} />
       </Section>
 
       {profile.description ? (
         <Section
-          header={<Text>安装时的说明</Text>}
+          header={<Text>{tr("安装时的说明")}</Text>}
           footer={
             <Text foregroundStyle="tertiaryLabel">
-              这是装它的时候屏幕上显示的那段话，原样留着。推广类的描述文件全靠这段措辞，值得读一遍。
-            </Text>
+              {tr("这是装它的时候屏幕上显示的那段话，原样留着。推广类的描述文件全靠这段措辞，值得读一遍。")}</Text>
           }
         >
           <Text font="caption">{profile.description}</Text>
@@ -114,24 +115,24 @@ function DetailPage({ profile, onRemoved }: { profile: ConfigProfile; onRemoved:
           <Text foregroundStyle={note ? "systemRed" : "tertiaryLabel"}>
             {note ||
               (profile.locked
-                ? "这一份标了不允许删除（一般是 MDM 下发的），设备不会接受。"
-                : "删除没有撤销。删完会重新列一遍核对，以设备返回的结果为准。")}
+                ? tr("这一份标了不允许删除（一般是 MDM 下发的），设备不会接受。")
+                : tr("删除没有撤销。删完会重新列一遍核对，以设备返回的结果为准。"))}
           </Text>
         }
       >
         <Button
-          title="复制这一份"
+          title={tr("复制这一份")}
           systemImage="doc.on.doc"
           action={() => copyWithFeedback(profilesText([profile]))}
         />
         {busy ? (
           <HStack spacing={10}>
             <ProgressView />
-            <Text foregroundStyle="secondaryLabel">删除中…</Text>
+            <Text foregroundStyle="secondaryLabel">{tr("删除中…")}</Text>
           </HStack>
         ) : (
           <Button
-            title="删除这份描述文件"
+            title={tr("删除这份描述文件")}
             systemImage="trash"
             role="destructive"
             disabled={profile.locked}
@@ -152,8 +153,8 @@ export function ConfigProfilesPage() {
     .filter((group) => group.items.length > 0);
 
   return (
-    <List
-      navigationTitle="配置描述文件"
+    <List {...pageSurface()}
+      navigationTitle={tr("配置描述文件")}
       navigationBarTitleDisplayMode="inline"
       listStyle="insetGroup"
       refreshable={task.reload}
@@ -164,33 +165,31 @@ export function ConfigProfilesPage() {
         <Section
           footer={
             <Text foregroundStyle="tertiaryLabel">
-              就是「设置 → 通用 → VPN 与设备管理」里那些：VPN 配置、根证书、Web Clip。
-              和「签名到期」看的 provisioning profile 不是一回事。只看，不删。
-            </Text>
+              {tr("就是「设置 → 通用 → VPN 与设备管理」里那些：VPN 配置、根证书、Web Clip。 和「签名到期」看的 provisioning profile 不是一回事。只看，不删。")}</Text>
           }
         >
           <HStack>
-            <Text>一共</Text>
+            <Text>{tr("一共")}</Text>
             <Spacer />
-            <Text foregroundStyle="secondaryLabel">{`${profiles.length} 份`}</Text>
+            <Text foregroundStyle="secondaryLabel">{tr("{0} 份", profiles.length)}</Text>
           </HStack>
           {profiles.length > 0 ? (
             [
               <Button
                 key="export"
-                title="导出成 txt"
+                title={tr("导出成 txt")}
                 systemImage="square.and.arrow.up"
-                action={() => void exportText("配置描述文件", profilesText(profiles))}
+                action={() => void exportText(tr("配置描述文件"), profilesText(profiles))}
               />,
               <Button
                 key="copy"
-                title="复制整份清单"
+                title={tr("复制整份清单")}
                 systemImage="doc.on.doc"
                 action={() => copyWithFeedback(profilesText(profiles))}
               />,
             ]
           ) : (
-            <Text foregroundStyle="tertiaryLabel">一份都没装。</Text>
+            <Text foregroundStyle="tertiaryLabel">{tr("一份都没装。")}</Text>
           )}
         </Section>
       ) : null}
@@ -218,7 +217,7 @@ export function ConfigProfilesPage() {
                 </VStack>
                 <Spacer />
                 {profile.locked ? <Image systemName="lock" foregroundStyle="systemOrange" /> : null}
-                {!profile.active ? <Text font="caption" foregroundStyle="tertiaryLabel">未生效</Text> : null}
+                {!profile.active ? <Text font="caption" foregroundStyle="tertiaryLabel">{tr("未生效")}</Text> : null}
               </HStack>
             </NavigationLink>
           ))}

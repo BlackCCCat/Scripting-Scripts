@@ -1,3 +1,4 @@
+import { tr } from "../core/i18n";
 // 系统事件探针：订阅系统内部的通知，设备有动静就推过来。
 //
 // 请求格式照 idevice（notification_proxy.rs）：
@@ -30,37 +31,37 @@ export interface EventKind {
  * 设备不认识的名字不会报错，只是永远不会推过来，所以多列几个没有副作用。
  */
 export const EVENT_KINDS: EventKind[] = [
-  { group: "应用", name: "com.apple.mobile.application_installed", label: "装了一个 App" },
-  { group: "应用", name: "com.apple.mobile.application_uninstalled", label: "卸了一个 App" },
-  { group: "屏幕", name: "com.apple.springboard.lockstate", label: "锁屏状态变了" },
-  { group: "屏幕", name: "com.apple.springboard.hasBlankedScreen", label: "屏幕熄灭" },
-  { group: "屏幕", name: "com.apple.springboard.lockcomplete", label: "锁屏完成" },
-  { group: "屏幕", name: "com.apple.springboard.finishedstartup", label: "SpringBoard 启动完成" },
-  { group: "系统", name: "com.apple.language.changed", label: "语言或地区变了" },
-  { group: "系统", name: "com.apple.mobile.lockdown.device_name_changed", label: "设备名改了" },
-  { group: "系统", name: "com.apple.mobile.lockdown.trusted_host_attached", label: "连上了受信任的电脑" },
-  { group: "系统", name: "com.apple.mobile.lockdown.host_detached", label: "电脑断开" },
-  { group: "系统", name: "com.apple.mobile.lockdown.host_attached", label: "电脑接上" },
-  { group: "备份与同步", name: "com.apple.itdbprep.notification.didEnd", label: "媒体库整理结束" },
-  { group: "备份与同步", name: "com.apple.mobile.data_sync.domain_changed", label: "同步数据变了" },
-  { group: "备份与同步", name: "com.apple.itunes-client.syncCancelRequest", label: "同步被取消" },
-  { group: "备份与同步", name: "com.apple.mobile.backup.domain_changed", label: "备份数据变了" },
+  { get group() { return tr("应用") }, name: "com.apple.mobile.application_installed", get label() { return tr("装了一个 App") } },
+  { get group() { return tr("应用") }, name: "com.apple.mobile.application_uninstalled", get label() { return tr("卸了一个 App") } },
+  { get group() { return tr("屏幕") }, name: "com.apple.springboard.lockstate", get label() { return tr("锁屏状态变了") } },
+  { get group() { return tr("屏幕") }, name: "com.apple.springboard.hasBlankedScreen", get label() { return tr("屏幕熄灭") } },
+  { get group() { return tr("屏幕") }, name: "com.apple.springboard.lockcomplete", get label() { return tr("锁屏完成") } },
+  { get group() { return tr("屏幕") }, name: "com.apple.springboard.finishedstartup", get label() { return tr("SpringBoard 启动完成") } },
+  { get group() { return tr("系统") }, name: "com.apple.language.changed", get label() { return tr("语言或地区变了") } },
+  { get group() { return tr("系统") }, name: "com.apple.mobile.lockdown.device_name_changed", get label() { return tr("设备名改了") } },
+  { get group() { return tr("系统") }, name: "com.apple.mobile.lockdown.trusted_host_attached", get label() { return tr("连上了受信任的电脑") } },
+  { get group() { return tr("系统") }, name: "com.apple.mobile.lockdown.host_detached", get label() { return tr("电脑断开") } },
+  { get group() { return tr("系统") }, name: "com.apple.mobile.lockdown.host_attached", get label() { return tr("电脑接上") } },
+  { get group() { return tr("备份与同步") }, name: "com.apple.itdbprep.notification.didEnd", get label() { return tr("媒体库整理结束") } },
+  { get group() { return tr("备份与同步") }, name: "com.apple.mobile.data_sync.domain_changed", get label() { return tr("同步数据变了") } },
+  { get group() { return tr("备份与同步") }, name: "com.apple.itunes-client.syncCancelRequest", get label() { return tr("同步被取消") } },
+  { get group() { return tr("备份与同步") }, name: "com.apple.mobile.backup.domain_changed", get label() { return tr("备份数据变了") } },
 ];
 
-export const EVENT_GROUPS = [...new Set(EVENT_KINDS.map((kind) => kind.group))];
+export const eventGroups = () => [...new Set(EVENT_KINDS.map((kind) => kind.group))];
 
 export interface DeviceEvent {
   at: number;
   name: string;
-  /** 认识的名字给中文说法，不认识的就显示原名。 */
+  /** 认识的名字给本地化名称，不认识的就显示原名。 */
   label: string;
 }
 
 /** 名字 → 说法。设备可能推来没订阅过的名字，所以要兜底。 */
-const LABELS = new Map(EVENT_KINDS.map((kind) => [kind.name, kind.label]));
+const events = new Map(EVENT_KINDS.map(kind => [kind.name, kind]));
 
 export function describeEvent(name: string, at = Date.now()): DeviceEvent {
-  return { at, name, label: LABELS.get(name) ?? name };
+  return { at, name, label: events.get(name)?.label ?? name };
 }
 
 /** 这么久没有任何事件就当连接废了。系统平时很安静，给足时间。 */
@@ -84,14 +85,14 @@ export interface WatchOptions {
  */
 export async function watchEvents(session: DeviceSession, options: WatchOptions): Promise<void> {
   const names = [...new Set(options.names)].filter((name) => name.trim());
-  if (names.length === 0) throw new Error("没有选中任何事件");
+  if (names.length === 0) throw new Error(tr("没有选中任何事件"));
   await session.withService(NOTIFICATION_SERVICE, async (client) => {
     for (const name of names) await client.send({ Command: "ObserveNotification", Name: name });
     debugLog("events", `订阅了 ${names.length} 个事件`);
     options.onReady?.();
     try {
       while (!options.shouldStop()) {
-        const message = await withTimeout(client.receiveDict(), IDLE_TIMEOUT_MS, "太久没有事件，已停止");
+        const message = await withTimeout(client.receiveDict(), IDLE_TIMEOUT_MS, tr("太久没有事件，已停止"));
         if (message.Command !== "RelayNotification") continue;
         const name = typeof message.Name === "string" ? message.Name : "";
         if (!name) continue;

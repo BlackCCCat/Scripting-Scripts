@@ -1,3 +1,4 @@
+import { tr } from "../core/i18n";
 // 模拟时间：把「现在」往后拨，用来测到期提醒的各种显示。
 //
 // 证书和描述文件的到期时间改不了（签在里面，改一个字节签名就废了），
@@ -41,5 +42,5 @@ export function resetClock(): void {
 export function clockLabel(): string {
   if (offsetMs === 0) return "";
   const days = clockOffsetDays();
-  return `模拟时间：${ymd(simulatedNow())}（${days > 0 ? "+" : ""}${days} 天）`;
+  return tr("模拟时间：{0}（{1}{2} 天）", ymd(simulatedNow()), days > 0 ? "+" : "", days);
 }

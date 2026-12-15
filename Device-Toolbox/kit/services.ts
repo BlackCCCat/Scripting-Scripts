@@ -1,3 +1,4 @@
+import { tr } from "../core/i18n";
 // 设备信息、电池健康、主屏布局，外加电源操作（重启 / 关机 / 睡眠）。
 //
 // 请求格式一律照 idevice（rev 2bc58aae）：
@@ -61,14 +62,14 @@ export function formatValue(value: unknown): string {
   if (value === null || value === undefined) return "—";
   if (typeof value === "string") return value;
   if (typeof value === "number" || typeof value === "bigint") return String(value);
-  if (typeof value === "boolean") return value ? "是" : "否";
+  if (typeof value === "boolean") return value ? tr("是") : tr("否");
   // 原生解出来的 <date>。放在 Uint8Array 之前判，Date 也是对象。
   if (value instanceof Date) return ymdhm(value);
   if (value instanceof Uint8Array) {
     // 设备树里一大半「二进制」其实是 NUL 结尾的 ASCII，照十六进制显示等于白给
     const text = printableText(value);
     if (text !== null) return text;
-    return value.length <= 32 ? toHex(value) : `${toHex(value.subarray(0, 16))}…（${value.length} 字节）`;
+    return value.length <= 32 ? toHex(value) : tr("{0}…（{1} 字节）", toHex(value.subarray(0, 16)), value.length);
   }
   if (typeof value === "object" && "value" in (value as object)) return String((value as { value: unknown }).value);
   try {
@@ -137,10 +138,10 @@ const MARKETING_NAMES: Record<string, string> = {
   "iPhone10,1": "iPhone 8", "iPhone10,4": "iPhone 8", "iPhone10,2": "iPhone 8 Plus", "iPhone10,5": "iPhone 8 Plus",
   "iPhone10,3": "iPhone X", "iPhone10,6": "iPhone X",
   "iPhone11,2": "iPhone XS", "iPhone11,4": "iPhone XS Max", "iPhone11,6": "iPhone XS Max", "iPhone11,8": "iPhone XR",
-  "iPhone12,1": "iPhone 11", "iPhone12,3": "iPhone 11 Pro", "iPhone12,5": "iPhone 11 Pro Max", "iPhone12,8": "iPhone SE（第 2 代）",
+  "iPhone12,1": "iPhone 11", "iPhone12,3": "iPhone 11 Pro", "iPhone12,5": "iPhone 11 Pro Max", get "iPhone12,8"() { return tr("iPhone SE（第 2 代）") },
   "iPhone13,1": "iPhone 12 mini", "iPhone13,2": "iPhone 12", "iPhone13,3": "iPhone 12 Pro", "iPhone13,4": "iPhone 12 Pro Max",
   "iPhone14,4": "iPhone 13 mini", "iPhone14,5": "iPhone 13", "iPhone14,2": "iPhone 13 Pro", "iPhone14,3": "iPhone 13 Pro Max",
-  "iPhone14,6": "iPhone SE（第 3 代）", "iPhone14,7": "iPhone 14", "iPhone14,8": "iPhone 14 Plus",
+  get "iPhone14,6"() { return tr("iPhone SE（第 3 代）") }, "iPhone14,7": "iPhone 14", "iPhone14,8": "iPhone 14 Plus",
   "iPhone15,2": "iPhone 14 Pro", "iPhone15,3": "iPhone 14 Pro Max", "iPhone15,4": "iPhone 15", "iPhone15,5": "iPhone 15 Plus",
   "iPhone16,1": "iPhone 15 Pro", "iPhone16,2": "iPhone 15 Pro Max",
   "iPhone17,1": "iPhone 16 Pro", "iPhone17,2": "iPhone 16 Pro Max", "iPhone17,3": "iPhone 16", "iPhone17,4": "iPhone 16 Plus",
@@ -204,6 +205,20 @@ function formatEcid(value: unknown): string | undefined {
   return `0x${big.toString(16).toUpperCase()}（${big.toString()}）`;
 }
 
+function storageCapacity(disk: PlistDict) {
+  const total = asNumber(disk.TotalDiskCapacity) ?? asNumber(disk.TotalDataCapacity);
+  const available = asNumber(disk.AmountDataAvailable) ?? asNumber(disk.TotalDataAvailable);
+  return { total, available };
+}
+
+/** 首页只取磁盘用量，不为显示摘要读取整份含设备标识的属性表。 */
+export async function readStorage(session: DeviceSession) {
+  const disk = await session.withService(LOCKDOWN_SERVICE, client => getValue(client, "com.apple.disk_usage"));
+  const { total, available } = storageCapacity(disk);
+  if (total === null || available === null || !Number.isFinite(total) || total <= 0 || available < 0 || available > total) return null;
+  return { total, used: total - available };
+}
+
 export async function readDeviceInfo(session: DeviceSession): Promise<DeviceInfo> {
   const warnings: string[] = [];
   let lockdown: PlistDict = {};
@@ -214,16 +229,16 @@ export async function readDeviceInfo(session: DeviceSession): Promise<DeviceInfo
       try {
         lockdown = await getValue(client);
       } catch (error) {
-        warnings.push(`基础信息读取失败：${describeError(error)}`);
+        warnings.push(tr("基础信息读取失败：{0}", describeError(error)));
       }
       try {
         disk = await getValue(client, "com.apple.disk_usage");
       } catch (error) {
-        warnings.push(`存储信息读取失败：${describeError(error)}`);
+        warnings.push(tr("存储信息读取失败：{0}", describeError(error)));
       }
     });
   } else {
-    warnings.push("设备没有提供 lockdown 服务，无法读取完整设备信息。");
+    warnings.push(tr("设备没有提供 lockdown 服务，无法读取完整设备信息。"));
   }
 
   const pick = (...keys: string[]): unknown => {
@@ -243,41 +258,40 @@ export async function readDeviceInfo(session: DeviceSession): Promise<DeviceInfo
   const model = [pick("ModelNumber"), pick("RegionInfo")].filter((part) => part !== undefined).map(formatValue).join("");
   const ecidText = formatEcid(pick("UniqueChipID"));
 
-  const total = asNumber(disk.TotalDiskCapacity) ?? asNumber(disk.TotalDataCapacity);
-  const available = asNumber(disk.AmountDataAvailable) ?? asNumber(disk.TotalDataAvailable);
+  const { total, available } = storageCapacity(disk);
 
   const sections = [
-    section("设备", [
-      item("名称", pick("DeviceName")),
-      item("机型", marketingName(productType)),
-      item("型号标识", pick("ProductType")),
-      item("型号", model || undefined),
-      item("主板", pick("HardwareModel")),
-      item("CPU 架构", pick("CPUArchitecture")),
-      item("设备类别", pick("DeviceClass")),
+    section(tr("设备"), [
+      item(tr("名称"), pick("DeviceName")),
+      item(tr("机型"), marketingName(productType)),
+      item(tr("型号标识"), pick("ProductType")),
+      item(tr("型号"), model || undefined),
+      item(tr("主板"), pick("HardwareModel")),
+      item(tr("CPU 架构"), pick("CPUArchitecture")),
+      item(tr("设备类别"), pick("DeviceClass")),
     ]),
-    section("系统", [
-      item("版本", pick("ProductVersion", "OSVersion", "HumanReadableProductVersionString")),
-      item("构建号", pick("BuildVersion")),
-      item("补充构建号", pick("SupplementalBuildVersion")),
+    section(tr("系统"), [
+      item(tr("版本"), pick("ProductVersion", "OSVersion", "HumanReadableProductVersionString")),
+      item(tr("构建号"), pick("BuildVersion")),
+      item(tr("补充构建号"), pick("SupplementalBuildVersion")),
     ]),
-    section("存储", [
-      item("总容量", total !== null ? formatBytes(total) : undefined),
-      item("可用", available !== null ? formatBytes(available) : undefined),
+    section(tr("存储"), [
+      item(tr("总容量"), total !== null ? formatBytes(total) : undefined),
+      item(tr("可用"), available !== null ? formatBytes(available) : undefined),
       item(
-        "已用",
+        tr("已用"),
         total !== null && available !== null ? `${formatBytes(total - available)}（${Math.round(((total - available) / total) * 100)}%）` : undefined,
       ),
     ]),
-    section("标识", [
-      item("序列号", pick("SerialNumber"), true),
+    section(tr("标识"), [
+      item(tr("序列号"), pick("SerialNumber"), true),
       item("UDID", pick("UniqueDeviceID"), true),
       item("ECID", ecidText, true),
       item("IMEI", pick("InternationalMobileEquipmentIdentity"), true),
       item("IMEI 2", pick("InternationalMobileEquipmentIdentity2"), true),
-      item("电话号码", pick("PhoneNumber"), true),
-      item("Wi-Fi 地址", pick("WiFiAddress"), true),
-      item("蓝牙地址", pick("BluetoothAddress"), true),
+      item(tr("电话号码"), pick("PhoneNumber"), true),
+      item(tr("Wi-Fi 地址"), pick("WiFiAddress"), true),
+      item(tr("蓝牙地址"), pick("BluetoothAddress"), true),
     ]),
   ].filter((entry) => entry.items.length > 0);
 
@@ -509,10 +523,10 @@ export async function readBattery(session: DeviceSession): Promise<BatteryReport
     return found;
   });
   if (!registry) {
-    throw new Error("两条查法都没取回电池数据：按类名 IOPMPowerSource、按节点名 AppleSmartBattery 都试过了。");
+    throw new Error(tr("两条查法都没取回电池数据：按类名 IOPMPowerSource、按节点名 AppleSmartBattery 都试过了。"));
   }
   const report = parseBattery(registry);
-  logBattery("读取", report);
+  logBattery(tr("读取"), report);
   return report;
 }
 
@@ -531,9 +545,9 @@ export async function monitorBattery(
   await session.withService(DIAGNOSTICS_SERVICE, async (client) => {
     while (!shouldStop()) {
       const registry = await queryBatteryRegistry(client);
-      if (!registry) throw new Error("设备没有返回电池数据");
+      if (!registry) throw new Error(tr("设备没有返回电池数据"));
       const report = parseBattery(registry);
-      logBattery("实时", report);
+      logBattery(tr("实时"), report);
       onReport(report);
       // 分小段睡，点停止时不用干等满一个间隔
       for (let waited = 0; waited < intervalMs && !shouldStop(); waited += 250) {
@@ -572,7 +586,7 @@ export type PowerAction = "Restart" | "Shutdown" | "Sleep";
 /** 设备先回 Success 再执行。重启、关机之后隧道就没了，由调用方断开会话。 */
 export async function powerAction(session: DeviceSession, action: PowerAction): Promise<void> {
   const response = await session.withService(DIAGNOSTICS_SERVICE, (client) => client.request({ Request: action }));
-  if (response.Status !== "Success") throw new Error(`设备没有执行（Status ${formatValue(response.Status)}）`);
+  if (response.Status !== "Success") throw new Error(tr("设备没有执行（Status {0}）", formatValue(response.Status)));
 }
 
 // ── 主屏布局 ──────────────────────────────────────────────────────────────
@@ -602,7 +616,7 @@ function classify(value: PlistValue): HomeItem | null {
     const lists = Array.isArray(value.iconLists) ? value.iconLists : [];
     return {
       kind: "folder",
-      name: name || "文件夹",
+      name: name || tr("文件夹"),
       pages: lists.map((page) => (Array.isArray(page) ? page.map(classify).filter((item): item is HomeItem => item !== null) : [])),
     };
   }
@@ -611,14 +625,14 @@ function classify(value: PlistValue): HomeItem | null {
     (typeof value.displayIdentifier === "string" && value.displayIdentifier) ||
     "";
   if (typeof value.webClipIdentifier === "string" || value.iconType === "webClip") {
-    return { kind: "webclip", name: name || "网页快捷方式" };
+    return { kind: "webclip", name: name || tr("网页快捷方式") };
   }
   // 小组件：format 2 里带 gridSize / elementType，或者 iconType 为 custom
   if (value.iconType === "custom" || value.gridSize !== undefined || value.elementType !== undefined) {
-    return { kind: "widget", name: name || "小组件", bundleId: bundleId || undefined };
+    return { kind: "widget", name: name || tr("小组件"), bundleId: bundleId || undefined };
   }
   if (bundleId) return { kind: "app", name: name || bundleId, bundleId };
-  return { kind: "other", name: name || "未知项目" };
+  return { kind: "other", name: name || tr("未知项目") };
 }
 
 /**
@@ -626,9 +640,9 @@ function classify(value: PlistValue): HomeItem | null {
  * 编辑时按下标去挪原始数组里的元素，对不上就会挪错东西。
  */
 export function parseHomeLayout(raw: PlistValue): HomeLayout {
-  if (!Array.isArray(raw) || raw.length === 0) throw new Error("设备返回的布局格式不认识");
+  if (!Array.isArray(raw) || raw.length === 0) throw new Error(tr("设备返回的布局格式不认识"));
   const toItems = (page: PlistValue): HomeItem[] =>
-    Array.isArray(page) ? page.map((value) => classify(value) ?? { kind: "other", name: "未知项目" }) : [];
+    Array.isArray(page) ? page.map((value) => classify(value) ?? { kind: "other", name: tr("未知项目") }) : [];
   // 第一项是 Dock，其后每项一页
   return { dock: toItems(raw[0]), pages: raw.slice(1).map(toItems), raw };
 }
@@ -639,7 +653,7 @@ export async function readHomeLayout(session: DeviceSession): Promise<HomeLayout
     client.requestValue({ command: "getIconState", formatVersion: "2" }, 30000),
   );
   if (isPlistDict(raw) && (raw.error !== undefined || raw.Error !== undefined)) {
-    throw new Error(`设备拒绝了布局请求：${formatValue(raw.error ?? raw.Error)}`);
+    throw new Error(tr("设备拒绝了布局请求：{0}", formatValue(raw.error ?? raw.Error)));
   }
   return parseHomeLayout(raw);
 }
@@ -652,7 +666,7 @@ export async function readHomeLayout(session: DeviceSession): Promise<HomeLayout
  * formatVersion 必须和读的时候一致（2），否则小组件可能被丢掉。
  */
 export async function writeHomeLayout(session: DeviceSession, raw: PlistValue): Promise<void> {
-  if (!Array.isArray(raw) || raw.length === 0) throw new Error("布局格式不对，拒绝写入");
+  if (!Array.isArray(raw) || raw.length === 0) throw new Error(tr("布局格式不对，拒绝写入"));
   // 单独摆放的小组件补上实例 ID，不然写回后它的设置会被重置（见 withWidgetIdentifiers）
   const { layout, patched } = withWidgetIdentifiers(raw);
   if (patched > 0) debugLog("layout", `写回前给 ${patched} 个单独摆放的小组件补了 uniqueIdentifier`);
@@ -720,7 +734,7 @@ export async function readIcons(
         } catch (error) {
           // 系统 App、已卸载的占位都可能取不到，单个失败不影响其余
           debugLog("springboard", `${bundleId} 图标取不到`, describeError(error));
-          timedOut = error instanceof Error && error.message.includes("超时");
+          timedOut = error instanceof Error && /超时|timed out|timeout/i.test(error.message);
         }
         onProgress?.(index, bundleIds.length);
         if (pending.size >= ICON_BATCH) flush();

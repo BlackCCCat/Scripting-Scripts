@@ -1,3 +1,5 @@
+import { pageSurface } from "./appearance";
+import { tr } from "../core/i18n";
 // 签名到期：手机上装的描述文件，按到期时间排，标出快到期 / 已过期，以及哪些 App 在用它。
 // 可以删单个，也可以一键清掉已过期的。
 
@@ -54,8 +56,8 @@ function usageText(apps: AppEntry[]): string {
 
 function removeWarning(apps: AppEntry[]): string {
   return apps.length > 0
-    ? `用它签名的 App 会打不开，直到重新签名：${usageText(apps)}。`
-    : "没找到在用它的 App，删掉一般没有影响。";
+    ? tr("用它签名的 App 会打不开，直到重新签名：{0}。", usageText(apps))
+    : tr("没找到在用它的 App，删掉一般没有影响。");
 }
 
 function ProfileRow({ profile, apps }: { profile: ProfileEntry; apps: AppEntry[] }) {
@@ -70,11 +72,11 @@ function ProfileRow({ profile, apps }: { profile: ProfileEntry; apps: AppEntry[]
         </Text>
       </HStack>
       <Text font="caption" foregroundStyle="secondaryLabel" lineLimit={1}>
-        {`${PROFILE_KIND_LABEL[profile.kind]} · ${profile.teamName || profile.teamId || "未知团队"}`}
+        {`${PROFILE_KIND_LABEL[profile.kind]} · ${profile.teamName || profile.teamId || tr("未知团队")}`}
       </Text>
       {apps.length > 0 ? (
         <Text font="caption" foregroundStyle="tertiaryLabel" lineLimit={1}>
-          {`用于：${usageText(apps)}`}
+          {tr("用于：{0}", usageText(apps))}
         </Text>
       ) : null}
     </VStack>
@@ -97,7 +99,7 @@ function ProfileDetailPage({
 
   async function remove() {
     if (working) return;
-    const ok = await Dialog.confirm({ title: `删除「${profile.name}」？`, message: removeWarning(apps), confirmLabel: "删除" });
+    const ok = await Dialog.confirm({ title: tr("删除「{0}」？", profile.name), message: removeWarning(apps), confirmLabel: tr("删除") });
     if (!ok) return;
     setWorking(true);
     setMessage("");
@@ -106,52 +108,50 @@ function ProfileDetailPage({
       onRemoved(profile.uuid);
       dismiss();
     } catch (error) {
-      setMessage(`删除失败：${describeError(error)}`);
+      setMessage(tr("删除失败：{0}", describeError(error)));
     } finally {
       setWorking(false);
     }
   }
 
   return (
-    <List navigationTitle={profile.name} navigationBarTitleDisplayMode="inline" listStyle="insetGroup">
-      <Section header={<Text>到期</Text>}>
+    <List {...pageSurface()} navigationTitle={profile.name} navigationBarTitleDisplayMode="inline" listStyle="insetGroup">
+      <Section header={<Text>{tr("到期")}</Text>}>
         <HStack>
-          <Text>状态</Text>
+          <Text>{tr("状态")}</Text>
           <Spacer />
           <Text foregroundStyle={LEVEL_COLOR[state.level]}>{state.text}</Text>
         </HStack>
-        <ValueRow label="到期时间" value={formatDate(profile.expires)} />
-        <ValueRow label="创建时间" value={formatDate(profile.created)} />
+        <ValueRow label={tr("到期时间")} value={formatDate(profile.expires)} />
+        <ValueRow label={tr("创建时间")} value={formatDate(profile.created)} />
       </Section>
 
-      <Section header={<Text>详情</Text>} footer={<Text foregroundStyle="tertiaryLabel">点一行复制它的值。</Text>}>
-        <ValueRow label="类型" value={PROFILE_KIND_LABEL[profile.kind]} />
-        <ValueRow label="团队" value={profile.teamName || "—"} />
+      <Section header={<Text>{tr("详情")}</Text>} footer={<Text foregroundStyle="tertiaryLabel">{tr("点一行复制它的值。")}</Text>}>
+        <ValueRow label={tr("类型")} value={PROFILE_KIND_LABEL[profile.kind]} />
+        <ValueRow label={tr("团队")} value={profile.teamName || "—"} />
         <ValueRow label="Team ID" value={profile.teamId || "—"} />
-        <ValueRow label="App ID 名称" value={profile.appIdName || "—"} />
+        <ValueRow label={tr("App ID 名称")} value={profile.appIdName || "—"} />
         <ValueRow label="App ID" value={profile.appIdentifier || "—"} />
-        <ValueRow label="设备数" value={profile.deviceCount === null ? "不限（企业）" : String(profile.deviceCount)} />
+        <ValueRow label={tr("设备数")} value={profile.deviceCount === null ? tr("不限（企业）") : String(profile.deviceCount)} />
         <ValueRow label="UUID" value={profile.uuid || "—"} />
       </Section>
 
       <Section
-        header={<Text>证书</Text>}
+        header={<Text>{tr("证书")}</Text>}
         footer={
           <Text foregroundStyle="tertiaryLabel">
-            证书自己的有效期和描述文件的不是一回事：免费账号的证书 7 天、企业证书一年。
-            证书先到期时，描述文件看着还好好的，包却已经打不开了。
-          </Text>
+            {tr("证书自己的有效期和描述文件的不是一回事：免费账号的证书 7 天、企业证书一年。 证书先到期时，描述文件看着还好好的，包却已经打不开了。")}</Text>
         }
       >
         {profile.certificates.length === 0 ? (
-          <Text foregroundStyle="tertiaryLabel">没有读出证书</Text>
+          <Text foregroundStyle="tertiaryLabel">{tr("没有读出证书")}</Text>
         ) : (
           profile.certificates.map((cert, index) => {
             const state = expiryState(cert.notAfter);
             return (
               <VStack key={`${cert.subject}-${index}`} alignment="leading" spacing={3}>
                 <HStack spacing={8}>
-                  <Text font="subheadline" lineLimit={1}>{cert.subject || "（无主体名）"}</Text>
+                  <Text font="subheadline" lineLimit={1}>{cert.subject || tr("（无主体名）")}</Text>
                   <Spacer />
                   <Text font="caption" foregroundStyle={LEVEL_COLOR[state.level]}>{state.text}</Text>
                 </HStack>
@@ -162,7 +162,7 @@ function ProfileDetailPage({
                   {`${formatDate(cert.notBefore)} → ${formatDate(cert.notAfter)}`}
                 </Text>
                 {cert.issuer ? (
-                  <Text font="caption2" foregroundStyle="tertiaryLabel" lineLimit={1}>{`颁发者：${cert.issuer}`}</Text>
+                  <Text font="caption2" foregroundStyle="tertiaryLabel" lineLimit={1}>{tr("颁发者：{0}", cert.issuer)}</Text>
                 ) : null}
               </VStack>
             );
@@ -171,27 +171,27 @@ function ProfileDetailPage({
       </Section>
 
       <Section
-        header={<Text>授权的能力</Text>}
-        footer={<Text foregroundStyle="tertiaryLabel">描述文件允许这个 App 用的权限。App 用了这里没有的权限，多半装得上但一打开就闪退。</Text>}
+        header={<Text>{tr("授权的能力")}</Text>}
+        footer={<Text foregroundStyle="tertiaryLabel">{tr("描述文件允许这个 App 用的权限。App 用了这里没有的权限，多半装得上但一打开就闪退。")}</Text>}
       >
         {profile.entitlementKeys.length === 0 ? (
-          <Text foregroundStyle="tertiaryLabel">没有 entitlements</Text>
+          <Text foregroundStyle="tertiaryLabel">{tr("没有 entitlements")}</Text>
         ) : (
-          <NavigationLink destination={<RawListPage title="授权的能力" rows={flattenSorted(profile.entitlements)} />}>
+          <NavigationLink destination={<RawListPage title={tr("授权的能力")} rows={flattenSorted(profile.entitlements)} />}>
             <HStack>
-              <Text>全部权限</Text>
+              <Text>{tr("全部权限")}</Text>
               <Spacer />
-              <Text foregroundStyle="secondaryLabel">{`${profile.entitlementKeys.length} 项`}</Text>
+              <Text foregroundStyle="secondaryLabel">{tr("{0} 项", profile.entitlementKeys.length)}</Text>
             </HStack>
           </NavigationLink>
         )}
       </Section>
 
-      <Section header={<Text>在用它的 App</Text>}>
+      <Section header={<Text>{tr("在用它的 App")}</Text>}>
         {apps.length > 0 ? (
           apps.map((app) => <ValueRow key={app.bundleId} label={app.name} value={app.bundleId} />)
         ) : (
-          <Text foregroundStyle="tertiaryLabel">没找到</Text>
+          <Text foregroundStyle="tertiaryLabel">{tr("没找到")}</Text>
         )}
       </Section>
 
@@ -203,10 +203,10 @@ function ProfileDetailPage({
         {working ? (
           <HStack spacing={10}>
             <ProgressView />
-            <Text foregroundStyle="secondaryLabel">删除中…</Text>
+            <Text foregroundStyle="secondaryLabel">{tr("删除中…")}</Text>
           </HStack>
         ) : (
-          <Button title="删除描述文件" systemImage="trash" role="destructive" action={() => void remove()} />
+          <Button title={tr("删除描述文件")} systemImage="trash" role="destructive" action={() => void remove()} />
         )}
       </Section>
     </List>
@@ -238,25 +238,25 @@ export function ProfilesPage() {
     if (working || expired.length === 0) return;
     const affected = expired.flatMap((profile) => appsForProfile(profile, apps));
     const ok = await Dialog.confirm({
-      title: `删除 ${expired.length} 个已过期的描述文件？`,
+      title: tr("删除 {0} 个已过期的描述文件？", expired.length),
       message:
         affected.length > 0
-          ? `它们已经失效，对应的 App 本来就打不开了：${usageText(affected)}。删掉只是清理。`
-          : "它们已经失效，删掉只是清理。",
-      confirmLabel: "删除",
+          ? tr("它们已经失效，对应的 App 本来就打不开了：{0}。删掉只是清理。", usageText(affected))
+          : tr("它们已经失效，删掉只是清理。"),
+      confirmLabel: tr("删除"),
     });
     if (!ok) return;
     const done: string[] = [];
     try {
       const session = await deviceHub.get();
       for (const profile of expired) {
-        setWorking(`删除中 ${done.length + 1}/${expired.length}`);
+        setWorking(tr("删除中 {0}/{1}", done.length + 1, expired.length));
         await removeProfile(session, profile.uuid);
         done.push(profile.uuid);
       }
-      setMessage(`✓ 已删除 ${done.length} 个`);
+      setMessage(tr("✓ 已删除 {0} 个", done.length));
     } catch (error) {
-      setMessage(`删到第 ${done.length + 1} 个时失败：${describeError(error)}`);
+      setMessage(tr("删到第 {0} 个时失败：{1}", done.length + 1, describeError(error)));
     } finally {
       setRemoved((list) => [...list, ...done]);
       setWorking("");
@@ -264,7 +264,7 @@ export function ProfilesPage() {
   }
 
   return (
-    <List navigationTitle="签名到期" navigationBarTitleDisplayMode="inline" listStyle="insetGroup" refreshable={task.reload}>
+    <List {...pageSurface()} navigationTitle={tr("签名到期")} navigationBarTitleDisplayMode="inline" listStyle="insetGroup" refreshable={task.reload}>
       <TaskStateSection task={task} />
       {/* 时钟拨过时这一页的天数也是算出来的，必须让人看见（开关在「签名检查」页） */}
       <TestClockBanner key={`banner-${clockTick}`} onChanged={() => setClockTick((value) => value + 1)} />
@@ -274,20 +274,20 @@ export function ProfilesPage() {
           footer={
             <Text foregroundStyle="tertiaryLabel">
               {message ||
-                `按到期时间排，${SOON_DAYS} 天内到期标橙、已过期标红。App Store 和 TestFlight 的 App 不靠这些描述文件，不受影响。`}
+                tr("按到期时间排，{0} 天内到期标橙、已过期标红。App Store 和 TestFlight 的 App 不靠这些描述文件，不受影响。", SOON_DAYS)}
             </Text>
           }
         >
           <HStack>
-            <Text>描述文件</Text>
+            <Text>{tr("描述文件")}</Text>
             <Spacer />
-            <Text foregroundStyle="secondaryLabel">{`${profiles.length} 个`}</Text>
+            <Text foregroundStyle="secondaryLabel">{tr("{0} 个", profiles.length)}</Text>
           </HStack>
           {soonCount > 0 ? (
             <HStack>
-              <Text>{`${SOON_DAYS} 天内到期`}</Text>
+              <Text>{tr("{0} 天内到期", SOON_DAYS)}</Text>
               <Spacer />
-              <Text foregroundStyle="systemOrange">{`${soonCount} 个`}</Text>
+              <Text foregroundStyle="systemOrange">{tr("{0} 个", soonCount)}</Text>
             </HStack>
           ) : null}
           {expired.length > 0 ? (
@@ -298,7 +298,7 @@ export function ProfilesPage() {
               </HStack>
             ) : (
               <Button
-                title={`删除已过期的（${expired.length} 个）`}
+                title={tr("删除已过期的（{0} 个）", expired.length)}
                 systemImage="trash"
                 role="destructive"
                 action={() => void removeExpired()}
@@ -311,7 +311,7 @@ export function ProfilesPage() {
       {task.data ? (
         <Section>
           {profiles.length === 0 ? (
-            <Text foregroundStyle="tertiaryLabel">没有装任何描述文件。只用 App Store / TestFlight 的话这里就是空的。</Text>
+            <Text foregroundStyle="tertiaryLabel">{tr("没有装任何描述文件。只用 App Store / TestFlight 的话这里就是空的。")}</Text>
           ) : (
             profiles.map((profile) => {
               const using = appsForProfile(profile, apps);
@@ -324,7 +324,7 @@ export function ProfilesPage() {
                       apps={using}
                       onRemoved={(uuid) => {
                         setRemoved((list) => [...list, uuid]);
-                        setMessage(`✓ 已删除「${profile.name}」`);
+                        setMessage(tr("✓ 已删除「{0}」", profile.name));
                       }}
                     />
                   }

@@ -38,15 +38,15 @@
       "email" : null
     }
   ],
-  "version" : "2.1.4",
+  "version" : "2.2.0",
   "localizedNames" : {
     "en" : "Device Toolbox",
     "zh" : "设备工具箱"
   },
-  "description" : "用苹果开发者通道管理本机：设备信息、电池健康、主屏布局、应用管理、配置描述文件、签名检查与到期、实时性能、系统事件、硬件规格、通话录音提示音，以及重启 \/ 关机",
+  "description" : "通过 Loopback 连接本机，在首页查看电池健康、存储用量、实时 CPU 负载和进程占用。管理应用、文件、主屏布局和描述文件，检查签名、查看硬件信息与崩溃报告。支持自定义常用工具和中英文切换。",
   "color" : "rgba(88, 86, 214, 1)",
   "localizedDescriptions" : {
-    "en" : "Manage this iPhone via Apple developer services: device info, battery health, Home Screen layout, apps, configuration profiles, code-signing diagnosis, live CPU\/memory, system events, hardware specs, call-recording chime, restart \/ shut down",
-    "zh" : "用苹果开发者通道管理本机：设备信息、电池健康、主屏布局、应用管理、配置描述文件、签名检查与到期、实时性能、系统事件、硬件规格、通话录音提示音，以及重启 \/ 关机"
+    "en" : "Connect through Loopback to track battery health, storage, CPU load and process activity on the dashboard. Manage apps, files, Home Screen layouts and profiles. Check signatures, review hardware details and crash reports, and customize your favorite tools. Available in English and Chinese.",
+    "zh" : "通过 Loopback 连接本机，在首页查看电池健康、存储用量、实时 CPU 负载和进程占用。管理应用、文件、主屏布局和描述文件，检查签名、查看硬件信息与崩溃报告。支持自定义常用工具和中英文切换。"
   }
 }

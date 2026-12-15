@@ -1,3 +1,4 @@
+import { tr } from "../core/i18n";
 // 按分类方案把主屏上的 App 收进文件夹。纯函数，不碰设备、不碰 AI。
 //
 // 动的范围刻意收得很窄，每一条都是为了「写坏了也好还原、不会丢东西」：
@@ -34,7 +35,7 @@ export interface FolderPlan {
 
 function asLayout(raw: PlistValue): PlistValue[][] {
   if (!Array.isArray(raw) || raw.length === 0 || !raw.every(Array.isArray)) {
-    throw new Error("布局格式不认识，为安全起见不做修改");
+    throw new Error(tr("布局格式不认识，为安全起见不做修改"));
   }
   return raw as PlistValue[][];
 }
@@ -89,7 +90,7 @@ export function sanitizePlan(raw: unknown, allowed: string[]): SanitizedPlan {
     if (!entry || typeof entry !== "object") continue;
     const record = entry as { name?: unknown; bundleIds?: unknown };
     let name = typeof record.name === "string" ? record.name.trim().slice(0, FOLDER_NAME_LIMIT) : "";
-    if (!name) name = "未命名";
+    if (!name) name = tr("未命名");
     // 重名就加序号，免得两个同名文件夹分不清
     let unique = name;
     for (let n = 2; names.has(unique); n++) unique = `${name} ${n}`;
@@ -118,10 +119,10 @@ export function sanitizePlan(raw: unknown, allowed: string[]): SanitizedPlan {
  * （至少留一页）。页面放不下时由设备自己顺延，写回后会重读核对。
  */
 export function applyPlan(raw: PlistValue, pages: number[], folders: FolderPlan[]): PlistValue {
-  if (pages.length === 0) throw new Error("没有选中任何页");
+  if (pages.length === 0) throw new Error(tr("没有选中任何页"));
   const layout = asLayout(clonePlist(raw));
   const selected = [...new Set(pages)].sort((a, b) => a - b);
-  for (const page of selected) if (!layout[page + 1]) throw new Error(`没有第 ${page + 1} 页`);
+  for (const page of selected) if (!layout[page + 1]) throw new Error(tr("没有第 {0} 页", page + 1));
 
   const target = new Map<string, number>();
   folders.forEach((folder, index) => folder.bundleIds.forEach((id) => target.set(id, index)));
@@ -271,10 +272,10 @@ export function reorderLooseApps(
   compare: Comparer,
   options: { insideFolders?: boolean } = {},
 ): PlistValue {
-  if (pages.length === 0) throw new Error("没有选中任何页");
+  if (pages.length === 0) throw new Error(tr("没有选中任何页"));
   const layout = asLayout(clonePlist(raw));
   const selected = [...new Set(pages)].sort((a, b) => a - b);
-  for (const page of selected) if (!layout[page + 1]) throw new Error(`没有第 ${page + 1} 页`);
+  for (const page of selected) if (!layout[page + 1]) throw new Error(tr("没有第 {0} 页", page + 1));
   reorderSlots(
     selected.map((page) => layout[page + 1]),
     compare,
@@ -300,7 +301,7 @@ export function dissolveFolders(raw: PlistValue, pages: number[]): { layout: Pli
   let released = 0;
   for (const page of [...new Set(pages)]) {
     const items = layout[page + 1];
-    if (!items) throw new Error(`没有第 ${page + 1} 页`);
+    if (!items) throw new Error(tr("没有第 {0} 页", page + 1));
     const next: PlistValue[] = [];
     for (const item of items) {
       if (isPlistDict(item) && item.listType === "folder" && Array.isArray(item.iconLists)) {
@@ -343,7 +344,7 @@ export function colorFolderLayout(
   bucketOf: (bundleId: string) => string | null,
   options: { dissolve: boolean; order: readonly string[] },
 ): ColorFolderResult {
-  if (pages.length === 0) throw new Error("没有选中任何页");
+  if (pages.length === 0) throw new Error(tr("没有选中任何页"));
   const base = options.dissolve ? dissolveFolders(raw, pages) : { layout: raw, folders: 0, released: 0 };
   const loose = collectLooseApps(base.layout, pages);
   const groups = new Map<string, string[]>();

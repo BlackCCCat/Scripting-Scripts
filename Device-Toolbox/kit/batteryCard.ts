@@ -1,3 +1,4 @@
+import { tr } from "../core/i18n";
 // 电池实时卡片（锁屏 + 灵动岛）的数据：卡片状态怎么拼、几个显示规则。
 //
 // 界面在 live_activity.tsx（按系统要求注册代码单独成文件），这里只放纯函数，好测。
@@ -52,10 +53,10 @@ export function cardState(report: BatteryReport, history: number[], startedAt: n
 
 /** 状态那一句：充电中 / 已充满 / 接着电源但没在充 / 放电中。 */
 export function statusText(state: BatteryCardState): string {
-  if (state.fullyCharged) return "已充满";
-  if (state.charging) return "充电中";
-  if (state.pluggedIn) return "已接电源，暂停充电";
-  return "放电中";
+  if (state.fullyCharged) return tr("已充满");
+  if (state.charging) return tr("充电中");
+  if (state.pluggedIn) return tr("已接电源，暂停充电");
+  return tr("放电中");
 }
 
 export function powerText(state: BatteryCardState): string {

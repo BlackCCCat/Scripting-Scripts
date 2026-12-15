@@ -1,3 +1,4 @@
+import { tr } from "../core/i18n";
 // 电池实时卡片的开、推、收。一次「实时刷新」对应一个实例、一张卡。
 //
 // 三条都是真机上栽过才写成这样的：
@@ -24,7 +25,7 @@ export class BatteryLiveCard {
   async start(report: BatteryReport): Promise<string | null> {
     try {
       if (!(await LiveActivity.areActivitiesEnabled())) {
-        return "实时活动被关掉了，锁屏卡片不会显示。开关在「设置 → Scripting → 实时活动」。";
+        return tr("实时活动被关掉了，锁屏卡片不会显示。开关在「设置 → Scripting → 实时活动」。");
       }
       await LiveActivity.endAllActivities({ dismissTimeInterval: 0 }).catch(() => undefined);
       this.history = pushHistory([], report.powerW);
@@ -39,7 +40,7 @@ export class BatteryLiveCard {
       return null;
     } catch (error) {
       debugLog("liveactivity", "电池卡片启动失败", describeError(error));
-      return `锁屏卡片没开起来：${describeError(error)}`;
+      return tr("锁屏卡片没开起来：{0}", describeError(error));
     }
   }
 

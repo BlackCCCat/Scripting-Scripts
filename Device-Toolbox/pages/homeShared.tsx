@@ -1,3 +1,4 @@
+import { tr } from "../core/i18n";
 // 主屏布局几个页面共用的：条目图标、类型名、PNG 转图片。
 
 import { HStack, Image, RoundedRectangle, VStack, ZStack } from "scripting";
@@ -13,9 +14,9 @@ const KIND_SYMBOL: Record<HomeItemKind, string> = {
 
 export const KIND_LABEL: Record<HomeItemKind, string> = {
   app: "",
-  folder: "文件夹",
-  widget: "小组件",
-  webclip: "网页",
+  get folder() { return tr("文件夹") },
+  get widget() { return tr("小组件") },
+  get webclip() { return tr("网页") },
   other: "",
 };
 
@@ -27,15 +28,15 @@ export type IconMap = Map<string, UIImage>;
  * 有的第三方小组件连 userSelectedElementIdentifier 都没有（真机日志里的 UsageWidget），补不了，
  * 那种还没验证过，所以留一句。
  */
-export const WIDGET_WARNING =
-  "小组件：单独摆放的小组件写入后会保留设置。个别第三方小组件如果被重置，重新编辑一下即可。";
+export const widgetWarning = () =>
+  tr("小组件：单独摆放的小组件写入后会保留设置。个别第三方小组件如果被重置，重新编辑一下即可。");
 
 /**
  * 备份覆盖到哪儿。真机验证（2026-10-18）：设备返回的布局只有 Dock 和主屏各页，
  * 没有负一屏——它的小组件由系统单独管，不在 getIconState 里，这条通道读不到。
  * 所以备份、恢复都不涉及它，得说清楚，别让人以为备份是完整的。
  */
-export const BACKUP_SCOPE = "备份覆盖 Dock 和主屏各页。负一屏（今天视图）的小组件不在系统给的布局数据里，备份和恢复都不涉及它。";
+export const backupScope = () => tr("备份覆盖 Dock 和主屏各页。负一屏（今天视图）的小组件不在系统给的布局数据里，备份和恢复都不涉及它。");
 
 export function toImage(png: Uint8Array): UIImage | null {
   const data = Data.fromUint8Array(png);

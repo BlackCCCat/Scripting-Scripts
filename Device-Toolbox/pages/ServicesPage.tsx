@@ -1,3 +1,5 @@
+import { pageSurface } from "./appearance";
+import { tr } from "../core/i18n";
 // 设备提供了哪些服务。
 //
 // 这份表是建会话时设备自己报上来的（RSD 握手的回包），不是猜的、也不用再去问一次。
@@ -51,35 +53,33 @@ export function ServicesPage() {
   const rows = task.data ?? [];
 
   return (
-    <List navigationTitle="设备提供的服务" navigationBarTitleDisplayMode="inline" listStyle="insetGroup" refreshable={task.reload}>
+    <List {...pageSurface()} navigationTitle={tr("设备提供的服务")} navigationBarTitleDisplayMode="inline" listStyle="insetGroup" refreshable={task.reload}>
       <TaskStateSection task={task} />
 
       {rows.length > 0 ? (
         <Section
           footer={
             <Text foregroundStyle="tertiaryLabel">
-              建会话时设备自己报上来的，不是猜的。点一行复制服务名。右边是端口。
-              这一页只列出来，不会去连任何一个。
-            </Text>
+              {tr("建会话时设备自己报上来的，不是猜的。点一行复制服务名。右边是端口。 这一页只列出来，不会去连任何一个。")}</Text>
           }
         >
           <HStack>
-            <Text>一共</Text>
+            <Text>{tr("一共")}</Text>
             <Spacer />
-            <Text foregroundStyle="secondaryLabel">{`${rows.length} 个`}</Text>
+            <Text foregroundStyle="secondaryLabel">{tr("{0} 个", rows.length)}</Text>
           </HStack>
           <HStack>
-            <Text foregroundStyle="systemGreen">{`已用 ${rows.filter((row) => row.kind === "used").length}`}</Text>
+            <Text foregroundStyle="systemGreen">{tr("已用 {0}", rows.filter((row) => row.kind === "used").length)}</Text>
             <Spacer />
-            <Text foregroundStyle="secondaryLabel">{`认识 ${rows.filter((row) => row.kind === "known").length}`}</Text>
-            <Text foregroundStyle="tertiaryLabel">{`　没见过 ${rows.filter((row) => row.kind === "unknown").length}`}</Text>
+            <Text foregroundStyle="secondaryLabel">{tr("认识 {0}", rows.filter((row) => row.kind === "known").length)}</Text>
+            <Text foregroundStyle="tertiaryLabel">{tr("　没见过 {0}", rows.filter((row) => row.kind === "unknown").length)}</Text>
           </HStack>
           <Button
-            title="导出成 txt"
+            title={tr("导出成 txt")}
             systemImage="square.and.arrow.up"
-            action={() => void exportText("设备服务表", listText(rows))}
+            action={() => void exportText(tr("设备服务表"), listText(rows))}
           />
-          <Button title="复制整份清单" systemImage="doc.on.doc" action={() => copyWithFeedback(listText(rows))} />
+          <Button title={tr("复制整份清单")} systemImage="doc.on.doc" action={() => copyWithFeedback(listText(rows))} />
         </Section>
       ) : null}
 

@@ -1,3 +1,6 @@
+import { AppIcon, toImages } from "./AppIcon";
+import { pageSurface, toolbarIcon } from "./appearance";
+import { tr } from "../core/i18n";
 // 应用管理：自己装的 App，按占用空间或名称排，可搜索、按来源筛选、复制清单；详情页可卸载。
 
 import {
@@ -9,7 +12,6 @@ import {
   Navigation,
   NavigationLink,
   ProgressView,
-  RoundedRectangle,
   Section,
   Spacer,
   Text,
@@ -21,8 +23,8 @@ import {
 import type { PlistDict } from "../kit/plist";
 import { debugLog, describeError } from "../core/debug";
 import {
-  ENTITLEMENT_HIGHLIGHTS,
-  INFO_HIGHLIGHTS,
+  entitlementHighlights,
+  infoHighlights,
   SOURCE_LABEL,
   appListText,
   entitlementsOf,
@@ -75,16 +77,6 @@ function sizeText(app: AppEntry): string {
   return app.appSize === null && app.dataSize === null ? "—" : formatBytes(totalSize(app));
 }
 
-/** App 图标。还没载入时画个灰方块占位，免得列表的行高一直在跳。 */
-function AppIcon({ icon, size = 30 }: { icon: UIImage | undefined; size?: number }) {
-  const shape = { type: "rect", cornerRadius: size * 0.22 } as const;
-  return icon ? (
-    <Image image={icon} resizable frame={{ width: size, height: size }} clipShape={shape} />
-  ) : (
-    <RoundedRectangle cornerRadius={size * 0.22} fill="tertiarySystemFill" frame={{ width: size, height: size }} />
-  );
-}
-
 function AppRow({ app, icon, since }: { app: AppEntry; icon: UIImage | undefined; since?: string }) {
   return (
     <HStack spacing={10}>
@@ -131,7 +123,7 @@ function AppDetailPage({ app, icon, onUninstalled }: { app: AppEntry; icon: UIIm
     try {
       setDetail(await readAppDetail(await deviceHub.get(), app.bundleId));
     } catch (error) {
-      setDetailError(`读取失败：${describeError(error)}`);
+      setDetailError(tr("读取失败：{0}", describeError(error)));
     } finally {
       setLoadingDetail(false);
     }
@@ -145,7 +137,7 @@ function AppDetailPage({ app, icon, onUninstalled }: { app: AppEntry; icon: UIIm
       const found = await findStoreLinks([app.bundleId], { locale: Device.systemLocale });
       setLink(found.get(app.bundleId) ?? null);
     } catch (error) {
-      setLinkError(`查询失败：${describeError(error)}`);
+      setLinkError(tr("查询失败：{0}", describeError(error)));
     } finally {
       setLooking(false);
     }
@@ -154,27 +146,27 @@ function AppDetailPage({ app, icon, onUninstalled }: { app: AppEntry; icon: UIIm
   async function uninstall() {
     if (working || isSelf) return;
     const ok = await Dialog.confirm({
-      title: `卸载「${app.name}」？`,
-      message: "App 和它在本机的全部数据会一起删除，不能恢复。存在 iCloud 里的数据不受影响，以后可以重新下载。",
-      confirmLabel: "卸载",
+      title: tr("卸载「{0}」？", app.name),
+      message: tr("App 和它在本机的全部数据会一起删除，不能恢复。存在 iCloud 里的数据不受影响，以后可以重新下载。"),
+      confirmLabel: tr("卸载"),
     });
     if (!ok) return;
-    setWorking("卸载中…");
+    setWorking(tr("卸载中…"));
     setMessage("");
     try {
-      await uninstallApp(await deviceHub.get(), app.bundleId, (percent) => setWorking(`卸载中 ${percent}%`));
+      await uninstallApp(await deviceHub.get(), app.bundleId, (percent) => setWorking(tr("卸载中 {0}%", percent)));
       onUninstalled(app.bundleId);
       dismiss();
     } catch (error) {
-      setMessage(`卸载失败：${describeError(error)}`);
+      setMessage(tr("卸载失败：{0}", describeError(error)));
     } finally {
       setWorking("");
     }
   }
 
   return (
-    <List navigationTitle={app.name} navigationBarTitleDisplayMode="inline" listStyle="insetGroup">
-      <Section header={<Text>基本</Text>} footer={<Text foregroundStyle="tertiaryLabel">点一行或长按都能复制。</Text>}>
+    <List {...pageSurface()} navigationTitle={app.name} navigationBarTitleDisplayMode="inline" listStyle="insetGroup">
+      <Section header={<Text>{tr("基本")}</Text>} footer={<Text foregroundStyle="tertiaryLabel">{tr("点一行或长按都能复制。")}</Text>}>
         <HStack spacing={12}>
           <AppIcon icon={icon} size={52} />
           <VStack alignment="leading" spacing={2}>
@@ -183,66 +175,64 @@ function AppDetailPage({ app, icon, onUninstalled }: { app: AppEntry; icon: UIIm
           </VStack>
           <Spacer />
         </HStack>
-        <ValueRow label="名称" value={app.name} />
-        <ValueRow label="版本" value={versionText(app)} />
+        <ValueRow label={tr("名称")} value={app.name} />
+        <ValueRow label={tr("版本")} value={versionText(app)} />
         <ValueRow label="Bundle ID" value={app.bundleId} />
-        <ValueRow label="来源" value={SOURCE_LABEL[app.source]} />
+        <ValueRow label={tr("来源")} value={SOURCE_LABEL[app.source]} />
       </Section>
 
-      <Section header={<Text>占用空间</Text>}>
-        <ValueRow label="安装包" value={app.appSize === null ? "—" : formatBytes(app.appSize)} />
-        <ValueRow label="文稿与数据" value={app.dataSize === null ? "—" : formatBytes(app.dataSize)} />
-        <ValueRow label="合计" value={sizeText(app)} />
+      <Section header={<Text>{tr("占用空间")}</Text>}>
+        <ValueRow label={tr("安装包")} value={app.appSize === null ? "—" : formatBytes(app.appSize)} />
+        <ValueRow label={tr("文稿与数据")} value={app.dataSize === null ? "—" : formatBytes(app.dataSize)} />
+        <ValueRow label={tr("合计")} value={sizeText(app)} />
       </Section>
 
       <Section
-        header={<Text>签名</Text>}
+        header={<Text>{tr("签名")}</Text>}
         footer={
           <Text foregroundStyle="tertiaryLabel">
-            来源是按签名推断的：App Store 由 Apple 重签；TestFlight 带测试标记；开发签可调试；企业 / Ad Hoc 用分发证书。
-            对不上的归为「其他签名」。
-          </Text>
+            {tr("来源是按签名推断的：App Store 由 Apple 重签；TestFlight 带测试标记；开发签可调试；企业 / Ad Hoc 用分发证书。 对不上的归为「其他签名」。")}</Text>
         }
       >
-        <ValueRow label="证书" value={app.signer || "—"} />
+        <ValueRow label={tr("证书")} value={app.signer || "—"} />
         <ValueRow label="Team ID" value={app.teamId || "—"} />
         <ValueRow label="App ID" value={app.appIdentifier || "—"} />
       </Section>
 
       <Section
-        header={<Text>配置</Text>}
+        header={<Text>{tr("配置")}</Text>}
         footer={
           <Text foregroundStyle={detailError ? "systemRed" : "tertiaryLabel"}>
-            {detailError || "读整份 Info.plist 和 entitlements：查 URL scheme、后台模式、推送环境、App Groups。点一行或长按都能复制。"}
+            {detailError || tr("读整份 Info.plist 和 entitlements：查 URL scheme、后台模式、推送环境、App Groups。点一行或长按都能复制。")}
           </Text>
         }
       >
         {detail ? (
           [
-            ...INFO_HIGHLIGHTS.filter(([key]) => detail[key] !== undefined).map(([key, label]) => (
+            ...infoHighlights().filter(([key]) => detail[key] !== undefined).map(([key, label]) => (
               <ValueRow key={key} label={label} value={formatValue(detail[key])} />
             )),
-            <ValueRow key="schemes" label="注册的 URL scheme" value={urlSchemes(detail).join("、") || "无"} />,
-            ...ENTITLEMENT_HIGHLIGHTS.filter(([key]) => entitlementsOf(detail)[key] !== undefined).map(([key, label]) => (
+            <ValueRow key="schemes" label={tr("注册的 URL scheme")} value={urlSchemes(detail).join("、") || tr("无")} />,
+            ...entitlementHighlights().filter(([key]) => entitlementsOf(detail)[key] !== undefined).map(([key, label]) => (
               <ValueRow key={key} label={label} value={formatValue(entitlementsOf(detail)[key])} />
             )),
             <NavigationLink key="info" destination={<RawListPage title="Info.plist" rows={flattenSorted(detail)} />}>
-              <Text>{`完整 Info.plist（${Object.keys(detail).length} 项）`}</Text>
+              <Text>{tr("完整 Info.plist（{0} 项）", Object.keys(detail).length)}</Text>
             </NavigationLink>,
             <NavigationLink
               key="ent"
               destination={<RawListPage title="Entitlements" rows={flattenSorted(entitlementsOf(detail))} />}
             >
-              <Text>{`完整 entitlements（${Object.keys(entitlementsOf(detail)).length} 项）`}</Text>
+              <Text>{tr("完整 entitlements（{0} 项）", Object.keys(entitlementsOf(detail)).length)}</Text>
             </NavigationLink>,
           ]
         ) : loadingDetail ? (
           <HStack spacing={10}>
             <ProgressView />
-            <Text foregroundStyle="secondaryLabel">读取中…</Text>
+            <Text foregroundStyle="secondaryLabel">{tr("读取中…")}</Text>
           </HStack>
         ) : (
-          <Button title="读取 Info.plist 和 entitlements" systemImage="doc.text.magnifyingglass" action={() => void loadDetail()} />
+          <Button title={tr("读取 Info.plist 和 entitlements")} systemImage="doc.text.magnifyingglass" action={() => void loadDetail()} />
         )}
       </Section>
 
@@ -252,34 +242,34 @@ function AppDetailPage({ app, icon, onUninstalled }: { app: AppEntry; icon: UIIm
           <Text foregroundStyle={linkError ? "systemRed" : "tertiaryLabel"}>
             {linkError ||
               (link === null
-                ? "没在 App Store 上查到。TestFlight 的邀请链接设备上没有；自签时改过 bundle ID 的也查不到。"
+                ? tr("没在 App Store 上查到。TestFlight 的邀请链接设备上没有；自签时改过 bundle ID 的也查不到。")
                 : link && app.source !== "appStore"
-                  ? "这是 App Store 上正式版的页面，不是你现在装的这个版本。"
-                  : "按 bundle ID 查苹果的公开接口，只发 bundle ID 和地区。")}
+                  ? tr("这是 App Store 上正式版的页面，不是你现在装的这个版本。")
+                  : tr("按 bundle ID 查苹果的公开接口，只发 bundle ID 和地区。"))}
           </Text>
         }
       >
         {link ? (
           [
-            <ValueRow key="url" label="链接" value={link.url} />,
-            <ValueRow key="genre" label="分类" value={link.genre || "—"} />,
-            <Button key="share" title="分享链接" systemImage="square.and.arrow.up" action={() => void ShareSheet.present([link.url])} />,
-            <Button key="open" title="在 App Store 打开" systemImage="arrow.up.forward.app" action={() => void Safari.openURL(link.url)} />,
+            <ValueRow key="url" label={tr("链接")} value={link.url} />,
+            <ValueRow key="genre" label={tr("分类")} value={link.genre || "—"} />,
+            <Button key="share" title={tr("分享链接")} systemImage="square.and.arrow.up" action={() => void ShareSheet.present([link.url])} />,
+            <Button key="open" title={tr("在 App Store 打开")} systemImage="arrow.up.forward.app" action={() => void Safari.openURL(link.url)} />,
           ]
         ) : looking ? (
           <HStack spacing={10}>
             <ProgressView />
-            <Text foregroundStyle="secondaryLabel">查询中…</Text>
+            <Text foregroundStyle="secondaryLabel">{tr("查询中…")}</Text>
           </HStack>
         ) : link === undefined ? (
-          <Button title="查找 App Store 链接" systemImage="magnifyingglass" action={() => void lookUpLink()} />
+          <Button title={tr("查找 App Store 链接")} systemImage="magnifyingglass" action={() => void lookUpLink()} />
         ) : null}
       </Section>
 
       <Section
         footer={
           <Text foregroundStyle={message ? "systemRed" : "tertiaryLabel"}>
-            {message || (isSelf ? "这是 Scripting 自己，卸载会把正在运行的脚本一起删掉，这里不提供。" : "卸载前会弹窗确认。")}
+            {message || (isSelf ? tr("这是 Scripting 自己，卸载会把正在运行的脚本一起删掉，这里不提供。") : tr("卸载前会弹窗确认。"))}
           </Text>
         }
       >
@@ -289,7 +279,7 @@ function AppDetailPage({ app, icon, onUninstalled }: { app: AppEntry; icon: UIIm
             <Text foregroundStyle="secondaryLabel">{working}</Text>
           </HStack>
         ) : (
-          <Button title="卸载 App" systemImage="trash" role="destructive" disabled={isSelf} action={() => void uninstall()} />
+          <Button title={tr("卸载 App")} systemImage="trash" role="destructive" disabled={isSelf} action={() => void uninstall()} />
         )}
       </Section>
     </List>
@@ -306,16 +296,6 @@ export function AppsPage() {
   const iconsBusy = useRef(false);
   /** bundleId → 安装 / 更新时间。来自主屏布局的 iconModDate。 */
   const [installedAt, setInstalledAt] = useState<Map<string, number>>(new Map());
-
-  function toImages(pngs: Map<string, Uint8Array>): Map<string, UIImage> {
-    const map = new Map<string, UIImage>();
-    for (const [id, png] of pngs) {
-      const data = Data.fromUint8Array(png);
-      const image = data ? UIImage.fromData(data) : null;
-      if (image) map.set(id, image);
-    }
-    return map;
-  }
 
   /**
    * 图标：先摆缓存里的，再只去设备上取缺的那几个，**取一批铺一批**。
@@ -335,7 +315,7 @@ export function AppsPage() {
           withKeepAlive("apps-icons", async () => readIcons(await deviceHub.get(), missing, onProgress, onBatch)),
         {
           onCached: (cached) => setIcons(toImages(cached)),
-          onProgress: (done, total) => setIconStatus(`载入图标 ${done}/${total}`),
+          onProgress: (done, total) => setIconStatus(tr("载入图标 {0}/{1}", done, total)),
           onFetched: (batch) => setIcons((current) => new Map([...current, ...toImages(batch)])),
         },
         { refresh },
@@ -370,7 +350,7 @@ export function AppsPage() {
     sizesBusy.current = true;
     const cache = refresh ? null : loadSizeCache();
     if (cache) setSizes(cache.sizes);
-    const label = cache ? `显示的是${formatAge(Date.now() - cache.savedAt)}的统计，正在刷新` : "正在计算占用空间";
+    const label = cache ? tr("显示的是{0}的统计，正在刷新", formatAge(Date.now() - cache.savedAt)) : tr("正在计算占用空间");
     setSizeStatus(`${label}…`);
     const fresh = new Map<string, AppSizes>();
     try {
@@ -385,7 +365,7 @@ export function AppsPage() {
       saveSizeCache(fresh);
       setSizeStatus("");
     } catch (error) {
-      setSizeStatus(`占用空间没算完：${describeError(error)}${cache ? "。没刷新到的显示上次的统计" : ""}`);
+      setSizeStatus(tr("占用空间没算完：{0}{1}", describeError(error), cache ? tr("。没刷新到的显示上次的统计") : ""));
     } finally {
       sizesBusy.current = false;
     }
@@ -436,7 +416,7 @@ export function AppsPage() {
     const failed: string[] = [];
     for (let i = 0; i < targets.length; i++) {
       const app = targets[i];
-      setWorking(`卸载中 ${i + 1}/${targets.length}：${app.name}`);
+      setWorking(tr("卸载中 {0}/{1}：{2}", i + 1, targets.length, app.name));
       try {
         await uninstallApp(session, app.bundleId);
         done.push(app.bundleId);
@@ -445,27 +425,27 @@ export function AppsPage() {
       }
     }
     setRemoved((list) => [...list, ...done]);
-    return failed.length === 0 ? `✓ 已卸载 ${done.length} 个` : `已卸载 ${done.length} 个；没卸掉：${failed.join("；")}`;
+    return failed.length === 0 ? tr("✓ 已卸载 {0} 个", done.length) : tr("已卸载 {0} 个；没卸掉：{1}", done.length, failed.join("；"));
   }
 
   /** 左滑或长按卸载单个。确认框照旧，不因为入口快就省掉。 */
   async function uninstallOne(app: AppEntry) {
     if (working) return;
     if (isScriptingItself(app)) {
-      setMessage("这是 Scripting 自己，卸载会把正在运行的脚本一起删掉。");
+      setMessage(tr("这是 Scripting 自己，卸载会把正在运行的脚本一起删掉。"));
       return;
     }
     const ok = await Dialog.confirm({
-      title: `卸载「${app.name}」？`,
-      message: `占用约 ${formatBytes(totalSize(app))}。App 和它在本机的数据会一起删除，不能恢复；存在 iCloud 里的数据不受影响。`,
-      confirmLabel: "卸载",
+      title: tr("卸载「{0}」？", app.name),
+      message: tr("占用约 {0}。App 和它在本机的数据会一起删除，不能恢复；存在 iCloud 里的数据不受影响。", formatBytes(totalSize(app))),
+      confirmLabel: tr("卸载"),
     });
     if (!ok) return;
     setMessage("");
     try {
       setMessage(await uninstallMany([app]));
     } catch (error) {
-      setMessage(`卸载失败：${describeError(error)}`);
+      setMessage(tr("卸载失败：{0}", describeError(error)));
     } finally {
       setWorking("");
     }
@@ -479,11 +459,11 @@ export function AppsPage() {
     const copied = rowActionText(id, app);
     if (copied !== null) {
       if (!copied) {
-        setMessage(`「${app.name}」没有这一项。`);
+        setMessage(tr("「{0}」没有这一项。", app.name));
         return;
       }
       copyWithFeedback(copied);
-      setMessage(`✓ 已复制：${copied}`);
+      setMessage(tr("✓ 已复制：{0}", copied));
       return;
     }
     if (id === "uninstall") {
@@ -492,18 +472,18 @@ export function AppsPage() {
     }
     if (working) return;
     setMessage("");
-    setWorking(`查 App Store 链接：${app.name}…`);
+    setWorking(tr("查 App Store 链接：{0}…", app.name));
     try {
       const found = await findStoreLinks([app.bundleId], { locale: Device.systemLocale });
       const link = found.get(app.bundleId);
       if (!link) {
-        setMessage(`「${app.name}」没在 App Store 上查到（TestFlight、自签的常见）。`);
+        setMessage(tr("「{0}」没在 App Store 上查到（TestFlight、自签的常见）。", app.name));
         return;
       }
       if (id === "store-open") await Safari.openURL(link.url);
       else await ShareSheet.present([link.url]);
     } catch (error) {
-      setMessage(`查询失败：${describeError(error)}`);
+      setMessage(tr("查询失败：{0}", describeError(error)));
     } finally {
       setWorking("");
     }
@@ -515,18 +495,18 @@ export function AppsPage() {
     const chosen = all.filter((app) => picked.includes(app.bundleId));
     const removable = chosen.filter((app) => !isScriptingItself(app));
     if (removable.length === 0) {
-      setMessage(chosen.length > 0 ? "选中的只有 Scripting 自己，不能卸载。" : "");
+      setMessage(chosen.length > 0 ? tr("选中的只有 Scripting 自己，不能卸载。") : "");
       return;
     }
     const skipped = chosen.length - removable.length;
     const names = removable.slice(0, 8).map((app) => app.name).join("、") + (removable.length > 8 ? "…" : "");
     const total = removable.reduce((sum, app) => sum + totalSize(app), 0);
     const ok = await Dialog.confirm({
-      title: `卸载这 ${removable.length} 个 App？`,
+      title: tr("卸载这 {0} 个 App？", removable.length),
       message:
-        `${names}\n\n合计约 ${formatBytes(total)}。App 和它们在本机的数据会一起删除，不能恢复；` +
-        `存在 iCloud 里的数据不受影响。${skipped > 0 ? "\n（Scripting 自己不会被卸载。）" : ""}`,
-      confirmLabel: "卸载",
+        tr("{0}\n\n合计约 {1}。App 和它们在本机的数据会一起删除，不能恢复；", names, formatBytes(total)) +
+        tr("存在 iCloud 里的数据不受影响。{0}", skipped > 0 ? tr("（Scripting 自己不会被卸载。）") : ""),
+      confirmLabel: tr("卸载"),
     });
     if (!ok) return;
     setMessage("");
@@ -534,7 +514,7 @@ export function AppsPage() {
       setMessage(await uninstallMany(removable));
       exitSelecting();
     } catch (error) {
-      setMessage(`卸载中断：${describeError(error)}`);
+      setMessage(tr("卸载中断：{0}", describeError(error)));
     } finally {
       setWorking("");
     }
@@ -545,7 +525,7 @@ export function AppsPage() {
     const chosen = all.filter((app) => picked.includes(app.bundleId));
     if (chosen.length === 0) return;
     setMessage("");
-    setWorking(`查 App Store 链接（${chosen.length} 个）…`);
+    setWorking(tr("查 App Store 链接（{0} 个）…", chosen.length));
     try {
       const links = await findStoreLinks(
         chosen.map((app) => app.bundleId),
@@ -555,7 +535,7 @@ export function AppsPage() {
       const missing = chosen.length - linked.length;
       setWorking("");
       if (linked.length === 0) {
-        setMessage("选中的 App 都没在 App Store 上查到链接（TestFlight、自签的常见）。");
+        setMessage(tr("选中的 App 都没在 App Store 上查到链接（TestFlight、自签的常见）。"));
         return;
       }
       const items =
@@ -563,31 +543,31 @@ export function AppsPage() {
           ? linked.map((app) => links.get(app.bundleId)!.url)
           : [shareText(linked.map((app) => ({ name: app.name, link: links.get(app.bundleId)! })))];
       if (!(await ShareSheet.present(items))) {
-        setMessage("已取消分享，没有卸载任何 App。");
+        setMessage(tr("已取消分享，没有卸载任何 App。"));
         return;
       }
       const removable = linked.filter((app) => !isScriptingItself(app));
-      const skipped = missing > 0 ? `没查到链接的 ${missing} 个没分享，也不会卸载。` : "";
+      const skipped = missing > 0 ? tr("没查到链接的 {0} 个没分享，也不会卸载。", missing) : "";
       if (removable.length === 0) {
-        setMessage(`✓ 已分享 ${linked.length} 个链接。${skipped}`);
+        setMessage(tr("✓ 已分享 {0} 个链接。{1}", linked.length, skipped));
         exitSelecting();
         return;
       }
       const names = removable.slice(0, 6).map((app) => app.name).join("、") + (removable.length > 6 ? "…" : "");
       const ok = await Dialog.confirm({
-        title: `分享好了。要卸载这 ${removable.length} 个吗？`,
-        message: `${names}\n\nApp 和它在本机的数据会一起删除，不能恢复；以后可以用刚分享的链接重新下载。${skipped ? `\n${skipped}` : ""}`,
-        confirmLabel: "卸载",
+        title: tr("分享好了。要卸载这 {0} 个吗？", removable.length),
+        message: tr("{0}\n\nApp 和它在本机的数据会一起删除，不能恢复；以后可以用刚分享的链接重新下载。{1}", names, skipped ? `\n${skipped}` : ""),
+        confirmLabel: tr("卸载"),
       });
       if (!ok) {
-        setMessage(`✓ 已分享 ${linked.length} 个链接，没有卸载。`);
+        setMessage(tr("✓ 已分享 {0} 个链接，没有卸载。", linked.length));
         exitSelecting();
         return;
       }
-      setMessage(`${await uninstallMany(removable)}（已分享 ${linked.length} 个链接）。${skipped}`);
+      setMessage(tr("{0}（已分享 {1} 个链接）。{2}", await uninstallMany(removable), linked.length, skipped));
       exitSelecting();
     } catch (error) {
-      setMessage(`没做完：${describeError(error)}`);
+      setMessage(tr("没做完：{0}", describeError(error)));
     } finally {
       setWorking("");
     }
@@ -610,19 +590,19 @@ export function AppsPage() {
   const shownSize = shown.reduce((sum, app) => sum + totalSize(app), 0);
 
   return (
-    <List
-      navigationTitle="应用管理"
+    <List {...pageSurface()}
+      navigationTitle={tr("应用管理")}
       navigationBarTitleDisplayMode="inline"
       listStyle="insetGroup"
       refreshable={task.reload}
-      searchable={{ value: query, onChanged: setQuery, prompt: "搜索名称或 Bundle ID" }}
+      searchable={{ value: query, onChanged: setQuery, prompt: tr("搜索名称或 Bundle ID") }}
       toolbar={{
         topBarTrailing: !task.data ? undefined : selecting ? (
-          <Button title="完成" action={exitSelecting} />
+          <Button {...toolbarIcon(tr("完成"), "checkmark")} action={exitSelecting} />
         ) : (
-          <Menu title="选项" systemImage="line.3.horizontal.decrease.circle">
+          <Menu {...toolbarIcon(tr("选项"), "line.3.horizontal.decrease.circle")}>
             <Button
-              title="多选（分享链接 / 卸载）"
+              title={tr("多选（分享链接 / 卸载）")}
               systemImage="checkmark.circle"
               action={() => {
                 setSelecting(true);
@@ -630,23 +610,23 @@ export function AppsPage() {
               }}
             />
             <Button
-              title="按占用空间"
+              title={tr("按占用空间")}
               systemImage={sortBy === "size" ? "checkmark" : "internaldrive"}
               action={() => setSortBy("size")}
             />
             <Button
-              title="按名称"
+              title={tr("按名称")}
               systemImage={sortBy === "name" ? "checkmark" : "textformat"}
               action={() => setSortBy("name")}
             />
             <Button
-              title="按安装 / 更新时间"
+              title={tr("按安装 / 更新时间")}
               systemImage={sortBy === "installed" ? "checkmark" : "clock"}
               action={() => setSortBy("installed")}
             />
-            <Menu title="按来源筛选" systemImage="line.3.horizontal.decrease">
+            <Menu title={tr("按来源筛选")} systemImage="line.3.horizontal.decrease">
               <Button
-                title={`全部（${all.length}）`}
+                title={tr("全部（{0}）", all.length)}
                 systemImage={filter === "all" ? "checkmark" : "square.stack"}
                 action={() => setFilter("all")}
               />
@@ -660,23 +640,23 @@ export function AppsPage() {
               ))}
             </Menu>
             <Button
-              title="自定义长按菜单"
+              title={tr("自定义长按菜单")}
               systemImage="hand.tap"
               action={() =>
                 void Navigation.present(<RowActionsPage value={rowActions} onChanged={setRowActions} />)
               }
             />
             <Button
-              title="重新载入图标和大小"
+              title={tr("重新载入图标和大小")}
               systemImage="arrow.clockwise"
               action={() => void refreshCaches()}
             />
             <Button
-              title="复制当前清单"
+              title={tr("复制当前清单")}
               systemImage="doc.on.doc"
               action={() => {
                 copyWithFeedback(appListText(shown));
-                setMessage(`✓ 已复制 ${shown.length} 个 App 的清单`);
+                setMessage(tr("✓ 已复制 {0} 个 App 的清单", shown.length));
               }}
             />
           </Menu>
@@ -691,15 +671,15 @@ export function AppsPage() {
               <Text font="footnote" foregroundStyle="secondaryLabel">{working}</Text>
             ) : (
               <HStack spacing={16}>
-                <Menu title={`分享（${picked.length}）`} systemImage="square.and.arrow.up" disabled={picked.length === 0}>
+                <Menu title={tr("分享（{0}）", picked.length)} systemImage="square.and.arrow.up" disabled={picked.length === 0}>
                   {/* 带分类的那项放前面：发去备忘录、群里时基本都要它 */}
-                  <Button title="清单：按分类 + 名称 + 链接" systemImage="list.bullet.rectangle" action={() => void shareAndClean("text")} />
-                  <Button title="只发链接，不带名称和分类" systemImage="link" action={() => void shareAndClean("links")} />
+                  <Button title={tr("清单：按分类 + 名称 + 链接")} systemImage="list.bullet.rectangle" action={() => void shareAndClean("text")} />
+                  <Button title={tr("只发链接，不带名称和分类")} systemImage="link" action={() => void shareAndClean("links")} />
                 </Menu>
                 <Spacer />
                 {/* 直接卸载，不必先分享——先分享再卸是「换机」那条路，日常清理用不着 */}
                 <Button
-                  title={`卸载（${picked.length}）`}
+                  title={tr("卸载（{0}）", picked.length)}
                   systemImage="trash"
                   role="destructive"
                   disabled={picked.length === 0}
@@ -714,12 +694,10 @@ export function AppsPage() {
 
       {task.data && selecting ? (
         <Section
-          header={<Text>{`已选 ${picked.length} 个`}</Text>}
+          header={<Text>{tr("已选 {0} 个", picked.length)}</Text>}
           footer={
             <Text foregroundStyle="tertiaryLabel">
-              勾好之后点屏幕底部的「分享链接」。按 bundle ID 查 App Store 链接（只发 bundle ID 和地区），用系统分享面板发给收藏类 App；
-              真分享出去了才会问要不要卸载。TestFlight、自签的 App 能查到的是 App Store 正式版的页面，查不到的不分享也不卸载。
-            </Text>
+              {tr("勾好之后点屏幕底部的「分享链接」。按 bundle ID 查 App Store 链接（只发 bundle ID 和地区），用系统分享面板发给收藏类 App； 真分享出去了才会问要不要卸载。TestFlight、自签的 App 能查到的是 App Store 正式版的页面，查不到的不分享也不卸载。")}</Text>
           }
         >
           {working ? (
@@ -729,7 +707,7 @@ export function AppsPage() {
             </HStack>
           ) : null}
           <Button
-            title={shown.every((app) => picked.includes(app.bundleId)) ? "全不选" : `全选当前列表（${shown.length}）`}
+            title={shown.every((app) => picked.includes(app.bundleId)) ? tr("全不选") : tr("全选当前列表（{0}）", shown.length)}
             action={() =>
               setPicked(shown.every((app) => picked.includes(app.bundleId)) ? [] : shown.map((app) => app.bundleId))
             }
@@ -747,14 +725,14 @@ export function AppsPage() {
               */}
               {message ||
                 [iconStatus, sizeStatus].filter(Boolean).join("，") ||
-                "占用空间 = 安装包 + 文稿与数据，口径接近「设置 → 通用 → iPhone 储存空间」。右上角可以换排序、按来源筛选、自定义长按菜单。"}
+                tr("占用空间 = 安装包 + 文稿与数据，口径接近「设置 → 通用 → iPhone 储存空间」。右上角可以换排序、按来源筛选、自定义长按菜单。")}
             </Text>
           }
         >
           <HStack>
-            <Text>{filter === "all" ? "全部 App" : SOURCE_LABEL[filter]}</Text>
+            <Text>{filter === "all" ? tr("全部 App") : SOURCE_LABEL[filter]}</Text>
             <Spacer />
-            <Text foregroundStyle="secondaryLabel">{`${shown.length} 个 · ${formatBytes(shownSize)}`}</Text>
+            <Text foregroundStyle="secondaryLabel">{tr("{0} 个 · {1}", shown.length, formatBytes(shownSize))}</Text>
           </HStack>
         </Section>
       ) : null}
@@ -762,7 +740,7 @@ export function AppsPage() {
       {task.data ? (
         <Section>
           {shown.length === 0 ? (
-            <Text foregroundStyle="tertiaryLabel">{keyword ? "没有匹配的 App" : "这一类没有 App"}</Text>
+            <Text foregroundStyle="tertiaryLabel">{keyword ? tr("没有匹配的 App") : tr("这一类没有 App")}</Text>
           ) : selecting ? (
             shown.map((app) => (
               <Button key={app.bundleId} action={() => togglePick(app.bundleId)}>
@@ -785,7 +763,7 @@ export function AppsPage() {
                     icon={icons.get(app.bundleId)}
                     onUninstalled={(bundleId) => {
                       setRemoved((list) => [...list, bundleId]);
-                      setMessage(`✓ 已卸载「${app.name}」`);
+                      setMessage(tr("✓ 已卸载「{0}」", app.name));
                     }}
                   />
                 }
@@ -800,7 +778,7 @@ export function AppsPage() {
                     */
                     <Button
                       key="uninstall"
-                      title="卸载"
+                      title={tr("卸载")}
                       systemImage="trash"
                       tint="systemRed"
                       action={() => void uninstallOne(app)}

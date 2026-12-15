@@ -1,3 +1,5 @@
+import { actionStyle, pageSurface, primaryActionStyle, supportsGlass, toolbarIcon } from "./appearance";
+import { tr } from "../core/i18n";
 // AI 整理：对话式界面。用户说想怎么整理，AI 回一句话并附上方案卡片，
 // 卡片上可以「调整」「应用到设备」；不满意就接着说，AI 在上一版基础上改。
 //
@@ -58,7 +60,7 @@ import {
 import { deviceHub } from "../kit/hub";
 import { parseHomeLayout, readHomeLayout, writeHomeLayout, type HomeItem } from "../kit/services";
 import { TaskStateSection, useDeviceTask } from "./common";
-import { ItemIcon, WIDGET_WARNING, type IconMap } from "./homeShared";
+import { ItemIcon, widgetWarning, type IconMap } from "./homeShared";
 import { PlanEditor } from "./PlanEditor";
 
 type Proposal =
@@ -100,24 +102,24 @@ type Message =
   | { id: string; role: "assistant"; text: string; proposal?: Proposal; state?: ProposalState }
   | { id: string; role: "error"; text: string; retryText: string };
 
-const SUGGESTIONS = ["按用途分进文件夹", "按名称排序", "按颜色排", "解散文件夹后按颜色建文件夹", "游戏单独一个文件夹"];
+const suggestions = () => [tr("按用途分进文件夹"), tr("按名称排序"), tr("按颜色排"), tr("解散文件夹后按颜色建文件夹"), tr("游戏单独一个文件夹")];
 
 let messageCounter = 0;
 const nextId = () => `m${++messageCounter}`;
 
 function modelLabel(model: ModelChoice | null): string {
-  if (!model) return "默认模型";
+  if (!model) return tr("默认模型");
   const provider = typeof model.provider === "string" ? model.provider : model.provider.custom;
   return model.modelId ? `${provider} · ${model.modelId}` : provider;
 }
 
 function pagesLabel(pages: number[]): string {
-  if (pages.length === 0) return "没选页";
+  if (pages.length === 0) return tr("没选页");
   const sorted = [...pages].sort((a, b) => a - b);
   const contiguous = sorted.every((page, i) => i === 0 || page === sorted[i - 1] + 1);
   return contiguous && sorted.length > 1
-    ? `第 ${sorted[0] + 1}–${sorted[sorted.length - 1] + 1} 页`
-    : sorted.map((page) => page + 1).join("、") + " 页";
+    ? tr("第 {0}–{1} 页", sorted[0] + 1, sorted[sorted.length - 1] + 1)
+    : sorted.map((page) => page + 1).join("、") + tr("页");
 }
 
 /** 写入确认框里的两句：要做什么、哪些不动。 */
@@ -126,22 +128,22 @@ function describeProposal(proposal: Proposal): { summary: string; scope: string 
   switch (proposal.kind) {
     case "group":
       return {
-        summary: `新建 ${proposal.plan.folders.length} 个文件夹，收进 ${count(proposal.plan.folders)} 个 App`,
-        scope: "Dock、没选的页、小组件和已有文件夹都不动",
+        summary: tr("新建 {0} 个文件夹，收进 {1} 个 App", proposal.plan.folders.length, count(proposal.plan.folders)),
+        scope: tr("Dock、没选的页、小组件和已有文件夹都不动"),
       };
     case "colorFolders":
       return {
         summary:
-          (proposal.dissolve && proposal.dissolved > 0 ? `先拆开选中页上的 ${proposal.dissolved} 个文件夹，再` : "") +
-          `按颜色新建 ${proposal.plan.length} 个文件夹，收进 ${count(proposal.plan)} 个 App`,
-        scope: proposal.dissolve ? "Dock、没选的页、小组件都不动" : "Dock、没选的页、小组件和已有文件夹都不动",
+          (proposal.dissolve && proposal.dissolved > 0 ? tr("先拆开选中页上的 {0} 个文件夹，再", proposal.dissolved) : "") +
+          tr("按颜色新建 {0} 个文件夹，收进 {1} 个 App", proposal.plan.length, count(proposal.plan)),
+        scope: proposal.dissolve ? tr("Dock、没选的页、小组件都不动") : tr("Dock、没选的页、小组件和已有文件夹都不动"),
       };
     default:
       return {
         summary:
-          `把选中页上散放的 App 按${proposal.kind === "color" ? "图标颜色" : "名称"}重新排列` +
-          (proposal.folderApps > 0 ? `，文件夹里的 ${proposal.folderApps} 个 App 也按同样规则排（文件夹本身不动不拆）` : ""),
-        scope: "Dock、没选的页、小组件都不动，已有文件夹位置不动、不拆",
+          tr("把选中页上散放的 App 按{0}重新排列", proposal.kind === "color" ? tr("图标颜色") : tr("名称")) +
+          (proposal.folderApps > 0 ? tr("，文件夹里的 {0} 个 App 也按同样规则排（文件夹本身不动不拆）", proposal.folderApps) : ""),
+        scope: tr("Dock、没选的页、小组件都不动，已有文件夹位置不动、不拆"),
       };
   }
 }
@@ -193,8 +195,11 @@ function colorFolderResult(
   dissolve: boolean,
 ) {
   const chromatic = COLOR_BUCKETS.filter((bucket) => bucket !== "黑白灰");
-  const order = [...(descending ? [...chromatic].reverse() : chromatic), "黑白灰"];
-  return colorFolderLayout(original, pages, (id) => colorBucket(keys[id] ?? null), { dissolve, order });
+  const order = [...(descending ? [...chromatic].reverse() : chromatic), "黑白灰" as const];
+  return colorFolderLayout(original, pages, (id) => {
+    const color = colorBucket(keys[id] ?? null);
+    return color ? tr(color) : null;
+  }, { dissolve, order: order.map(color => tr(color)) });
 }
 
 /** 倒序只倒有颜色的那部分顺序；取不到颜色的始终垫底。 */
@@ -250,7 +255,7 @@ function AssistantText({ text }: { text: string }) {
     <Text
       foregroundStyle="label"
       padding={{ horizontal: 14, vertical: 10 }}
-      background={{ style: "secondarySystemBackground", shape: { type: "rect", cornerRadius: 18 } }}
+      background={{ style: "secondarySystemGroupedBackground", shape: { type: "rect", cornerRadius: 18 } }}
     >
       {text}
     </Text>
@@ -277,7 +282,7 @@ function FolderGrid({ folders, apps, icons }: { folders: FolderPlan[]; apps: Loo
             <VStack key={folder.name} spacing={4} frame={{ width: 76 }}>
               <ItemIcon item={folderItem(folder.name, folder.bundleIds, apps)} icons={icons} size={56} />
               <Text font="caption" lineLimit={1}>{folder.name}</Text>
-              <Text font="caption2" foregroundStyle="secondaryLabel">{`${folder.bundleIds.length} 个`}</Text>
+              <Text font="caption2" foregroundStyle="secondaryLabel">{tr("{0} 个", folder.bundleIds.length)}</Text>
             </VStack>
           ))}
         </HStack>
@@ -301,43 +306,47 @@ function ProposalCard({
   onEdit: () => void;
   onApply: () => void;
 }) {
+  const [expanded, setExpanded] = useState(false);
+  const order = "preview" in proposal ? proposal.preview : [];
+  const previewSize = proposal.kind === "color" ? 16 : 8;
+  const shown = expanded ? order : order.slice(0, previewSize);
   let body: VirtualNode;
   let title: string;
   if (proposal.kind === "group") {
     const total = proposal.plan.folders.reduce((sum, folder) => sum + folder.bundleIds.length, 0);
-    title = `${proposal.plan.folders.length} 个文件夹 · 收进 ${total} 个 App`;
+    title = tr("{0} 个文件夹 · 收进 {1} 个 App", proposal.plan.folders.length, total);
     body = (
       <VStack alignment="leading" spacing={12}>
         <FolderGrid folders={proposal.plan.folders} apps={apps} icons={icons} />
         {proposal.plan.unassigned.length > 0 ? (
-          <Text font="caption" foregroundStyle="secondaryLabel">{`另有 ${proposal.plan.unassigned.length} 个留在原位`}</Text>
+          <Text font="caption" foregroundStyle="secondaryLabel">{tr("另有 {0} 个留在原位", proposal.plan.unassigned.length)}</Text>
         ) : null}
       </VStack>
     );
   } else if (proposal.kind === "colorFolders") {
     const total = proposal.plan.reduce((sum, folder) => sum + folder.bundleIds.length, 0);
-    title = `按颜色建 ${proposal.plan.length} 个文件夹 · 收进 ${total} 个 App`;
+    title = tr("按颜色建 {0} 个文件夹 · 收进 {1} 个 App", proposal.plan.length, total);
     body = (
       <VStack alignment="leading" spacing={12}>
         <FolderGrid folders={proposal.plan} apps={apps} icons={icons} />
         {proposal.dissolve ? (
           <Text font="caption" foregroundStyle="secondaryLabel">
             {proposal.dissolved > 0
-              ? `先拆开选中页上的 ${proposal.dissolved} 个文件夹，放出 ${proposal.released} 个`
-              : "选中页上没有文件夹可拆"}
+              ? tr("先拆开选中页上的 {0} 个文件夹，放出 {1} 个", proposal.dissolved, proposal.released)
+              : tr("选中页上没有文件夹可拆")}
           </Text>
         ) : (
-          <Text font="caption" foregroundStyle="secondaryLabel">已有文件夹不动</Text>
+          <Text font="caption" foregroundStyle="secondaryLabel">{tr("已有文件夹不动")}</Text>
         )}
         {proposal.leftLoose > 0 ? (
-          <Text font="caption" foregroundStyle="secondaryLabel">{`另有 ${proposal.leftLoose} 个留在原位（同色不足 2 个，或图标没取到）`}</Text>
+          <Text font="caption" foregroundStyle="secondaryLabel">{tr("另有 {0} 个留在原位（同色不足 2 个，或图标没取到）", proposal.leftLoose)}</Text>
         ) : null}
       </VStack>
     );
   } else if (proposal.kind === "color") {
-    title = proposal.descending ? "按颜色倒序排列（紫到红）" : "按颜色排列（彩虹顺序）";
+    title = proposal.descending ? tr("按颜色倒序排列（紫到红）") : tr("按颜色排列（彩虹顺序）");
     const rows: string[][] = [];
-    for (let i = 0; i < proposal.preview.length; i += 8) rows.push(proposal.preview.slice(i, i + 8));
+    for (let i = 0; i < shown.length; i += 8) rows.push(shown.slice(i, i + 8));
     body = (
       <VStack alignment="leading" spacing={6}>
         {rows.map((row, rowIndex) => (
@@ -348,22 +357,22 @@ function ProposalCard({
           </HStack>
         ))}
         <Text font="caption" foregroundStyle="secondaryLabel">
-          {proposal.missing > 0 ? `排好后开头这样；另有 ${proposal.missing} 个图标没取到，会排在最后` : "排好后开头这样，黑白灰的图标在最后"}
+          {proposal.missing > 0 ? tr("有 {0} 个图标没取到，会排在最后", proposal.missing) : tr("黑白灰的图标在最后")}
         </Text>
         {proposal.folderApps > 0 ? (
-          <Text font="caption" foregroundStyle="secondaryLabel">{`文件夹里的 ${proposal.folderApps} 个 App 也按同样规则排，文件夹本身不动`}</Text>
+          <Text font="caption" foregroundStyle="secondaryLabel">{tr("文件夹里的 {0} 个 App 也按同样规则排，文件夹本身不动", proposal.folderApps)}</Text>
         ) : null}
       </VStack>
     );
   } else {
-    title = proposal.descending ? "按名称倒序排列" : "按名称排序（拼音 / 字母）";
+    title = proposal.descending ? tr("按名称倒序排列") : tr("按名称排序（拼音 / 字母）");
     body = (
       <VStack alignment="leading" spacing={4}>
-        <Text font="footnote" foregroundStyle="secondaryLabel" lineLimit={3}>
-          {`排好后开头是：${proposal.preview.join("、")}…`}
+        <Text font="footnote" foregroundStyle="secondaryLabel">
+          {shown.join(" · ")}
         </Text>
         {proposal.folderApps > 0 ? (
-          <Text font="caption" foregroundStyle="secondaryLabel">{`文件夹里的 ${proposal.folderApps} 个 App 也按同样规则排，文件夹本身不动`}</Text>
+          <Text font="caption" foregroundStyle="secondaryLabel">{tr("文件夹里的 {0} 个 App 也按同样规则排，文件夹本身不动", proposal.folderApps)}</Text>
         ) : null}
       </VStack>
     );
@@ -375,7 +384,7 @@ function ProposalCard({
       spacing={12}
       padding={14}
       frame={{ maxWidth: 300, alignment: "leading" }}
-      background={{ style: "secondarySystemBackground", shape: { type: "rect", cornerRadius: 18 } }}
+      background={{ style: "secondarySystemGroupedBackground", shape: { type: "rect", cornerRadius: 18 } }}
     >
       <HStack spacing={6}>
         <Image
@@ -391,19 +400,23 @@ function ProposalCard({
         <Text font="subheadline" fontWeight="semibold">{title}</Text>
       </HStack>
       {body}
+      {order.length > previewSize ? (
+        <Button buttonStyle={actionStyle} title={expanded ? tr("收起") : tr("显示全部 {0} 项", order.length)}
+          action={() => setExpanded(value => !value)} />
+      ) : null}
       {state === "applied" ? (
-        <Label text="已应用到设备" systemImage="checkmark.circle.fill" color="systemGreen" />
+        <Label text={tr("已应用到设备")} systemImage="checkmark.circle.fill" color="systemGreen" />
       ) : state === "stale" ? (
-        <Label text="布局已变，这个方案作废了" systemImage="clock.arrow.circlepath" color="secondaryLabel" />
+        <Label text={tr("布局已变，这个方案作废了")} systemImage="clock.arrow.circlepath" color="secondaryLabel" />
       ) : state === "applying" ? (
         <HStack spacing={8}>
           <ProgressView />
-          <Text font="footnote" foregroundStyle="secondaryLabel">写入设备…</Text>
+          <Text font="footnote" foregroundStyle="secondaryLabel">{tr("写入设备…")}</Text>
         </HStack>
       ) : (
         <HStack spacing={10}>
-          {proposal.kind === "group" ? <Button title="调整" buttonStyle="bordered" action={onEdit} /> : null}
-          <Button title="应用到设备" buttonStyle="borderedProminent" action={onApply} />
+          {proposal.kind === "group" ? <Button title={tr("调整")} buttonStyle={actionStyle} action={onEdit} /> : null}
+          <Button title={tr("应用到设备")} buttonStyle={primaryActionStyle} action={onApply} />
         </HStack>
       )}
     </VStack>
@@ -474,7 +487,7 @@ export function OrganizePage({ icons }: { icons: IconMap }) {
     const text = raw.trim();
     if (!text || thinking || !original) return;
     if (loose.length + folderAppCount < 2) {
-      setMessages((list) => [...list, { id: nextId(), role: "assistant", text: "选中的页上 App 不到 2 个，没什么可整理的。点右上角换几页试试。" }]);
+      setMessages((list) => [...list, { id: nextId(), role: "assistant", text: tr("选中的页上 App 不到 2 个，没什么可整理的。点右上角换几页试试。") }]);
       return;
     }
     const userMessage: Message = { id: nextId(), role: "user", text };
@@ -484,16 +497,16 @@ export function OrganizePage({ icons }: { icons: IconMap }) {
     const previous = latestGroupPlan(messages);
     setMessages((list) => [...list, userMessage]);
     setInput("");
-    setThinking("正在思考…");
+    setThinking(tr("正在思考…"));
     try {
       const reply = await askOrganizer(loose, history, previous ? planSummary(previous, loose) : null, model, {
         folderApps: folderAppCount,
         control: askControl.current,
-        onRetry: (attempt, reason) => setThinking(`${reason}，第 ${attempt} 次重试…`),
+        onRetry: (attempt, reason) => setThinking(tr("{0}，第 {1} 次重试…", reason, attempt)),
         // 流式回来的进度：先是推理（有的模型才给），再是正文
         onProgress: ({ textChars, reasoningChars }) =>
           setThinking(
-            textChars > 0 ? `正在写方案…已收到 ${textChars} 字` : reasoningChars > 0 ? `正在思考…（${reasoningChars} 字）` : "正在思考…",
+            textChars > 0 ? tr("正在写方案…已收到 {0} 字", textChars) : reasoningChars > 0 ? tr("正在思考…（{0} 字）", reasoningChars) : tr("正在思考…"),
           ),
       });
       let proposal: Proposal | undefined;
@@ -502,21 +515,21 @@ export function OrganizePage({ icons }: { icons: IconMap }) {
         // 模型回的是编号，先换回 bundle ID，再照常清洗
         const plan = sanitizePlan(resolvePlan(reply.rawPlan, loose), loose.map((app) => app.bundleId));
         if (plan.folders.length > 0) proposal = { kind: "group", plan };
-        else note = "（模型给的方案里没有可用的文件夹，换个说法再试试。）";
-        if (plan.dropped > 0) note = `（已丢掉 ${plan.dropped} 个列表里不存在的 App。）`;
+        else note = tr("（模型给的方案里没有可用的文件夹，换个说法再试试。）");
+        if (plan.dropped > 0) note = tr("（已丢掉 {0} 个列表里不存在的 App。）", plan.dropped);
       } else if (reply.action === "color") {
         const inFolders = collectFolderApps(original, selected);
         const keys = colorKeysFor([...loose, ...inFolders], icons);
         const missing = Object.values(keys).filter((key) => key === null).length;
         if (missing === Object.keys(keys).length) {
-          note = "（图标还没载入，没法按颜色排。回上一页等图标载入完再来。）";
+          note = tr("（图标还没载入，没法按颜色排。回上一页等图标载入完再来。）");
         } else {
           const sorted = reorderLooseApps(original, selected, colorComparer(keys, reply.descending), { insideFolders: true });
           proposal = {
             kind: "color",
             descending: reply.descending,
             keys,
-            preview: collectLooseApps(sorted, selected).slice(0, 16).map((app) => app.bundleId),
+            preview: collectLooseApps(sorted, selected).map((app) => app.bundleId),
             missing,
             folderApps: inFolders.length,
           };
@@ -525,11 +538,11 @@ export function OrganizePage({ icons }: { icons: IconMap }) {
         // 拆不拆文件夹都把文件夹里的 App 一起算颜色：拆的话要用，不拆也不浪费多少
         const keys = colorKeysFor([...loose, ...collectFolderApps(original, selected)], icons);
         if (Object.values(keys).every((key) => key === null)) {
-          note = "（图标还没载入，没法按颜色分。回上一页等图标载入完再来。）";
+          note = tr("（图标还没载入，没法按颜色分。回上一页等图标载入完再来。）");
         } else {
           const result = colorFolderResult(original, selected, keys, reply.descending, reply.dissolveFolders);
           if (result.plan.length === 0) {
-            note = "（同一种颜色的 App 都不到 2 个，建不出文件夹。）";
+            note = tr("（同一种颜色的 App 都不到 2 个，建不出文件夹。）");
           } else {
             proposal = {
               kind: "colorFolders",
@@ -548,7 +561,7 @@ export function OrganizePage({ icons }: { icons: IconMap }) {
         proposal = {
           kind: "sort",
           descending: reply.descending,
-          preview: collectLooseApps(sorted, selected).slice(0, 8).map((app) => app.name),
+          preview: collectLooseApps(sorted, selected).map((app) => app.name),
           folderApps: collectFolderApps(original, selected).length,
         };
       }
@@ -560,7 +573,7 @@ export function OrganizePage({ icons }: { icons: IconMap }) {
       setMessages((list) => [
         ...list,
         error instanceof StoppedError
-          ? { id: nextId(), role: "assistant", text: "好的，不等了。可以在右上角少选几页，或者把要求说得具体些再试。" }
+          ? { id: nextId(), role: "assistant", text: tr("好的，不等了。可以在右上角少选几页，或者把要求说得具体些再试。") }
           : { id: nextId(), role: "error", text: organizerErrorText(error), retryText: text },
       ]);
     } finally {
@@ -574,12 +587,12 @@ export function OrganizePage({ icons }: { icons: IconMap }) {
     const proposal = target.proposal;
     const { summary, scope } = describeProposal(proposal);
     const ok = await Dialog.confirm({
-      title: "写入设备？",
+      title: tr("写入设备？"),
       message:
         `${summary}；${scope}。\n\n` +
-        "写之前自动备份当前布局，写完重读核对。不满意可以在「编辑 Dock / 从备份恢复」里还原，" +
-        "或者「设置 → 通用 → 传输或还原 iPhone → 还原 → 还原主屏幕布局」。\n\n" +
-        WIDGET_WARNING,
+        tr("写之前自动备份当前布局，写完重读核对。不满意可以在「编辑 Dock / 从备份恢复」里还原，") +
+        tr("或者「设置 → 通用 → 传输或还原 iPhone → 还原 → 还原主屏幕布局」。") +
+        widgetWarning(),
     });
     if (!ok) return;
     update(messageId, { state: "applying" });
@@ -592,7 +605,7 @@ export function OrganizePage({ icons }: { icons: IconMap }) {
             : proposal.kind === "color"
               ? reorderLooseApps(original, selected, colorComparer(proposal.keys, proposal.descending), { insideFolders: true })
               : sortLooseApps(original, selected, proposal.descending, true);
-      const backup = await saveBackup(original, "整理前");
+      const backup = await saveBackup(original, tr("整理前"));
       const session = await deviceHub.get();
       await writeHomeLayout(session, expected);
       const actual = (await readHomeLayout(session)).raw;
@@ -605,16 +618,16 @@ export function OrganizePage({ icons }: { icons: IconMap }) {
       setMessages((list) => [
         ...list,
         check.nothingLost && check.dockMatches
-          ? { id: nextId(), role: "assistant", text: `好了，已经写进设备，重新读了一遍核对过，一个 App 都没少。回主屏看看效果。写入前的备份是「${backup}」。` }
+          ? { id: nextId(), role: "assistant", text: tr("好了，已经写进设备，重新读了一遍核对过，一个 App 都没少。回主屏看看效果。写入前的备份是「{0}」。", backup) }
           : {
               id: nextId(),
               role: "assistant",
-              text: `写进去了，但重读后和预期对不上（${check.dockMatches ? "" : "Dock 变了；"}${check.missing.length} 个条目对不上）。建议去「编辑 Dock / 从备份恢复」还原「${backup}」。`,
+              text: tr("写进去了，但重读后和预期对不上（{0}{1} 个条目对不上）。建议去「编辑 Dock / 从备份恢复」还原「{2}」。", check.dockMatches ? "" : tr("Dock 变了；"), check.missing.length, backup),
             },
       ]);
     } catch (error) {
       update(messageId, { state: "pending" });
-      setMessages((list) => [...list, { id: nextId(), role: "error", text: `写入失败：${describeError(error)}`, retryText: "" }]);
+      setMessages((list) => [...list, { id: nextId(), role: "error", text: tr("写入失败：{0}", describeError(error)), retryText: "" }]);
     }
   }
 
@@ -623,7 +636,7 @@ export function OrganizePage({ icons }: { icons: IconMap }) {
       const choice = await Assistant.presentModelPicker(model ? { provider: model.provider, modelId: model.modelId } : undefined);
       if (choice) setModel({ provider: choice.provider, modelId: choice.modelId });
     } catch (error) {
-      setMessages((list) => [...list, { id: nextId(), role: "error", text: `选择模型失败：${describeError(error)}`, retryText: "" }]);
+      setMessages((list) => [...list, { id: nextId(), role: "error", text: tr("选择模型失败：{0}", describeError(error)), retryText: "" }]);
     }
   }
 
@@ -637,41 +650,40 @@ export function OrganizePage({ icons }: { icons: IconMap }) {
 
   const settingsSheet = (
     <NavigationStack>
-      <List
-        navigationTitle="整理设置"
+      <List {...pageSurface()}
+        navigationTitle={tr("整理设置")}
         navigationBarTitleDisplayMode="inline"
         listStyle="insetGroup"
-        toolbar={{ confirmationAction: <Button title="完成" action={() => setShowSettings(false)} /> }}
+        toolbar={{ confirmationAction: <Button {...toolbarIcon(tr("完成"), "checkmark")} action={() => setShowSettings(false)} /> }}
       >
         <Section
-          header={<Text>提示词</Text>}
+          header={<Text>{tr("提示词")}</Text>}
           footer={
             <Text foregroundStyle="tertiaryLabel">
-              可以改 AI 的整理风格（分几个文件夹、怎么命名等）。默认的是调过的，自己改可能让效果变差，进去有详细说明。
-            </Text>
+              {tr("可以改 AI 的整理风格（分几个文件夹、怎么命名等）。默认的是调过的，自己改可能让效果变差，进去有详细说明。")}</Text>
           }
         >
           <NavigationLink destination={<PromptEditorPage onChanged={() => setCustomPrompt(isCustomStylePrompt())} />}>
             <HStack>
-              <Text>整理风格</Text>
+              <Text>{tr("整理风格")}</Text>
               <Spacer />
-              <Text foregroundStyle={customPrompt ? "systemOrange" : "secondaryLabel"}>{customPrompt ? "已自定义" : "默认"}</Text>
+              <Text foregroundStyle={customPrompt ? "systemOrange" : "secondaryLabel"}>{customPrompt ? tr("已自定义") : tr("默认")}</Text>
             </HStack>
           </NavigationLink>
         </Section>
-        <Section header={<Text>模型</Text>} footer={<Text foregroundStyle="tertiaryLabel">用的是 Scripting 助手里配好的服务。只发送 App 的名称、bundle ID 和对话内容。</Text>}>
+        <Section header={<Text>{tr("模型")}</Text>} footer={<Text foregroundStyle="tertiaryLabel">{tr("用的是 Scripting 助手里配好的服务。只发送 App 的名称、bundle ID 和对话内容。")}</Text>}>
           <HStack>
             <Text>{modelLabel(model)}</Text>
             <Spacer />
-            <Button title="更换" action={() => void pickModel()} />
+            <Button title={tr("更换")} action={() => void pickModel()} />
           </HStack>
         </Section>
         <Section
-          header={<Text>整理哪几页</Text>}
-          footer={<Text foregroundStyle="tertiaryLabel">{`选中页上散放的 App 共 ${loose.length} 个。Dock、小组件、已有文件夹都不动。`}</Text>}
+          header={<Text>{tr("整理哪几页")}</Text>}
+          footer={<Text foregroundStyle="tertiaryLabel">{tr("选中页上散放的 App 共 {0} 个。Dock、小组件、已有文件夹都不动。", loose.length)}</Text>}
         >
           {Array.from({ length: pageCount }, (_, page) => (
-            <Toggle key={page} title={`第 ${page + 1} 页`} value={selected.includes(page)} onChanged={(on: boolean) => togglePage(page, on)} />
+            <Toggle key={page} title={tr("第 {0} 页", page + 1)} value={selected.includes(page)} onChanged={(on: boolean) => togglePage(page, on)} />
           ))}
         </Section>
       </List>
@@ -680,22 +692,22 @@ export function OrganizePage({ icons }: { icons: IconMap }) {
 
   if (!original) {
     return (
-      <List navigationTitle="AI 整理" navigationBarTitleDisplayMode="inline" listStyle="insetGroup">
+      <List {...pageSurface()} navigationTitle={tr("AI 整理")} navigationBarTitleDisplayMode="inline" listStyle="insetGroup">
         <TaskStateSection task={task} />
       </List>
     );
   }
 
   return (
-    <ScrollView
-      navigationTitle="AI 整理"
+    <ScrollView {...pageSurface()}
+      navigationTitle={tr("AI 整理")}
       navigationBarTitleDisplayMode="inline"
       defaultScrollAnchor="bottom"
       scrollTargetLayout
       scrollDismissesKeyboard="interactively"
       scrollPosition={{ value: lastId, onChanged: () => {}, anchor: "bottom" }}
       toolbar={{
-        topBarTrailing: <Button title="设置" systemImage="slider.horizontal.3" action={() => setShowSettings(true)} />,
+        topBarTrailing: <Button {...toolbarIcon(tr("设置"), "slider.horizontal.3")} action={() => setShowSettings(true)} />,
       }}
       sheet={[
         { isPresented: showSettings, onChanged: setShowSettings, content: settingsSheet },
@@ -730,17 +742,22 @@ export function OrganizePage({ icons }: { icons: IconMap }) {
               {messages.length === 0 ? (
                 <ScrollView axes="horizontal">
                   <HStack spacing={8}>
-                    {SUGGESTIONS.map((suggestion) => (
-                      <Button key={suggestion} title={suggestion} buttonStyle="bordered" action={() => void send(suggestion)} />
+                    {suggestions().map((suggestion) => (
+                      <Button key={suggestion} title={suggestion} buttonStyle={actionStyle} action={() => void send(suggestion)} />
                     ))}
                   </HStack>
                 </ScrollView>
               ) : null}
-              <HStack spacing={8} padding={{ leading: 16, trailing: 6, vertical: 6 }} glassEffect={{ type: "rect", cornerRadius: 22 }}>
-                <TextField title="" value={input} prompt="说说想怎么整理…" onChanged={setInput} onSubmit={() => void send(input)} />
+              <HStack
+                spacing={8} padding={{ leading: 16, trailing: 6, vertical: 6 }}
+                glassEffect={supportsGlass ? { type: "rect", cornerRadius: 22 } : undefined}
+                background={supportsGlass ? undefined : { style: "secondarySystemGroupedBackground", shape: { type: "rect", cornerRadius: 22 } }}
+              >
+                <TextField title="" value={input} prompt={tr("说说想怎么整理…")} onChanged={setInput} onSubmit={() => void send(input)} />
                 <Button
                   title=""
                   systemImage="arrow.up.circle.fill"
+                  accessibilityLabel={tr("发送")}
                   buttonStyle="borderless"
                   font={28}
                   foregroundStyle={input.trim() && !thinking ? "systemIndigo" : "tertiaryLabel"}
@@ -756,10 +773,10 @@ export function OrganizePage({ icons }: { icons: IconMap }) {
         <HStack key="welcome" frame={{ maxWidth: "infinity" }}>
           <AssistantRow>
             <AssistantText
-              text={`我看到${pagesLabel(selected)}上有 ${loose.length} 个散放的 App。可以帮你按用途分进文件夹，或者按名称、按图标颜色排序；方案出来先给你看，确认了才写进设备。`}
+              text={tr("我看到{0}上有 {1} 个散放的 App。可以帮你按用途分进文件夹，或者按名称、按图标颜色排序；方案出来先给你看，确认了才写进设备。", pagesLabel(selected), loose.length)}
             />
             <Text font="caption" foregroundStyle="tertiaryLabel">
-              {`模型：${modelLabel(model)}${customPrompt ? " · 提示词：已自定义" : ""} · 右上角可改范围、模型和提示词`}
+              {tr("模型：{0}{1} · 右上角可改范围、模型和提示词", modelLabel(model), customPrompt ? tr("· 提示词：已自定义") : "")}
             </Text>
           </AssistantRow>
         </HStack>
@@ -771,7 +788,7 @@ export function OrganizePage({ icons }: { icons: IconMap }) {
             ) : message.role === "error" ? (
               <AssistantRow>
                 <Text foregroundStyle="systemRed" font="footnote">{message.text}</Text>
-                {message.retryText ? <Button title="重试" buttonStyle="bordered" action={() => void send(message.retryText)} /> : null}
+                {message.retryText ? <Button title={tr("重试")} buttonStyle={actionStyle} action={() => void send(message.retryText)} /> : null}
               </AssistantRow>
             ) : (
               <AssistantRow>
@@ -796,12 +813,12 @@ export function OrganizePage({ icons }: { icons: IconMap }) {
             <HStack
               spacing={8}
               padding={{ horizontal: 14, vertical: 10 }}
-              background={{ style: "secondarySystemBackground", shape: { type: "rect", cornerRadius: 18 } }}
+              background={{ style: "secondarySystemGroupedBackground", shape: { type: "rect", cornerRadius: 18 } }}
             >
               <ProgressView />
               <Text foregroundStyle="secondaryLabel">{thinking}</Text>
             </HStack>
-            <Button title="停止等待" buttonStyle="bordered" action={() => askControl.current.cancel?.()} />
+            <Button title={tr("停止等待")} buttonStyle={actionStyle} action={() => askControl.current.cancel?.()} />
           </AssistantRow>
         ) : null}
       </VStack>

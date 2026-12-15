@@ -1,3 +1,4 @@
+import { tr } from "../core/i18n";
 // 硬件规格：把硬件树里那些编码过的数字解成人话。
 //
 // 原始回包里是 `IOMFBIndicatorNitsCap = 42598400` 这种七位数，看得到读不懂。
@@ -47,17 +48,6 @@ export function machToHz(machTicks: number, clockHz: number): number | null {
   if (!(machTicks > 0) || !(clockHz > 0)) return null;
   const hz = clockHz / machTicks;
   return Number.isFinite(hz) && hz > 0 ? hz : null;
-}
-
-/** 核心掩码里有几个 1 就是几个核。`[63]` = 0b111111 = 6 核。 */
-export function countBits(mask: number): number {
-  let count = 0;
-  let rest = Math.trunc(mask);
-  while (rest > 0) {
-    count += rest % 2;
-    rest = Math.floor(rest / 2);
-  }
-  return count;
 }
 
 export interface SpecItem {
@@ -141,15 +131,15 @@ function displayItems(display: NodeData, clock: number | null): (SpecItem | null
     const low = machToHz(maxTicks, clock);
     if (high !== null && low !== null) {
       const sameRate = Math.round(high) === Math.round(low);
-      items.push(item("刷新率", sameRate ? `${Math.round(high)} Hz` : `${Math.round(low)}–${Math.round(high)} Hz 自适应`));
+      items.push(item(tr("刷新率"), sameRate ? `${Math.round(high)} Hz` : tr("{0}–{1} Hz 自适应", Math.round(low), Math.round(high))));
     }
   }
 
   const brightness = num(display, "IOMFBBrightnessLevel");
-  if (brightness !== null) items.push(item("当前亮度", `${Math.round(fixed16(brightness) * 100)}%`));
+  if (brightness !== null) items.push(item(tr("当前亮度"), `${Math.round(fixed16(brightness) * 100)}%`));
 
   const nitsCap = num(display, "IOMFBIndicatorNitsCap");
-  if (nitsCap !== null) items.push(item("峰值亮度", `${Math.round(fixed16(nitsCap))} nits`));
+  if (nitsCap !== null) items.push(item(tr("峰值亮度"), `${Math.round(fixed16(nitsCap))} nits`));
 
   return items;
 }
@@ -160,11 +150,11 @@ function gpuItems(gpu: NodeData): (SpecItem | null)[] {
   const variant = nested(gpu, "GPUConfigurationVariable", "gpu_var");
 
   const parts: string[] = [];
-  if (gen !== null) parts.push(`第 ${gen} 代`);
-  if (typeof variant === "string") parts.push(`${variant} 型`);
-  if (cores !== null) parts.push(`${cores} 核`);
+  if (gen !== null) parts.push(tr("第 {0} 代", gen));
+  if (typeof variant === "string") parts.push(tr("{0} 型", variant));
+  if (cores !== null) parts.push(tr("{0} 核", cores));
 
-  return [item("GPU", parts.length > 0 ? parts.join(" · ") : null), item("GPU 驱动", str(gpu, "IOClass"))];
+  return [item("GPU", parts.length > 0 ? parts.join(" · ") : null), item(tr("GPU 驱动"), str(gpu, "IOClass"))];
 }
 
 /**
@@ -180,57 +170,57 @@ export function buildSpec(sources: SpecSources): SpecSection[] {
   const diskSize = num(sources.media, "Size");
 
   return [
-    section("机型", [
+    section(tr("机型"), [
       // 只在表里查得到时才给这一行：查不到的话 `marketingName` 原样返回标识，
       // 而下面「型号标识」已经把它显示出来了，没必要重复一遍。
-      item("机型", marketingOf(str(sources.lockdown, "ProductType") ?? str(sources.platform, "model"))),
-      item("型号标识", str(sources.lockdown, "ProductType") ?? str(sources.platform, "model")),
-      item("硬件型号", str(sources.lockdown, "HardwareModel") ?? str(sources.platform, "target-sub-type")),
-      item("商品型号", str(sources.platform, "model-number")),
-      item("监管型号", str(sources.platform, "regulatory-model-number")),
-      item("销售地区", str(sources.platform, "region-info")),
+      item(tr("机型"), marketingOf(str(sources.lockdown, "ProductType") ?? str(sources.platform, "model"))),
+      item(tr("型号标识"), str(sources.lockdown, "ProductType") ?? str(sources.platform, "model")),
+      item(tr("硬件型号"), str(sources.lockdown, "HardwareModel") ?? str(sources.platform, "target-sub-type")),
+      item(tr("商品型号"), str(sources.platform, "model-number")),
+      item(tr("监管型号"), str(sources.platform, "regulatory-model-number")),
+      item(tr("销售地区"), str(sources.platform, "region-info")),
     ]),
-    section("芯片", [
-      item("平台", str(sources.platform, "platform-name")),
-      item("架构", str(sources.lockdown, "CPUArchitecture")),
+    section(tr("芯片"), [
+      item(tr("平台"), str(sources.platform, "platform-name")),
+      item(tr("架构"), str(sources.lockdown, "CPUArchitecture")),
       ...gpuItems(sources.gpu),
-      item("时基", clock !== null ? `${clock / 1e6} MHz` : null),
+      item(tr("时基"), clock !== null ? `${clock / 1e6} MHz` : null),
     ]),
-    section("屏幕", displayItems(sources.display, clock)),
-    section("触控", [
-      item("传感器网格", touchRows !== null && touchCols !== null ? `${touchRows} × ${touchCols}` : null),
-      item("触控面", (() => {
+    section(tr("屏幕"), displayItems(sources.display, clock)),
+    section(tr("触控"), [
+      item(tr("传感器网格"), touchRows !== null && touchCols !== null ? `${touchRows} × ${touchCols}` : null),
+      item(tr("触控面"), (() => {
         const w = num(sources.touch, "Sensor Surface Width");
         const h = num(sources.touch, "Sensor Surface Height");
         return w !== null && h !== null ? `${w} × ${h}` : null;
       })()),
     ]),
-    section("存储", [
-      item("容量", diskSize !== null ? `${Math.round(diskSize / 1e9)} GB` : null),
-      item("块大小", (() => {
+    section(tr("存储"), [
+      item(tr("容量"), diskSize !== null ? `${Math.round(diskSize / 1e9)} GB` : null),
+      item(tr("块大小"), (() => {
         const block = num(sources.media, "Preferred Block Size");
-        return block !== null ? `${block} 字节` : null;
+        return block !== null ? tr("{0} 字节", block) : null;
       })()),
     ]),
-    section("摄像头", [
-      item("前置", sources.isp?.["camera-front"] !== undefined ? "有" : null),
-      item("后置", sources.isp?.["camera-rear"] !== undefined ? "有" : null),
-      item("人脸检测", sources.isp?.["face-detection-support"] !== undefined ? "支持" : null),
+    section(tr("摄像头"), [
+      item(tr("前置"), sources.isp?.["camera-front"] !== undefined ? tr("有") : null),
+      item(tr("后置"), sources.isp?.["camera-rear"] !== undefined ? tr("有") : null),
+      item(tr("人脸检测"), sources.isp?.["face-detection-support"] !== undefined ? tr("支持") : null),
     ]),
-    section("无线", [
-      item("Wi-Fi 地址", str(sources.lockdown, "WiFiAddress")),
-      item("蓝牙地址", (() => {
+    section(tr("无线"), [
+      item(tr("Wi-Fi 地址"), str(sources.lockdown, "WiFiAddress")),
+      item(tr("蓝牙地址"), (() => {
         const mac = sources.bluetooth?.["local-mac-address"];
         if (!(mac instanceof Uint8Array) || mac.length !== 6) return null;
         return [...mac].map((byte) => byte.toString(16).padStart(2, "0")).join(":");
       })()),
-      item("主网卡", str(sources.network, "BSD Name")),
-      item("基带", str(sources.lockdown, "BasebandVersion")),
+      item(tr("主网卡"), str(sources.network, "BSD Name")),
+      item(tr("基带"), str(sources.lockdown, "BasebandVersion")),
     ]),
-    section("系统", [
-      item("版本", str(sources.lockdown, "ProductVersion")),
-      item("构建号", str(sources.lockdown, "BuildVersion")),
-      item("固件构建于", str(sources.platform, "time-stamp")),
+    section(tr("系统"), [
+      item(tr("版本"), str(sources.lockdown, "ProductVersion")),
+      item(tr("构建号"), str(sources.lockdown, "BuildVersion")),
+      item(tr("固件构建于"), str(sources.platform, "time-stamp")),
     ]),
   ].filter((entry): entry is SpecSection => entry !== null);
 }

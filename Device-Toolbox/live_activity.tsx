@@ -1,3 +1,4 @@
+import { tr } from "./core/i18n";
 // 电池实时卡片：锁屏 + 灵动岛。电池页开「实时刷新」时起，停掉或拔掉充电器时收。
 //
 // 按系统要求，注册代码必须单独成文件；一个脚本也只注册这一个 Live Activity
@@ -69,8 +70,7 @@ function Sparkline({ state }: { state: BatteryCardState }) {
   return (
     <HStack alignment="bottom" spacing={8} frame={{ maxWidth: "infinity", height: SPARK_HEIGHT, alignment: "bottomLeading" }}>
       <Text font="caption2" foregroundStyle="secondaryLabel">
-        近 1 分钟功率
-      </Text>
+        {tr("近 1 分钟功率")}</Text>
       <HStack alignment="bottom" spacing={3}>
         {heights.map((height, index) => (
           <Capsule
@@ -95,8 +95,8 @@ function detailText(state: BatteryCardState): string {
 
 function footText(state: BatteryCardState): string {
   const parts: string[] = [];
-  if (state.healthPercent !== null) parts.push(`健康 ${state.healthPercent}%`);
-  if (state.adapterW !== null && state.pluggedIn) parts.push(`充电器 ${state.adapterW} W`);
+  if (state.healthPercent !== null) parts.push(tr("健康 {0}%", state.healthPercent));
+  if (state.adapterW !== null && state.pluggedIn) parts.push(tr("充电器 {0} W", state.adapterW));
   return parts.join(" · ");
 }
 
@@ -128,7 +128,7 @@ function BatteryCard({ state }: { state: BatteryCardState }) {
             {state.chargePercent === null ? "—" : `${state.chargePercent}%`}
           </Text>
           <HStack spacing={2}>
-            <Text font="caption2" foregroundStyle="secondaryLabel">已监测</Text>
+            <Text font="caption2" foregroundStyle="secondaryLabel">{tr("已监测")}</Text>
             <TimerIntervalLabel
               from={new Date(state.startedAt)}
               to={new Date(state.startedAt + TIMER_SPAN_MS)}

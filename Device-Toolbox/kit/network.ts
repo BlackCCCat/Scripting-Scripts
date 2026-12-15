@@ -1,3 +1,4 @@
+import { tr } from "../core/i18n";
 // 仅展示系统当前网络。是否需要配对、如何连接由 Loopback 判断。
 export type LinkKind = "wifi" | "cellular" | "wired" | "offline" | "unknown";
 
@@ -14,10 +15,10 @@ export function classifyLink(state: Device.NetworkState | null | undefined): Lin
 
 export const LINK_LABEL: Record<LinkKind, string> = {
   wifi: "Wi‑Fi",
-  cellular: "蜂窝数据",
-  wired: "有线",
-  offline: "没有网络",
-  unknown: "未知",
+  get cellular() { return tr("蜂窝数据") },
+  get wired() { return tr("有线") },
+  get offline() { return tr("没有网络") },
+  get unknown() { return tr("未知") },
 };
 
 /**

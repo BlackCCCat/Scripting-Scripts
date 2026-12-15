@@ -1,3 +1,4 @@
+import { tr } from "../core/i18n";
 // IORegistry：设备的硬件树。
 //
 // `diagnostics_relay` 的 `IORegistry` 请求按**类名**（EntryClass）或**节点名**（EntryName）
@@ -39,28 +40,28 @@ export interface RegistryGroup {
  */
 export const IO_PRESETS: RegistryGroup[] = [
   {
-    title: "真机验过有的",
+    get title() { return tr("真机验过有的") },
     entries: [
-      { label: "平台根节点", entryClass: "IOPlatformExpertDevice" },
-      { label: "平台设备", entryClass: "IOPlatformDevice" },
-      { label: "ARM 设备", entryClass: "AppleARMIODevice" },
+      { get label() { return tr("平台根节点") }, entryClass: "IOPlatformExpertDevice" },
+      { get label() { return tr("平台设备") }, entryClass: "IOPlatformDevice" },
+      { get label() { return tr("ARM 设备") }, entryClass: "AppleARMIODevice" },
       { label: "GPU", entryClass: "AGXAccelerator" },
-      { label: "显示控制器", entryClass: "IOMobileFramebuffer" },
-      { label: "显示面板", entryClass: "AppleCLCD2" },
-      { label: "背光", entryClass: "AppleARMBacklight" },
-      { label: "多点触控", entryClass: "AppleMultitouchDevice" },
-      { label: "按键", entryClass: "AppleM68Buttons" },
-      { label: "电池", entryClass: "IOPMPowerSource" },
-      { label: "充电器", entryClass: "AppleSMCCharger" },
+      { get label() { return tr("显示控制器") }, entryClass: "IOMobileFramebuffer" },
+      { get label() { return tr("显示面板") }, entryClass: "AppleCLCD2" },
+      { get label() { return tr("背光") }, entryClass: "AppleARMBacklight" },
+      { get label() { return tr("多点触控") }, entryClass: "AppleMultitouchDevice" },
+      { get label() { return tr("按键") }, entryClass: "AppleM68Buttons" },
+      { get label() { return tr("电池") }, entryClass: "IOPMPowerSource" },
+      { get label() { return tr("充电器") }, entryClass: "AppleSMCCharger" },
       { label: "SMC", entryClass: "AppleSMCInterface" },
       { label: "NFC", entryClass: "AppleStockholmControl" },
-      { label: "网络接口", entryClass: "IONetworkInterface" },
-      { label: "块设备", entryClass: "IOBlockStorageDevice" },
-      { label: "存储驱动", entryClass: "IOBlockStorageDriver" },
-      { label: "媒体设备", entryClass: "IOMedia" },
-      { label: "协处理器", entryClass: "AppleA7IOPNub" },
-      { label: "安全隔区协处理器", entryClass: "AppleSEPManager" },
-      { label: "资源", entryClass: "IOResources" },
+      { get label() { return tr("网络接口") }, entryClass: "IONetworkInterface" },
+      { get label() { return tr("块设备") }, entryClass: "IOBlockStorageDevice" },
+      { get label() { return tr("存储驱动") }, entryClass: "IOBlockStorageDriver" },
+      { get label() { return tr("媒体设备") }, entryClass: "IOMedia" },
+      { get label() { return tr("协处理器") }, entryClass: "AppleA7IOPNub" },
+      { get label() { return tr("安全隔区协处理器") }, entryClass: "AppleSEPManager" },
+      { get label() { return tr("资源") }, entryClass: "IOResources" },
     ],
   },
   {
@@ -69,14 +70,14 @@ export const IO_PRESETS: RegistryGroup[] = [
       线索是命中节点的 `IONameMatched`：那里是 `gpu,t8150`、`nfc,primary,gpio`
       这种小写短名，和类名是两套叫法。两条路都试过再下结论。
     */
-    title: "按节点名找到的",
+    get title() { return tr("按节点名找到的") },
     entries: [
-      { label: "摄像头 ISP", entryName: "isp" },
-      { label: "蓝牙", entryName: "bluetooth" },
-      { label: "音频协处理器", entryName: "aop" },
+      { get label() { return tr("摄像头 ISP") }, entryName: "isp" },
+      { get label() { return tr("蓝牙") }, entryName: "bluetooth" },
+      { get label() { return tr("音频协处理器") }, entryName: "aop" },
       { label: "Wi-Fi", entryName: "wifi" },
-      { label: "麦克风", entryName: "mic" },
-      { label: "马达", entryName: "haptic" },
+      { get label() { return tr("麦克风") }, entryName: "mic" },
+      { get label() { return tr("马达") }, entryName: "haptic" },
     ],
   },
 ];
@@ -225,13 +226,13 @@ export async function readNodes(
 
 export function resultsText(results: RegistryResult[]): string {
   const found = results.filter((item) => item.rows.length > 0);
-  const lines = [`硬件树，查了 ${results.length} 个节点，${found.length} 个有内容`, ""];
+  const lines = [tr("硬件树，查了 {0} 个节点，{1} 个有内容", results.length, found.length), ""];
   for (const item of found) {
-    lines.push(`▸ ${item.query.label}（${queryText(item.query)}）${item.rows.length} 项`);
+    lines.push(tr("▸ {0}（{1}）{2} 项", item.query.label, queryText(item.query), item.rows.length));
     for (const [key, value] of item.rows) lines.push(`    ${key} = ${value}`);
     lines.push("");
   }
   const missing = results.filter((item) => item.missing).map((item) => item.query.label);
-  if (missing.length > 0) lines.push(`没有这些节点：${missing.join("、")}`);
+  if (missing.length > 0) lines.push(tr("没有这些节点：{0}", missing.join("、")));
   return lines.join("\n");
 }

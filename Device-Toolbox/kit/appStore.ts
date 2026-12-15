@@ -1,3 +1,4 @@
+import { tr } from "../core/i18n";
 // App Store 链接：按 bundle ID 查苹果的公开接口（itunes.apple.com/lookup），拿下载页链接和分类。
 //
 // 实测（2026-10-18）：
@@ -24,32 +25,32 @@ const LOOKUP_TIMEOUT_MS = 15000;
 
 /** App Store 的固定分类。没在表里的原样用英文。 */
 const GENRE_NAMES: Record<string, string> = {
-  Books: "图书",
-  Business: "商务",
-  "Developer Tools": "开发者工具",
-  Education: "教育",
-  Entertainment: "娱乐",
-  Finance: "财务",
-  "Food & Drink": "美食佳饮",
-  Games: "游戏",
-  "Graphics & Design": "图形和设计",
-  "Health & Fitness": "健康健美",
-  Kids: "儿童",
-  Lifestyle: "生活",
-  "Magazines & Newspapers": "报刊杂志",
-  Medical: "医疗",
-  Music: "音乐",
-  Navigation: "导航",
-  News: "新闻",
-  "Photo & Video": "摄影与录像",
-  Productivity: "效率",
-  Reference: "参考资料",
-  Shopping: "购物",
-  "Social Networking": "社交",
-  Sports: "体育",
-  Travel: "旅游",
-  Utilities: "工具",
-  Weather: "天气",
+  get Books() { return tr("图书") },
+  get Business() { return tr("商务") },
+  get "Developer Tools"() { return tr("开发者工具") },
+  get Education() { return tr("教育") },
+  get Entertainment() { return tr("娱乐") },
+  get Finance() { return tr("财务") },
+  get "Food & Drink"() { return tr("美食佳饮") },
+  get Games() { return tr("游戏") },
+  get "Graphics & Design"() { return tr("图形和设计") },
+  get "Health & Fitness"() { return tr("健康健美") },
+  get Kids() { return tr("儿童") },
+  get Lifestyle() { return tr("生活") },
+  get "Magazines & Newspapers"() { return tr("报刊杂志") },
+  get Medical() { return tr("医疗") },
+  get Music() { return tr("音乐") },
+  get Navigation() { return tr("导航") },
+  get News() { return tr("新闻") },
+  get "Photo & Video"() { return tr("摄影与录像") },
+  get Productivity() { return tr("效率") },
+  get Reference() { return tr("参考资料") },
+  get Shopping() { return tr("购物") },
+  get "Social Networking"() { return tr("社交") },
+  get Sports() { return tr("体育") },
+  get Travel() { return tr("旅游") },
+  get Utilities() { return tr("工具") },
+  get Weather() { return tr("天气") },
 };
 
 export function genreName(english: string): string {
@@ -94,7 +95,7 @@ export type JsonFetcher = (url: string) => Promise<unknown>;
 
 const defaultFetcher: JsonFetcher = async (url) => {
   const response = await fetch(url, { signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS) });
-  if (!response.ok) throw new Error(`App Store 查询失败（HTTP ${response.status}）`);
+  if (!response.ok) throw new Error(tr("App Store 查询失败（HTTP {0}）", response.status));
   return response.json();
 };
 
@@ -160,7 +161,7 @@ export async function findStoreLinks(
 export function shareText(entries: { name: string; link: StoreLink }[]): string {
   const groups = new Map<string, string[]>();
   for (const { name, link } of entries) {
-    const genre = link.genre || "其他";
+    const genre = link.genre || tr("其他");
     groups.set(genre, [...(groups.get(genre) ?? []), `${name}  ${link.url}`]);
   }
   return [...groups].map(([genre, lines]) => `【${genre}】\n${lines.join("\n")}`).join("\n\n");

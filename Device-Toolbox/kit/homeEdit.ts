@@ -1,3 +1,4 @@
+import { tr } from "../core/i18n";
 // 主屏布局的编辑：只在设备返回的原始布局上做最小的挪动，然后整份写回。
 //
 // 为什么不从解析后的 HomeItem 重新拼一份：那样会丢掉设备塞在每个条目里、
@@ -67,7 +68,7 @@ export function clonePlist(value: PlistValue): PlistValue {
 
 function asLayout(raw: PlistValue): PlistValue[][] {
   if (!Array.isArray(raw) || raw.length === 0 || !raw.every(Array.isArray)) {
-    throw new Error("布局格式不认识，为安全起见不做修改");
+    throw new Error(tr("布局格式不认识，为安全起见不做修改"));
   }
   return raw as PlistValue[][];
 }
@@ -86,7 +87,7 @@ export function itemKey(value: PlistValue): string {
 export function moveInDock(raw: PlistValue, from: number, to: number): PlistValue {
   const layout = asLayout(clonePlist(raw));
   const dock = layout[0];
-  if (from < 0 || from >= dock.length || to < 0 || to >= dock.length) throw new Error("Dock 位置越界");
+  if (from < 0 || from >= dock.length || to < 0 || to >= dock.length) throw new Error(tr("Dock 位置越界"));
   const [item] = dock.splice(from, 1);
   dock.splice(to, 0, item);
   return layout;
@@ -101,8 +102,8 @@ export function dockToPage(raw: PlistValue, dockIndex: number, pageIndex: number
   const layout = asLayout(clonePlist(raw));
   const dock = layout[0];
   const page = layout[pageIndex + 1];
-  if (dockIndex < 0 || dockIndex >= dock.length) throw new Error("Dock 位置越界");
-  if (!page) throw new Error("没有这一页");
+  if (dockIndex < 0 || dockIndex >= dock.length) throw new Error(tr("Dock 位置越界"));
+  if (!page) throw new Error(tr("没有这一页"));
   const [item] = dock.splice(dockIndex, 1);
   page.push(item);
   return layout;

@@ -1,3 +1,4 @@
+import { tr } from "../core/i18n";
 // 全脚本共用的那一个设备会话。
 //
 // 放在模块级、不放进组件 state：各个页面都要借它，而页面里的回调拿到的常常是
@@ -19,6 +20,11 @@ class DeviceHub {
   private generation = 0;
   private opening: Promise<DeviceSession> | null = null;
   private readonly listeners = new Set<ConnectionListener>();
+
+  /** 首页摘要只能借用已连接的会话，不能触发配对或重连。 */
+  get current(): DeviceSession | null {
+    return this.session;
+  }
 
   /** 当前已连上（不保证隧道此刻还活着，取用时会再确认）。 */
   get connected(): boolean {
@@ -52,17 +58,17 @@ class DeviceHub {
     const current = this.session;
     if (current) {
       const alive = await current.isAlive();
-      if (generation !== this.generation) throw new Error("连接已取消");
+      if (generation !== this.generation) throw new Error(tr("连接已取消"));
       if (alive) return current;
       this.setSession(null);
       await current.close();
-      if (generation !== this.generation) throw new Error("连接已取消");
+      if (generation !== this.generation) throw new Error(tr("连接已取消"));
     }
     const session = await DeviceSession.open(log);
     // 等待 Loopback 的过程中可能已经断开，不能让迟到的结果替换新会话。
     if (generation !== this.generation) {
       await session.close();
-      throw new Error("连接已取消");
+      throw new Error(tr("连接已取消"));
     }
     this.setSession(session);
     return session;

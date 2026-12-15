@@ -1,3 +1,4 @@
+import { tr } from "../core/i18n";
 // 主屏布局的本地备份：每次写回设备之前自动存一份，「恢复」从这里取。
 //
 // 存在本脚本的文档目录里（FileManager.documentsDirectory/主屏备份/），只留最近 20 份。
@@ -48,7 +49,7 @@ export async function saveBackup(raw: PlistValue, reason: string): Promise<strin
 export async function loadBackup(path: string): Promise<PlistValue> {
   const raw = decodePlist(await FileManager.readAsBytes(path));
   if (!Array.isArray(raw) || raw.length === 0 || !raw.every(Array.isArray)) {
-    throw new Error("这个文件不是主屏布局备份");
+    throw new Error(tr("这个文件不是主屏布局备份"));
   }
   return raw;
 }

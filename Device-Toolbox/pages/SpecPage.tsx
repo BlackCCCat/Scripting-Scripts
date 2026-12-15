@@ -1,3 +1,5 @@
+import { pageSurface } from "./appearance";
+import { tr } from "../core/i18n";
 // 硬件规格：把硬件树里编码过的数字解成人话，排成一页。
 //
 // 和「全部属性」的区别：那边是原样列 lockdown 的回包，这边是**跨节点聚合 + 解码**——
@@ -48,16 +50,16 @@ export function SpecPage() {
   const [note, setNote] = useState("");
 
   async function load() {
-    setBusy("连接设备…");
+    setBusy(tr("连接设备…"));
     setNote("");
     try {
       const session = await deviceHub.get();
-      setBusy("读设备属性…");
+      setBusy(tr("读设备属性…"));
       const lockdown = await readDeviceValues(session);
-      const nodes = await readNodes(session, NODES, (label) => setBusy(`读 ${label}…`));
+      const nodes = await readNodes(session, NODES, (label) => setBusy(tr("读 {0}…", label)));
       setSections(buildSpec({ ...nodes, lockdown }));
     } catch (error) {
-      setNote(`读不到：${describeError(error)}`);
+      setNote(tr("读不到：{0}", describeError(error)));
     } finally {
       setBusy("");
     }
@@ -70,13 +72,13 @@ export function SpecPage() {
   const total = (sections ?? []).reduce((sum, part) => sum + part.items.length, 0);
 
   return (
-    <List navigationTitle="硬件规格" navigationBarTitleDisplayMode="inline" listStyle="insetGroup" refreshable={load}>
+    <List {...pageSurface()} navigationTitle={tr("硬件规格")} navigationBarTitleDisplayMode="inline" listStyle="insetGroup" refreshable={load}>
       <Section
         footer={
           <Text foregroundStyle={note ? "systemRed" : "tertiaryLabel"}>
             {note ||
-              "从硬件树里挑出来解码的。刷新率按设备自己的时基换算，亮度是 16.16 定点数。" +
-                "查不到的字段不显示——这台设备没有就是没有，不编默认值。"}
+              tr("从硬件树里挑出来解码的。刷新率按设备自己的时基换算，亮度是 16.16 定点数。") +
+                tr("查不到的字段不显示——这台设备没有就是没有，不编默认值。")}
           </Text>
         }
       >
@@ -87,22 +89,22 @@ export function SpecPage() {
           </HStack>
         ) : sections ? (
           <HStack>
-            <Text>读到</Text>
+            <Text>{tr("读到")}</Text>
             <Spacer />
-            <Text foregroundStyle="secondaryLabel">{`${total} 项`}</Text>
+            <Text foregroundStyle="secondaryLabel">{tr("{0} 项", total)}</Text>
           </HStack>
         ) : null}
         {sections && total > 0 && !busy
           ? [
               <Button
                 key="export"
-                title="导出成 txt"
+                title={tr("导出成 txt")}
                 systemImage="square.and.arrow.up"
-                action={() => void exportText("硬件规格", specText(sections)).then(setNote)}
+                action={() => void exportText(tr("硬件规格"), specText(sections)).then(setNote)}
               />,
               <Button
                 key="copy"
-                title="复制"
+                title={tr("复制")}
                 systemImage="doc.on.doc"
                 action={() => copyWithFeedback(specText(sections))}
               />,
@@ -128,7 +130,7 @@ export function SpecPage() {
 
       {sections && total === 0 && !busy ? (
         <Section>
-          <Text foregroundStyle="tertiaryLabel">这台设备一项都没读到。硬件树那页能看到具体哪些节点查得到。</Text>
+          <Text foregroundStyle="tertiaryLabel">{tr("这台设备一项都没读到。硬件树那页能看到具体哪些节点查得到。")}</Text>
         </Section>
       ) : null}
     </List>

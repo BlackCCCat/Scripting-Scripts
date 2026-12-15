@@ -1,3 +1,4 @@
+import { tr } from "../core/i18n";
 // 应用列表长按菜单里放哪几项、什么顺序，由用户自己定。
 //
 // 原先这个菜单是写死的三项。每个人常用的不一样——有人天天复制 bundle ID，
@@ -37,16 +38,16 @@ export interface RowAction {
  * 也避开 `signature` 这类特别宽的符号。
  */
 export const ROW_ACTIONS: RowAction[] = [
-  { id: "copy-bundle", label: "复制 Bundle ID", systemImage: "doc.on.doc", hint: "com.example.app" },
-  { id: "copy-name", label: "复制名称", systemImage: "tag", hint: "列表里显示的那个名字" },
-  { id: "copy-version", label: "复制版本", systemImage: "number", hint: "版本号，和 build 不同时带括号" },
-  { id: "copy-signer", label: "复制证书名", systemImage: "checkmark.seal", hint: "SignerIdentity" },
-  { id: "copy-team", label: "复制 Team ID", systemImage: "person.2", hint: "十位的开发者团队标识" },
-  { id: "copy-appid", label: "复制 App ID", systemImage: "key", hint: "TEAMID.com.example.app" },
-  { id: "copy-line", label: "复制一整行", systemImage: "list.bullet.rectangle", hint: "名称 · Bundle ID · 版本 · 来源 · 占用" },
-  { id: "store-open", label: "在 App Store 打开", systemImage: "arrow.up.forward.app", hint: "按 bundle ID 查到链接后跳转" },
-  { id: "store-share", label: "分享 App Store 链接", systemImage: "square.and.arrow.up", hint: "查到链接后调系统分享面板" },
-  { id: "uninstall", label: "卸载", systemImage: "trash", hint: "弹窗确认后卸载，左滑也能卸", destructive: true },
+  { id: "copy-bundle", get label() { return tr("复制 Bundle ID") }, systemImage: "doc.on.doc", hint: "com.example.app" },
+  { id: "copy-name", get label() { return tr("复制名称") }, systemImage: "tag", get hint() { return tr("列表里显示的那个名字") } },
+  { id: "copy-version", get label() { return tr("复制版本") }, systemImage: "number", get hint() { return tr("版本号，和 build 不同时带括号") } },
+  { id: "copy-signer", get label() { return tr("复制证书名") }, systemImage: "checkmark.seal", hint: "SignerIdentity" },
+  { id: "copy-team", get label() { return tr("复制 Team ID") }, systemImage: "person.2", get hint() { return tr("十位的开发者团队标识") } },
+  { id: "copy-appid", get label() { return tr("复制 App ID") }, systemImage: "key", hint: "TEAMID.com.example.app" },
+  { id: "copy-line", get label() { return tr("复制一整行") }, systemImage: "list.bullet.rectangle", get hint() { return tr("名称 · Bundle ID · 版本 · 来源 · 占用") } },
+  { id: "store-open", get label() { return tr("在 App Store 打开") }, systemImage: "arrow.up.forward.app", get hint() { return tr("按 bundle ID 查到链接后跳转") } },
+  { id: "store-share", get label() { return tr("分享 App Store 链接") }, systemImage: "square.and.arrow.up", get hint() { return tr("查到链接后调系统分享面板") } },
+  { id: "uninstall", get label() { return tr("卸载") }, systemImage: "trash", get hint() { return tr("弹窗确认后卸载，左滑也能卸") }, destructive: true },
 ];
 
 /** 没配置过时的默认，就是改成可配之前写死的那三项。 */

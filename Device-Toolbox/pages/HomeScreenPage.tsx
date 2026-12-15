@@ -1,3 +1,5 @@
+import { pageSurface, toolbarIcon } from "./appearance";
+import { tr } from "../core/i18n";
 // 主屏布局：Dock 和每一页上有什么，可以备份成 plist、导出成图、复制成清单。
 //
 // 只读不写——设备的 setIconState 能把布局写回去，但格式不对时整个主屏会乱，
@@ -38,18 +40,18 @@ import { withKeepAlive } from "../utils/keepalive";
 import { copyWithFeedback, TaskStateSection, useDeviceTask } from "./common";
 import { DockEditPage } from "./DockEditPage";
 import { OrganizePage } from "./OrganizePage";
-import { BACKUP_SCOPE, ItemIcon, KIND_LABEL, toImage, toThumbnail, type IconMap } from "./homeShared";
+import { backupScope, ItemIcon, KIND_LABEL, toImage, toThumbnail, type IconMap } from "./homeShared";
 
 /** 折叠时显示在标题右边的概要：「12 个 App · 2 个文件夹 · 1 个小组件」。 */
 function pageSummary(items: HomeItem[]): string {
-  if (items.length === 0) return "空白页";
+  if (items.length === 0) return tr("空白页");
   const apps = items.filter((item) => item.kind === "app").length;
   const folders = items.filter((item) => item.kind === "folder").length;
   const widgets = items.filter((item) => item.kind === "widget").length;
   return [
-    apps ? `${apps} 个 App` : "",
-    folders ? `${folders} 个文件夹` : "",
-    widgets ? `${widgets} 个小组件` : "",
+    apps ? tr("{0} 个 App", apps) : "",
+    folders ? tr("{0} 个文件夹", folders) : "",
+    widgets ? tr("{0} 个小组件", widgets) : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -85,7 +87,7 @@ function PageGroup({
         isExpanded={expanded}
         onChanged={onToggle}
       >
-        {items.length === 0 ? <Text foregroundStyle="tertiaryLabel">空白页</Text> : null}
+        {items.length === 0 ? <Text foregroundStyle="tertiaryLabel">{tr("空白页")}</Text> : null}
         {items.map((item, index) => (
           <ItemRow key={`${title}-${index}`} item={item} icons={icons} />
         ))}
@@ -106,7 +108,7 @@ function layoutText(layout: HomeLayout): string {
       const tag = KIND_LABEL[item.kind] ? `［${KIND_LABEL[item.kind]}］` : "";
       lines.push(`${indent}${tag}${item.name}`);
       item.pages?.forEach((page, index) => {
-        if ((item.pages?.length ?? 0) > 1) lines.push(`${indent}  · 第 ${index + 1} 页`);
+        if ((item.pages?.length ?? 0) > 1) lines.push(tr("{0}  · 第 {1} 页", indent, index + 1));
         write(page, `${indent}    `);
       });
     }
@@ -114,7 +116,7 @@ function layoutText(layout: HomeLayout): string {
   lines.push("【Dock】");
   write(layout.dock, "  ");
   layout.pages.forEach((page, index) => {
-    lines.push("", `【第 ${index + 1} 页】`);
+    lines.push("", tr("【第 {0} 页】", index + 1));
     write(page, "  ");
   });
   return lines.join("\n");
@@ -129,7 +131,7 @@ function ItemRow({ item, icons }: { item: HomeItem; icons: IconMap }) {
             <ItemIcon item={item} icons={icons} size={30} />
             <Text>{item.name}</Text>
             <Spacer />
-            <Text font="caption" foregroundStyle="tertiaryLabel">{`${countApps([item])} 个 App`}</Text>
+            <Text font="caption" foregroundStyle="tertiaryLabel">{tr("{0} 个 App", countApps([item]))}</Text>
           </HStack>
         }
       >
@@ -218,12 +220,12 @@ function WallpaperCell({
         />
       ) : (
         <Text foregroundStyle="tertiaryLabel" frame={{ width: 140, height: 60 }}>
-          {`${label}壁纸取不到`}
+          {tr("{0}壁纸取不到", label)}
         </Text>
       )}
       {/* 两个格子在同一行，不设 borderless 的话点一下整行，两个导出都会触发。 */}
       {data ? (
-        <Button title={`导出${label}壁纸`} buttonStyle="borderless" action={() => onExport(label, data)} />
+        <Button title={tr("导出{0}壁纸", label)} buttonStyle="borderless" action={() => onExport(label, data)} />
       ) : null}
     </VStack>
   );
@@ -273,12 +275,12 @@ export function HomeScreenPage() {
           withKeepAlive("home-icons", async () => readIcons(await deviceHub.get(), missing, onProgress, onBatch)),
         {
           onCached: addImages,
-          onProgress: (done, total) => setIconProgress(`载入图标 ${done}/${total}`),
+          onProgress: (done, total) => setIconProgress(tr("载入图标 {0}/{1}", done, total)),
           onFetched: addImages,
         },
       );
     } catch (error) {
-      setMessage(`图标没取全：${describeError(error)}`);
+      setMessage(tr("图标没取全：{0}", describeError(error)));
     } finally {
       setIconProgress("");
       iconsBusy.current = false;
@@ -295,16 +297,16 @@ export function HomeScreenPage() {
 
   async function exportFile(name: string, content: Data | Uint8Array) {
     const data = content instanceof Uint8Array ? Data.fromUint8Array(content) : content;
-    if (!data) throw new Error("无法构造导出数据");
+    if (!data) throw new Error(tr("无法构造导出数据"));
     const saved = await DocumentPicker.exportFiles({ files: [{ data, name }] });
-    setMessage(saved.length > 0 ? `✓ 已导出 ${name}` : "已取消导出");
+    setMessage(saved.length > 0 ? tr("✓ 已导出 {0}", name) : tr("已取消导出"));
   }
 
   async function run(label: string, action: () => Promise<void>) {
     try {
       await action();
     } catch (error) {
-      setMessage(`${label}失败：${describeError(error)}`);
+      setMessage(tr("{0}失败：{1}", label, describeError(error)));
     }
   }
 
@@ -314,14 +316,14 @@ export function HomeScreenPage() {
       <VStack alignment="leading" spacing={24} padding={20} frame={{ width: 360 }} background="systemBackground">
         <PageImage title="Dock" items={layout.dock} icons={icons} />
         {layout.pages.map((page, index) => (
-          <PageImage key={index} title={`第 ${index + 1} 页`} items={page} icons={icons} />
+          <PageImage key={index} title={tr("第 {0} 页", index + 1)} items={page} icons={icons} />
         ))}
       </VStack>
     );
     const png = await ImageRenderer.toPNGData(element, { opaque: true, scale: 3 });
     const bytes = png.toUint8Array();
-    if (!bytes) throw new Error("渲染结果为空");
-    await exportFile(`主屏布局-${fileStamp()}.png`, bytes);
+    if (!bytes) throw new Error(tr("渲染结果为空"));
+    await exportFile(tr("主屏布局-{0}.png", fileStamp()), bytes);
   }
 
   const totalApps = layout ? countApps(layout.dock) + layout.pages.reduce((sum, page) => sum + countApps(page), 0) : 0;
@@ -329,7 +331,7 @@ export function HomeScreenPage() {
     if (wallpaperBusy.current) return;
     wallpaperBusy.current = true;
     setWallpaperLoading(true);
-    await run("载入壁纸", async () => {
+    await run(tr("载入壁纸"), async () => {
       const { home, lock } = await readWallpapers(await deviceHub.get());
       setWallpapers({ home: toWallpaper(home), lock: toWallpaper(lock) });
     });
@@ -338,29 +340,29 @@ export function HomeScreenPage() {
   }
 
   const exportWallpaper = (label: string, data: Data) =>
-    void run("导出壁纸", () => exportFile(`${label}壁纸-${fileStamp()}.png`, data));
+    void run(tr("导出壁纸"), () => exportFile(tr("{0}壁纸-{1}.png", label, fileStamp()), data));
 
   return (
-    <List
-      navigationTitle="主屏布局"
+    <List {...pageSurface()}
+      navigationTitle={tr("主屏布局")}
       navigationBarTitleDisplayMode="inline"
       listStyle="insetGroup"
       refreshable={task.reload}
       toolbar={{
         topBarTrailing: layout ? (
-          <Menu title="导出" systemImage="square.and.arrow.up">
+          <Menu {...toolbarIcon(tr("导出"), "square.and.arrow.up")}>
             <Button
-              title="备份布局（plist）"
+              title={tr("备份布局（plist）")}
               systemImage="doc.badge.arrow.up"
-              action={() => void run("备份", () => exportFile(`主屏布局-${fileStamp()}.plist`, encodeXmlPlist(layout.raw)))}
+              action={() => void run(tr("备份"), () => exportFile(tr("主屏布局-{0}.plist", fileStamp()), encodeXmlPlist(layout.raw)))}
             />
-            <Button title="导出成图" systemImage="photo" action={() => void run("导出图片", exportImage)} />
+            <Button title={tr("导出成图")} systemImage="photo" action={() => void run(tr("导出图片"), exportImage)} />
             <Button
-              title="复制清单"
+              title={tr("复制清单")}
               systemImage="list.bullet"
               action={() => {
                 copyWithFeedback(layoutText(layout));
-                setMessage("✓ 清单已复制");
+                setMessage(tr("✓ 清单已复制"));
               }}
             />
           </Menu>
@@ -373,27 +375,27 @@ export function HomeScreenPage() {
         <Section
           footer={
             <Text foregroundStyle="tertiaryLabel">
-              {message || iconProgress || `右上角可以备份成 plist、导出成图或复制成文字清单。备份只保存在你选的位置。${BACKUP_SCOPE}`}
+              {message || iconProgress || tr("右上角可以备份成 plist、导出成图或复制成文字清单。备份只保存在你选的位置。{0}", backupScope())}
             </Text>
           }
         >
           <HStack>
-            <Text>概览</Text>
+            <Text>{tr("概览")}</Text>
             <Spacer />
-            <Text foregroundStyle="secondaryLabel">{`${layout.pages.length} 页 · ${totalApps} 个 App`}</Text>
+            <Text foregroundStyle="secondaryLabel">{tr("{0} 页 · {1} 个 App", layout.pages.length, totalApps)}</Text>
           </HStack>
           <NavigationLink destination={<OrganizePage icons={icons} />}>
-            <Text>AI 整理（分文件夹、按名称或颜色排序）</Text>
+            <Text>{tr("AI 整理（分文件夹、按名称或颜色排序）")}</Text>
           </NavigationLink>
           <NavigationLink destination={<DockEditPage icons={icons} />}>
-            <Text>编辑 Dock / 从备份恢复</Text>
+            <Text>{tr("编辑 Dock / 从备份恢复")}</Text>
           </NavigationLink>
           {(() => {
             const all = ["dock", ...layout.pages.map((_, index) => `page-${index}`)];
             const allOpen = all.every((id) => openGroups.includes(id));
             return (
               <Button
-                title={allOpen ? "全部收起" : "全部展开"}
+                title={allOpen ? tr("全部收起") : tr("全部展开")}
                 systemImage={allOpen ? "rectangle.compress.vertical" : "rectangle.expand.vertical"}
                 action={() => setOpenGroups(allOpen ? [] : all)}
               />
@@ -415,7 +417,7 @@ export function HomeScreenPage() {
       {layout?.pages.map((page, pageIndex) => (
         <PageGroup
           key={`page-${pageIndex}`}
-          title={`第 ${pageIndex + 1} 页`}
+          title={tr("第 {0} 页", pageIndex + 1)}
           items={page}
           icons={icons}
           expanded={isOpen(`page-${pageIndex}`)}
@@ -424,20 +426,20 @@ export function HomeScreenPage() {
       ))}
 
       {layout ? (
-        <Section header={<Text>壁纸</Text>}>
+        <Section header={<Text>{tr("壁纸")}</Text>}>
           {wallpapers === null ? (
             wallpaperLoading ? (
               <HStack spacing={10}>
                 <ProgressView />
-                <Text foregroundStyle="secondaryLabel">载入壁纸…</Text>
+                <Text foregroundStyle="secondaryLabel">{tr("载入壁纸…")}</Text>
               </HStack>
             ) : (
-              <Button title="载入壁纸预览" action={() => void loadWallpapers()} />
+              <Button title={tr("载入壁纸预览")} action={() => void loadWallpapers()} />
             )
           ) : (
             <HStack spacing={12} alignment="top">
-              <WallpaperCell label="主屏" wallpaper={wallpapers.home} onExport={exportWallpaper} />
-              <WallpaperCell label="锁屏" wallpaper={wallpapers.lock} onExport={exportWallpaper} />
+              <WallpaperCell label={tr("主屏")} wallpaper={wallpapers.home} onExport={exportWallpaper} />
+              <WallpaperCell label={tr("锁屏")} wallpaper={wallpapers.lock} onExport={exportWallpaper} />
             </HStack>
           )}
         </Section>

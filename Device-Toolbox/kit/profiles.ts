@@ -1,3 +1,4 @@
+import { tr } from "../core/i18n";
 // 描述文件（Provisioning Profile）：列出、算到期、对上用它的 App、删除。
 //
 // 请求格式照 idevice（misagent.rs）：
@@ -22,9 +23,9 @@ export const MISAGENT_SERVICE = "com.apple.misagent.shim.remote";
 export type ProfileKind = "development" | "adHoc" | "enterprise" | "appStore";
 
 export const PROFILE_KIND_LABEL: Record<ProfileKind, string> = {
-  development: "开发",
+  get development() { return tr("开发") },
   adHoc: "Ad Hoc",
-  enterprise: "企业",
+  get enterprise() { return tr("企业") },
   appStore: "App Store",
 };
 
@@ -114,7 +115,7 @@ export function parseProfile(dict: PlistDict): ProfileEntry {
           : "appStore";
   return {
     uuid: text(dict.UUID),
-    name: text(dict.Name) || "（未命名）",
+    name: text(dict.Name) || tr("（未命名）"),
     appIdName: text(dict.AppIDName),
     teamName: text(dict.TeamName),
     teamId: text(teams[0]),
@@ -155,14 +156,14 @@ export interface ExpiryState {
 
 export function expiryState(expires: string | null, now = simulatedNow()): ExpiryState {
   const at = expires ? Date.parse(expires) : NaN;
-  if (Number.isNaN(at)) return { level: "unknown", text: "到期时间未知", msLeft: null };
+  if (Number.isNaN(at)) return { level: "unknown", text: tr("到期时间未知"), msLeft: null };
   const msLeft = at - now;
   if (msLeft <= 0) {
     const days = Math.floor(-msLeft / DAY);
-    return { level: "expired", text: days === 0 ? "今天已过期" : `已过期 ${days} 天`, msLeft };
+    return { level: "expired", text: days === 0 ? tr("今天已过期") : tr("已过期 {0} 天", days), msLeft };
   }
   const days = Math.floor(msLeft / DAY);
-  const label = days === 0 ? `${Math.max(1, Math.floor(msLeft / 3600000))} 小时后到期` : `还剩 ${days} 天`;
+  const label = days === 0 ? tr("{0} 小时后到期", Math.max(1, Math.floor(msLeft / 3600000))) : tr("还剩 {0} 天", days);
   return { level: days < SOON_DAYS ? "soon" : "ok", text: label, msLeft };
 }
 
@@ -195,7 +196,7 @@ export async function readProfiles(session: DeviceSession): Promise<ProfileEntry
     client.request({ MessageType: "CopyAll", ProfileType: "Provisioning" }, 30000),
   );
   const payload = response.Payload;
-  if (!Array.isArray(payload)) throw new Error("设备没有返回描述文件列表");
+  if (!Array.isArray(payload)) throw new Error(tr("设备没有返回描述文件列表"));
   const profiles: ProfileEntry[] = [];
   for (const blob of payload) {
     const dict = blob instanceof Uint8Array ? extractProfilePlist(blob) : null;
@@ -210,5 +211,5 @@ export async function removeProfile(session: DeviceSession, uuid: string): Promi
   const response = await session.withService(MISAGENT_SERVICE, (client) =>
     client.request({ MessageType: "Remove", ProfileID: uuid, ProfileType: "Provisioning" }),
   );
-  if (asNumber(response.Status) !== 0) throw new Error(`设备没有删掉（Status ${formatValue(response.Status)}）`);
+  if (asNumber(response.Status) !== 0) throw new Error(tr("设备没有删掉（Status {0}）", formatValue(response.Status)));
 }

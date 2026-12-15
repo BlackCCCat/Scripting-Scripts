@@ -1,3 +1,4 @@
+import { tr } from "../core/i18n";
 // 签名诊断：把 App、描述文件、设备环境对起来，逐条给结论。
 //
 // 面向「这个自签的包为什么装不上 / 打不开」。数据都来自已有的几处：
@@ -99,18 +100,18 @@ export function extraEntitlements(subject: SignSubject, profile: ProfileEntry): 
 
 function udidCheck(profile: ProfileEntry, env: DeviceEnv): CheckItem {
   if (profile.deviceCount === null) {
-    return { level: "ok", title: "设备限制", detail: "这份描述文件不限设备（企业证书），不需要登记 UDID。" };
+    return { level: "ok", title: tr("设备限制"), detail: tr("这份描述文件不限设备（企业证书），不需要登记 UDID。") };
   }
   if (!env.udid) {
-    return { level: "unknown", title: "设备限制", detail: `描述文件限定 ${profile.deviceCount} 台设备，但没读到本机 UDID，没法比对。` };
+    return { level: "unknown", title: tr("设备限制"), detail: tr("描述文件限定 {0} 台设备，但没读到本机 UDID，没法比对。", profile.deviceCount) };
   }
   if (profile.devices.includes(env.udid)) {
-    return { level: "ok", title: "设备限制", detail: `本机 UDID 在列表里（共 ${profile.deviceCount} 台）。` };
+    return { level: "ok", title: tr("设备限制"), detail: tr("本机 UDID 在列表里（共 {0} 台）。", profile.deviceCount) };
   }
   return {
     level: "fail",
-    title: "设备限制",
-    detail: `本机 UDID 不在这份描述文件的 ${profile.deviceCount} 台设备里。这台装不上，要把 UDID 加进去重新签。`,
+    title: tr("设备限制"),
+    detail: tr("本机 UDID 不在这份描述文件的 {0} 台设备里。这台装不上，要把 UDID 加进去重新签。", profile.deviceCount),
   };
 }
 
@@ -124,36 +125,36 @@ export function diagnose(subject: SignSubject, profiles: ProfileEntry[], env: De
 
   items.push(
     subject.signer
-      ? { level: "ok", title: "签名证书", detail: subject.signer }
-      : { level: "unknown", title: "签名证书", detail: "设备没有返回证书名。" },
+      ? { level: "ok", title: tr("签名证书"), detail: subject.signer }
+      : { level: "unknown", title: tr("签名证书"), detail: tr("设备没有返回证书名。") },
   );
   items.push(
     subject.appIdentifier
-      ? { level: "ok", title: "App ID", detail: `${subject.appIdentifier}（Team ${subject.teamId || "未知"}）` }
-      : { level: "unknown", title: "App ID", detail: "entitlements 里没有 application-identifier。" },
+      ? { level: "ok", title: "App ID", detail: `${subject.appIdentifier}（Team ${subject.teamId || tr("未知")}）` }
+      : { level: "unknown", title: "App ID", detail: tr("entitlements 里没有 application-identifier。") },
   );
 
   const profile = pickProfile(subject, profiles, now);
   if (!profile) {
     items.push({
       level: "fail",
-      title: "描述文件",
+      title: tr("描述文件"),
       detail: subject.appIdentifier
-        ? `设备上没有和 ${subject.appIdentifier} 对得上的描述文件。App Store 和 TestFlight 的包本来就不需要；自签的包缺了它装不上。`
-        : "没法匹配描述文件：这个 App 没有 App ID。",
+        ? tr("设备上没有和 {0} 对得上的描述文件。App Store 和 TestFlight 的包本来就不需要；自签的包缺了它装不上。", subject.appIdentifier)
+        : tr("没法匹配描述文件：这个 App 没有 App ID。"),
     });
   } else {
     items.push({
       level: "ok",
-      title: "描述文件",
-      detail: `${profile.name}（${profile.appIdentifier}${profile.appIdentifier.endsWith("*") ? "，通配" : ""}）`,
+      title: tr("描述文件"),
+      detail: `${profile.name}（${profile.appIdentifier}${profile.appIdentifier.endsWith("*") ? tr("，通配") : ""}）`,
     });
 
     const expiry = expiryState(profile.expires, now);
     items.push({
       level: expiry.level === "expired" ? "fail" : expiry.level === "soon" ? "warn" : expiry.level === "unknown" ? "unknown" : "ok",
-      title: "描述文件有效期",
-      detail: expiry.level === "expired" ? `${expiry.text}，需要重新签名。` : expiry.text,
+      title: tr("描述文件有效期"),
+      detail: expiry.level === "expired" ? tr("{0}，需要重新签名。", expiry.text) : expiry.text,
     });
 
     items.push(udidCheck(profile, env));
@@ -165,16 +166,16 @@ export function diagnose(subject: SignSubject, profiles: ProfileEntry[], env: De
     */
     const cert = earliestCertificate(profile);
     if (!cert) {
-      items.push({ level: "unknown", title: "证书有效期", detail: "描述文件里没有读出证书。" });
+      items.push({ level: "unknown", title: tr("证书有效期"), detail: tr("描述文件里没有读出证书。") });
     } else {
       const certExpiry = expiryState(cert.notAfter, now);
-      const who = cert.subject || cert.organization || "未知证书";
+      const who = cert.subject || cert.organization || tr("未知证书");
       items.push({
         level: certExpiry.level === "expired" ? "fail" : certExpiry.level === "soon" ? "warn" : certExpiry.level === "unknown" ? "unknown" : "ok",
-        title: "证书有效期",
+        title: tr("证书有效期"),
         detail:
           certExpiry.level === "expired"
-            ? `${who}：${certExpiry.text}，要换证书重签。`
+            ? tr("{0}：{1}，要换证书重签。", who, certExpiry.text)
             : `${who}：${certExpiry.text}`,
       });
       // 证书比描述文件先过期时，光看描述文件会以为还能用
@@ -183,8 +184,8 @@ export function diagnose(subject: SignSubject, profiles: ProfileEntry[], env: De
       if (!Number.isNaN(certAt) && !Number.isNaN(profileAt) && certAt < profileAt && certExpiry.level !== "expired") {
         items.push({
           level: "warn",
-          title: "先到期的是证书",
-          detail: `证书比描述文件早到期，实际能用到 ${certExpiry.text.replace("还剩 ", "")}后。只看描述文件会算多。`,
+          title: tr("先到期的是证书"),
+          detail: tr("证书比描述文件早到期，实际能用到 {0}后。只看描述文件会算多。", certExpiry.text.replace(tr("还剩"), "")),
         });
       }
     }
@@ -192,58 +193,58 @@ export function diagnose(subject: SignSubject, profiles: ProfileEntry[], env: De
     const extra = extraEntitlements(subject, profile);
     items.push(
       extra.length === 0
-        ? { level: "ok", title: "权限范围", detail: "App 的 entitlements 都在描述文件允许范围内。" }
+        ? { level: "ok", title: tr("权限范围"), detail: tr("App 的 entitlements 都在描述文件允许范围内。") }
         : {
             level: "warn",
-            title: "权限范围",
-            detail: `App 用了描述文件里没有的权限：${extra.join("、")}。这类包常常装得上，但一打开就闪退。`,
+            title: tr("权限范围"),
+            detail: tr("App 用了描述文件里没有的权限：{0}。这类包常常装得上，但一打开就闪退。", extra.join("、")),
           },
     );
   }
 
   items.push({
     level: "ok",
-    title: "可调试",
-    detail: canDebug ? "带 get-task-allow，是开发签的包。" : "没有 get-task-allow，是分发签的包。",
+    title: tr("可调试"),
+    detail: canDebug ? tr("带 get-task-allow，是开发签的包。") : tr("没有 get-task-allow，是分发签的包。"),
   });
 
   // 开发者模式只影响开发签的包；分发签的包不需要开
   if (canDebug) {
     items.push(
       env.developerMode === true
-        ? { level: "ok", title: "开发者模式", detail: "已开启。" }
+        ? { level: "ok", title: tr("开发者模式"), detail: tr("已开启。") }
         : env.developerMode === false
-          ? { level: "fail", title: "开发者模式", detail: "没开。开发签的包需要它才能运行：设置 → 隐私与安全性 → 开发者模式。" }
-          : { level: "unknown", title: "开发者模式", detail: "查不到（老系统没有这个开关）。" },
+          ? { level: "fail", title: tr("开发者模式"), detail: tr("没开。开发签的包需要它才能运行：设置 → 隐私与安全性 → 开发者模式。") }
+          : { level: "unknown", title: tr("开发者模式"), detail: tr("查不到（老系统没有这个开关）。") },
     );
   }
 
   return items;
 }
 
-const LEVEL_TEXT: Record<CheckLevel, string> = { ok: "通过", warn: "注意", fail: "有问题", unknown: "查不到" };
+const LEVEL_TEXT: Record<CheckLevel, string> = { get ok() { return tr("通过") }, get warn() { return tr("注意") }, get fail() { return tr("有问题") }, get unknown() { return tr("查不到") } };
 
 /** 一句话结论：有 fail 说 fail，否则有 warn 说 warn。 */
 export function summarize(items: CheckItem[]): { level: CheckLevel; text: string } {
   const fail = items.filter((item) => item.level === "fail");
-  if (fail.length > 0) return { level: "fail", text: `${fail.length} 项有问题：${fail.map((item) => item.title).join("、")}` };
+  if (fail.length > 0) return { level: "fail", text: tr("{0} 项有问题：{1}", fail.length, fail.map((item) => item.title).join("、")) };
   const warn = items.filter((item) => item.level === "warn");
-  if (warn.length > 0) return { level: "warn", text: `${warn.length} 项要注意：${warn.map((item) => item.title).join("、")}` };
+  if (warn.length > 0) return { level: "warn", text: tr("{0} 项要注意：{1}", warn.length, warn.map((item) => item.title).join("、")) };
   const unknown = items.filter((item) => item.level === "unknown");
-  if (unknown.length > 0) return { level: "unknown", text: `没发现问题，${unknown.length} 项查不到` };
-  return { level: "ok", text: "全部通过" };
+  if (unknown.length > 0) return { level: "unknown", text: tr("没发现问题，{0} 项查不到", unknown.length) };
+  return { level: "ok", text: tr("全部通过") };
 }
 
 /** 复制出去的报告。不含设备 UDID 和序列号。 */
 export function reportText(subject: SignSubject, items: CheckItem[], deviceLine: string): string {
   return [
-    `签名诊断：${subject.name}`,
+    tr("签名诊断：{0}", subject.name),
     `Bundle ID：${subject.bundleId}`,
     deviceLine,
     "",
     ...items.map((item) => `[${LEVEL_TEXT[item.level]}] ${item.title}：${item.detail}`),
     "",
-    `结论：${summarize(items).text}`,
+    tr("结论：{0}", summarize(items).text),
   ].join("\n");
 }
 
@@ -266,7 +267,7 @@ export function groupBySigner(
 ): SignerGroup[] {
   const groups = new Map<string, SignerGroup>();
   for (const app of apps) {
-    const key = app.signer || "（没有证书名）";
+    const key = app.signer || tr("（没有证书名）");
     const group = groups.get(key) ?? { signer: key, bundleIds: [], earliestExpiry: null };
     group.bundleIds.push(app.bundleId);
     const profile = profiles.find((item) => appIdMatches(item.appIdentifier, app.appIdentifier));

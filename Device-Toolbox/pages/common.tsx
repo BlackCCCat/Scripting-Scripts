@@ -1,8 +1,9 @@
+import { actionStyle } from "./appearance";
+import { tr } from "../core/i18n";
 // 各功能页共用的：「连设备 → 读数据」的加载状态，以及几种通用的行。
 
 import {
   Button,
-  DisclosureGroup,
   HStack,
   ProgressView,
   Section,
@@ -12,8 +13,6 @@ import {
   useEffect,
   useRef,
   useState,
-  type Color,
-  type VirtualNode,
 } from "scripting";
 import { describeError } from "../core/debug";
 import { fileStamp } from "../kit/dates";
@@ -50,7 +49,7 @@ export function useDeviceTask<T>(task: (session: DeviceSession, log: StatusRepor
     setError("");
     try {
       const session = await deviceHub.get(setStatus);
-      setStatus("读取中…");
+      setStatus(tr("读取中…"));
       setData(await taskRef.current(session, setStatus));
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : describeError(failure));
@@ -75,7 +74,7 @@ export function TaskStateSection({ task }: { task: DeviceTask<unknown> }) {
       <Section>
         <HStack spacing={10}>
           <ProgressView />
-          <Text foregroundStyle="secondaryLabel">{task.status || "连接设备…"}</Text>
+          <Text foregroundStyle="secondaryLabel">{task.status || tr("连接设备…")}</Text>
         </HStack>
       </Section>
     );
@@ -83,11 +82,11 @@ export function TaskStateSection({ task }: { task: DeviceTask<unknown> }) {
   if (task.error) {
     return (
       <Section
-        footer={<Text foregroundStyle="secondaryLabel">锁屏、切网络都会让隧道断开，重试会自动重连。</Text>}
+        footer={<Text foregroundStyle="secondaryLabel">{tr("锁屏、切网络都会让隧道断开，重试会自动重连。")}</Text>}
       >
         <VStack alignment="leading" spacing={8}>
           <Text foregroundStyle="systemRed">{task.error}</Text>
-          <Button title="重试" action={() => void task.reload()} />
+          <Button buttonStyle={actionStyle} title={tr("重试")} action={() => void task.reload()} />
         </VStack>
       </Section>
     );
@@ -109,7 +108,7 @@ function copyMenu(label: string, value: string, onCopied?: (label: string) => vo
   return {
     menuItems: (
       <Button
-        title="复制"
+        title={tr("复制")}
         systemImage="doc.on.doc"
         action={() => {
           copyWithFeedback(value);
@@ -163,83 +162,6 @@ export function RawRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-// ── 可收起的分组 ──────────────────────────────────────────────────────────────
-
-/** 哪几组被收起来了，按 id 记。 */
-const FOLD_KEY = "devicekit_folded_sections_v1";
-
-function loadFolds(): Record<string, boolean> {
-  return Storage.get<Record<string, boolean>>(FOLD_KEY) ?? {};
-}
-
-/**
- * 分组标题那一行：名字后面跟一句摘要。
- *
- * 摘要**收起时也看得见**，所以状态类的信息（连上没有、里面有几项）要放这儿，
- * 不然一收起来整组就等于消失了。
- *
- * **别用 `Spacer` + `frame={{ maxWidth: "infinity" }}` 把它撑满宽度**：真机实测，
- * 这么写的 label 会让 DisclosureGroup 的 `isExpanded` 失效——同一个组件，没有 note 的
- * （label 里只有一个 Text）正常展开，有 note 的全被画成收起的右箭头。摘要就紧跟在
- * 标题后面，不right 对齐。
- */
-export function SectionLabel({ title, note, tint }: { title: string; note?: string; tint?: Color }) {
-  if (!note) return <Text>{title}</Text>;
-  return (
-    <HStack spacing={8}>
-      <Text>{title}</Text>
-      <Text font={13} foregroundStyle={tint ?? "secondaryLabel"}>
-        {note}
-      </Text>
-    </HStack>
-  );
-}
-
-/**
- * 可收起的一组，默认展开。
- *
- * 收起状态按 `id` 存 Storage：首页 Tab 虽然常驻，但脚本一重启就忘掉用户收起过什么的话，
- * 「能收起」这件事就没意义了。
- */
-export function FoldableSection({
-  id,
-  label,
-  footer,
-  children,
-}: {
-  id: string;
-  label: VirtualNode;
-  footer?: VirtualNode;
-  /** 照抄 DisclosureGroup 的 children 类型，一字不改地往下转——写窄了，三元里一支返回数组就过不了。 */
-  children:
-    | (VirtualNode | boolean | undefined | null | (VirtualNode | undefined | null | boolean)[])[]
-    | VirtualNode
-    | null
-    | boolean
-    | undefined;
-}) {
-  const [expanded, setExpanded] = useState(() => loadFolds()[id] ?? true);
-
-  return (
-    <Section footer={footer}>
-      <DisclosureGroup
-        label={label}
-        isExpanded={expanded}
-        onChanged={(value) => {
-          setExpanded(value);
-          Storage.set(FOLD_KEY, { ...loadFolds(), [id]: value });
-        }}
-      >
-        {/*
-          收起时**不把 children 交出去**。光靠 isExpanded 的话，SwiftUI 那边照样会把内容
-          构建出来、只是不显示；功能组里挂着十一个页面元素，没必要在收着的时候也摆在那儿。
-        */}
-        {expanded ? children : null}
-      </DisclosureGroup>
-    </Section>
-  );
-}
-
 /**
  * 把一段文本存成 txt 交出去。
  *
@@ -252,12 +174,12 @@ export function FoldableSection({
  */
 export async function exportText(baseName: string, text: string): Promise<string> {
   const data = Data.fromString(text);
-  if (!data) return "导出失败：这段文本没法编码";
+  if (!data) return tr("导出失败：这段文本没法编码");
   const name = `${baseName}-${fileStamp()}.txt`;
   try {
     const saved = await DocumentPicker.exportFiles({ files: [{ data, name }] });
-    return saved.length > 0 ? `✓ 已导出 ${name}` : "已取消导出";
+    return saved.length > 0 ? tr("✓ 已导出 {0}", name) : tr("已取消导出");
   } catch (error) {
-    return `导出失败：${describeError(error)}`;
+    return tr("导出失败：{0}", describeError(error));
   }
 }

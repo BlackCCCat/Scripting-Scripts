@@ -1,3 +1,4 @@
+import { tr } from "../core/i18n";
 // XML plist 读写，外加「XML 或二进制都认」的统一入口。
 //
 // 设备连接上的收发**不走这里**——那条路交给原生的 DeviceServices 了（见 kit/lockdown.ts）。
@@ -41,13 +42,13 @@ function base64Of(bytes: Uint8Array): string {
 }
 
 function encodeValue(value: PlistValue, out: string[]): void {
-  if (value === null) throw new Error("plist 不能表示 null");
+  if (value === null) throw new Error(tr("plist 不能表示 null"));
   if (typeof value === "boolean") out.push(value ? "<true/>" : "<false/>");
   else if (typeof value === "number") {
     if (Number.isInteger(value)) out.push(`<integer>${value}</integer>`);
     else out.push(`<real>${value}</real>`);
   } else if (value instanceof PReal) out.push(`<real>${value.value}</real>`);
-  else if (value instanceof PUid) throw new Error("XML plist 不支持 UID");
+  else if (value instanceof PUid) throw new Error(tr("XML plist 不支持 UID"));
   else if (typeof value === "string") out.push(`<string>${escapeXml(value)}</string>`);
   else if (value instanceof Date) out.push(`<date>${isoSeconds(value)}</date>`);
   else if (value instanceof Uint8Array) out.push(`<data>${base64Of(value)}</data>`);
@@ -95,7 +96,7 @@ function unescapeXml(text: string): string {
 
 function parseInteger(text: string): number | string {
   const trimmed = text.trim();
-  if (!/^-?\d+$/.test(trimmed)) throw new Error(`plist 整数格式不对：${trimmed.slice(0, 40)}`);
+  if (!/^-?\d+$/.test(trimmed)) throw new Error(tr("plist 整数格式不对：{0}", trimmed.slice(0, 40)));
   const value = Number(trimmed);
   return Number.isSafeInteger(value) ? value : trimmed;
 }
@@ -107,7 +108,7 @@ function decodeData(text: string, lifted: Uint8Array[]): Uint8Array {
   const mark = LIFTED.exec(text);
   if (mark) {
     const bytes = lifted[Number(mark[1])];
-    if (!bytes) throw new Error("plist 的 <data> 占位对不上");
+    if (!bytes) throw new Error(tr("plist 的 <data> 占位对不上"));
     return bytes;
   }
   // 必须拷贝：Buffer 取自共享内存池，开视图的话底层随时可能被复用（SKILL.md 2.1）。
@@ -177,7 +178,7 @@ function decodeBase64Bytes(bytes: Uint8Array, start: number, end: number): Uint8
     if (code === PAD) break;
     const value = BASE64_TABLE[code];
     if (value === SKIP) continue;
-    if (value === BAD) throw new Error("plist 的 <data> 不是合法的 base64");
+    if (value === BAD) throw new Error(tr("plist 的 <data> 不是合法的 base64"));
     acc = ((acc << 6) | value) & 0xffffff;
     bits += 6;
     if (bits >= 8) {
@@ -199,7 +200,7 @@ function liftDataBlocks(bytes: Uint8Array): { text: string; lifted: Uint8Array[]
     if (bytesAt(bytes, at, OPEN_DATA)) {
       const bodyStart = at + OPEN_DATA.length;
       const bodyEnd = bytes.indexOf(LT, bodyStart);
-      if (bodyEnd === -1 || !bytesAt(bytes, bodyEnd, CLOSE_DATA)) throw new Error("plist 的 <data> 没有闭合");
+      if (bodyEnd === -1 || !bytesAt(bytes, bodyEnd, CLOSE_DATA)) throw new Error(tr("plist 的 <data> 没有闭合"));
       // 切点都落在 `>` / `<` 上，不会把多字节的 UTF-8 字符切开。
       parts.push(fromUtf8(bytes.subarray(cursor, bodyStart)), `@${lifted.length}`);
       lifted.push(decodeBase64Bytes(bytes, bodyStart, bodyEnd));
@@ -260,15 +261,15 @@ function readText(tokens: XmlTokens, tag: string): string {
   let text = "";
   for (;;) {
     const token = tokens.next();
-    if (!token) throw new Error(`plist 在 <${tag}> 里提前结束`);
+    if (!token) throw new Error(tr("plist 在 <{0}> 里提前结束", tag));
     if (token.tag === null) text += token.text;
     else if (token.closing && token.tag === tag) return unescapeXml(text);
-    else throw new Error(`plist 的 <${tag}> 里不该有 <${token.tag}>`);
+    else throw new Error(tr("plist 的 <{0}> 里不该有 <{1}>", tag, token.tag));
   }
 }
 
 function parseElement(tokens: XmlTokens, open: Token, depth: number): PlistValue {
-  if (depth > 64) throw new Error("plist 嵌套过深");
+  if (depth > 64) throw new Error(tr("plist 嵌套过深"));
   const tag = open.tag!;
   switch (tag) {
     case "true":
@@ -281,13 +282,13 @@ function parseElement(tokens: XmlTokens, open: Token, depth: number): PlistValue
       return parseInteger(readText(tokens, tag));
     case "real": {
       const value = Number(readText(tokens, tag).trim());
-      if (Number.isNaN(value)) throw new Error("plist 浮点数格式不对");
+      if (Number.isNaN(value)) throw new Error(tr("plist 浮点数格式不对"));
       return value;
     }
     case "date": {
       const raw = readText(tokens, tag).trim();
       const at = Date.parse(raw);
-      if (Number.isNaN(at)) throw new Error(`plist 日期格式不对：${raw.slice(0, 40)}`);
+      if (Number.isNaN(at)) throw new Error(tr("plist 日期格式不对：{0}", raw.slice(0, 40)));
       return new Date(at);
     }
     case "data":
@@ -297,9 +298,9 @@ function parseElement(tokens: XmlTokens, open: Token, depth: number): PlistValue
       if (open.selfClosing) return items;
       for (;;) {
         const token = tokens.next();
-        if (!token) throw new Error("plist 的 <array> 没有闭合");
+        if (!token) throw new Error(tr("plist 的 <array> 没有闭合"));
         if (token.closing && token.tag === "array") return items;
-        if (token.tag === null || token.closing) throw new Error("plist 的 <array> 里有多余内容");
+        if (token.tag === null || token.closing) throw new Error(tr("plist 的 <array> 里有多余内容"));
         items.push(parseElement(tokens, token, depth + 1));
       }
     }
@@ -308,19 +309,19 @@ function parseElement(tokens: XmlTokens, open: Token, depth: number): PlistValue
       if (open.selfClosing) return dict;
       for (;;) {
         const token = tokens.next();
-        if (!token) throw new Error("plist 的 <dict> 没有闭合");
+        if (!token) throw new Error(tr("plist 的 <dict> 没有闭合"));
         if (token.closing && token.tag === "dict") return dict;
-        if (token.tag !== "key" || token.closing) throw new Error("plist 的 <dict> 里缺 <key>");
+        if (token.tag !== "key" || token.closing) throw new Error(tr("plist 的 <dict> 里缺 <key>"));
         const key = token.selfClosing ? "" : readText(tokens, "key");
         const valueToken = tokens.next();
         if (!valueToken || valueToken.tag === null || valueToken.closing) {
-          throw new Error(`plist 的键 ${key} 没有值`);
+          throw new Error(tr("plist 的键 {0} 没有值", key));
         }
         dict[key] = parseElement(tokens, valueToken, depth + 1);
       }
     }
     default:
-      throw new Error(`plist 里有不认识的类型 <${tag}>`);
+      throw new Error(tr("plist 里有不认识的类型 <{0}>", tag));
   }
 }
 
@@ -328,7 +329,7 @@ export function decodeXmlPlist(text: string, lifted: Uint8Array[] = []): PlistVa
   const tokens = new XmlTokens(text, lifted);
   let token = tokens.next();
   if (token?.tag === "plist" && !token.closing) token = tokens.next();
-  if (!token || token.tag === null || token.closing) throw new Error("plist 没有根元素");
+  if (!token || token.tag === null || token.closing) throw new Error(tr("plist 没有根元素"));
   return parseElement(tokens, token, 0);
 }
 

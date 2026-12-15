@@ -1,3 +1,4 @@
+import { tr } from "../core/i18n";
 // 设备工具箱仅借用 Loopback 的隧道句柄。配对、回环、RSD 握手和重建均由 Loopback 负责。
 import { debugLog, describeError } from "../core/debug";
 import { concat } from "../core/bytes";
@@ -19,7 +20,7 @@ const MAX_SERVICE_CONNECTIONS = 3;
  * 对实时监听那几页来说这是常事，不该当成红色报错吓人。
  */
 export function isTunnelDropped(error: unknown): boolean {
-  return /RSD_NETWORK_FAILURE|Loopback (?:session expired|handle closed)|隧道会话已结束|networkErrorCode=5[34]|transport-read|连接已关闭|已关闭的流/i.test(describeError(error));
+  return /RSD_NETWORK_FAILURE|Loopback (?:session expired|handle closed)|隧道会话已结束|networkErrorCode=5[34]|transport-read|connection closed|stream closed|连接已关闭|已关闭的流/i.test(describeError(error));
 }
 
 // ── 会话 ──────────────────────────────────────────────────────────────────
@@ -78,9 +79,9 @@ export class DeviceSession {
    * 都是幂等的（再写一次同样的布局、再删一次已经没了的东西、再发一次重启）。
    */
   async withService<T>(name: string, use: (client: PlistClient) => Promise<T>): Promise<T> {
-    if (this.closed) throw new Error("会话已结束，请重新连接");
+    if (this.closed) throw new Error(tr("会话已结束，请重新连接"));
     const port = this.services.get(name);
-    if (!port) throw new Error(`设备没有提供 ${name}。确认开发者模式开着。`);
+    if (!port) throw new Error(tr("设备没有提供 {0}。确认开发者模式开着。", name));
     const label = shortServiceName(name);
 
     if (this.tunnel.kind === "bridge") return this.runPlistService(name, port, label, true, use, () => {});
@@ -104,20 +105,20 @@ export class DeviceSession {
    * 那种情况下整批重跑既浪费又拿不到 fallback，应该由调用方挑出卡住的那几条，用这个重查。
    */
   async withRawPlistService<T>(name: string, use: (client: PlistClient) => Promise<T>): Promise<T> {
-    if (this.closed) throw new Error("会话已结束，请重新连接");
+    if (this.closed) throw new Error(tr("会话已结束，请重新连接"));
     const port = this.services.get(name);
-    if (!port) throw new Error(`设备没有提供 ${name}。确认开发者模式开着。`);
+    if (!port) throw new Error(tr("设备没有提供 {0}。确认开发者模式开着。", name));
     return this.runPlistService(name, port, shortServiceName(name), true, use, () => {});
   }
 
   private async connectStream(name: string, port: number, label: string): Promise<ByteStream> {
-    if (this.closed) throw new Error("会话已结束，请重新连接");
+    if (this.closed) throw new Error(tr("会话已结束，请重新连接"));
     const pending = this.tunnel.kind === "bridge"
       ? this.tunnel.handle.connect({ serviceName: name, timeout: 25000 })
       : this.tunnel.handle.connect({ port });
     try {
-      const stream = await withTimeout<ByteStream>(pending, this.tunnel.kind === "bridge" ? 31000 : 10000, `${label} 连接超时`);
-      if (this.closed) throw new Error("会话已结束，请重新连接");
+      const stream = await withTimeout<ByteStream>(pending, this.tunnel.kind === "bridge" ? 31000 : 10000, tr("{0} 连接超时", label));
+      if (this.closed) throw new Error(tr("会话已结束，请重新连接"));
       return stream;
     } catch (error) {
       void pending.then(late => late.close()).catch(() => undefined);
@@ -144,10 +145,10 @@ export class DeviceSession {
     let client: PlistClient | null = null;
     let connection: ByteStream | null = null;
     try {
-      if (this.closed) throw new Error("会话已结束，请重新连接");
+      if (this.closed) throw new Error(tr("会话已结束，请重新连接"));
       if (raw || this.tunnel.kind === "bridge") {
         connection = await this.connectStream(name, port, label);
-        const stream = await withTimeout(rsdCheckinRaw(connection, label), 15000, `${label} 签到超时`);
+        const stream = await withTimeout(rsdCheckinRaw(connection, label), 15000, tr("{0} 签到超时", label));
         client = new RawPlistClient(stream, name);
       } else {
         client = await PlistServiceClient.open(this.tunnel.handle, name, port);
@@ -164,27 +165,33 @@ export class DeviceSession {
     }
   }
 
-  /**
-   * 借一条**裸**连接。DVT（dtservicehub）走的是 DTX 二进制协议，不是
-   * 「RSDCheckin + plist」那一套，所以不能用 withService，得直接拿字节流。
-   * 名额和超时的规矩与 withService 一致。
-   */
-  async withRawService<T>(name: string, use: (stream: ByteStream) => Promise<T>): Promise<T> {
-    if (this.closed) throw new Error("会话已结束，请重新连接");
+  /** SDK 持有流直到服务关闭。只借用已发布的服务，和工具箱其他页面共用并发限额。 */
+  async borrowStream(name: string, signal?: AbortSignal): Promise<ByteStream> {
     const port = this.services.get(name);
-    if (!port) throw new Error(`设备没有提供 ${name}。确认开发者模式开着、开发者磁盘镜像已挂载。`);
-    const label = shortServiceName(name);
+    if (!port) throw new Error(tr("设备没有提供 {0}。确认开发者模式开着、开发者磁盘镜像已挂载。", name));
     await this.acquireSlot();
-    const started = Date.now();
-    let connection: ByteStream | null = null;
     try {
-      connection = await this.connectStream(name, port, label);
-      debugLog("session", `${label} 裸连接 ${Date.now() - started} ms`);
-      return await use(connection);
-    } finally {
-      await connection?.close().catch(() => undefined);
+      if (signal?.aborted) throw new Error(tr("连接已取消"));
+      const stream = await this.connectStream(name, port, shortServiceName(name));
+      if (signal?.aborted) {
+        await stream.close().catch(() => undefined);
+        throw new Error(tr("连接已取消"));
+      }
+      let closing: Promise<void> | undefined;
+      const close = () => closing ??= Promise.resolve().then(() => stream.close()).finally(() => this.releaseSlot());
+      const native = this.tunnel.kind === "native";
+      return {
+        // SDK Reader requests up to 256 KiB. Both Loopback transports cap a read at 16 KiB.
+        read: max => stream.read(Math.min(max, MAX_CHUNK)),
+        write: async bytes => {
+          if (!native || bytes.length <= MAX_CHUNK) return stream.write(bytes);
+          for (let i = 0; i < bytes.length; i += MAX_CHUNK) await stream.write(bytes.subarray(i, i + MAX_CHUNK));
+        },
+        close,
+      };
+    } catch (error) {
       this.releaseSlot();
-      debugLog("session", `${label} 用完归还，共 ${Date.now() - started} ms`);
+      throw error;
     }
   }
 
@@ -194,17 +201,17 @@ export class DeviceSession {
    * 照 `工具箱提示音` 的实现：先签到，再把多读的字节拼在流头部透出去。
    */
   async withCheckinRawService<T>(name: string, use: (stream: ByteStream) => Promise<T>): Promise<T> {
-    if (this.closed) throw new Error("会话已结束，请重新连接");
+    if (this.closed) throw new Error(tr("会话已结束，请重新连接"));
     const port = this.services.get(name);
-    if (!port) throw new Error(`设备没有提供 ${name}`);
-    if (this.tunnel.kind !== "native") throw new Error("此功能需要原生 RSD 句柄。");
+    if (!port) throw new Error(tr("设备没有提供 {0}", name));
+    if (this.tunnel.kind !== "native") throw new Error(tr("此功能需要原生 RSD 句柄。"));
     const label = shortServiceName(name);
     await this.acquireSlot();
     const started = Date.now();
     let connection: VPNRSDConnection | null = null;
     try {
-      connection = await withTimeout(this.tunnel.handle.connect({ port }), 10000, `${label} 连接超时`);
-      const stream = await withTimeout(rsdCheckinRaw(connection, label), 15000, `${label} 签到超时`);
+      connection = await withTimeout(this.tunnel.handle.connect({ port }), 10000, tr("{0} 连接超时", label));
+      const stream = await withTimeout(rsdCheckinRaw(connection, label), 15000, tr("{0} 签到超时", label));
       debugLog("session", `${label} 签到+裸连接 ${Date.now() - started} ms`);
       return await use(stream);
     } finally {
@@ -219,10 +226,10 @@ export class DeviceSession {
    * 适用于需要读写 /var/mobile/Media/ 的场景。
    */
   async withAfcService<T>(name: string, use: (afc: DeviceServices.AFCClient) => Promise<T>): Promise<T> {
-    if (this.closed) throw new Error("会话已结束，请重新连接");
+    if (this.closed) throw new Error(tr("会话已结束，请重新连接"));
     const port = this.services.get(name);
-    if (!port) throw new Error(`设备没有提供 ${name}`);
-    if (this.tunnel.kind !== "native") throw new Error("此功能需要原生 RSD 句柄。");
+    if (!port) throw new Error(tr("设备没有提供 {0}", name));
+    if (this.tunnel.kind !== "native") throw new Error(tr("此功能需要原生 RSD 句柄。"));
     const label = shortServiceName(name);
     await this.acquireSlot();
     const started = Date.now();
@@ -230,10 +237,10 @@ export class DeviceSession {
     let adopted: DeviceServices.Connection | null = null;
     let afc: DeviceServices.AFCClient | null = null;
     try {
-      connection = await withTimeout(this.tunnel.handle.connect({ port }), 10000, `${label} 连接超时`);
+      connection = await withTimeout(this.tunnel.handle.connect({ port }), 10000, tr("{0} 连接超时", label));
       adopted = DeviceServices.adopt(connection, { maximumFrameBytes: 8 * 1024 * 1024 });
-      await withTimeout(adopted.checkin(), 10000, `${label} 签到超时`);
-      afc = await withTimeout(adopted.openAFC(), 10000, `${label} AFC 打开超时`);
+      await withTimeout(adopted.checkin(), 10000, tr("{0} 签到超时", label));
+      afc = await withTimeout(adopted.openAFC(), 10000, tr("{0} AFC 打开超时", label));
       debugLog("session", `${label} AFC 就绪 ${Date.now() - started} ms`);
       return await use(afc);
     } finally {
@@ -244,6 +251,15 @@ export class DeviceSession {
       this.releaseSlot();
       debugLog("session", `${label} AFC 用完归还，共 ${Date.now() - started} ms`);
     }
+  }
+
+  async connectionState() {
+    if (this.closed) return null;
+    if (this.tunnel.kind === "native") {
+      const state = await this.tunnel.handle.getState();
+      return { state, native: state };
+    }
+    return { state: await this.tunnel.handle.getState(), native: null };
   }
 
   /** 隧道还通不通。锁屏、断网之后它会被系统收掉。同类查询只挂一个。 */
@@ -281,7 +297,7 @@ async function rsdCheckinRaw(conn: ByteStream, label: string): Promise<ByteStrea
 
   async function absorb(): Promise<void> {
     const chunk = await conn.read(MAX_CHUNK);
-    if (!chunk || chunk.length === 0) throw new Error(`${label} 签到：连接提前关闭`);
+    if (!chunk || chunk.length === 0) throw new Error(tr("{0} 签到：连接提前关闭", label));
     const merged = new Uint8Array(buf.length + chunk.length);
     merged.set(buf);
     merged.set(chunk, buf.length);
@@ -308,11 +324,11 @@ async function rsdCheckinRaw(conn: ByteStream, label: string): Promise<ByteStrea
   for (let i = 0; i < 2; i++) {
     const lenBuf = await readExact(4);
     const len = new DataView(lenBuf.buffer as ArrayBuffer).getUint32(0, false);
-    if (len === 0 || len > 8 * 1024 * 1024) throw new Error(`${label} 签到回包长度异常：${len}`);
+    if (len === 0 || len > 8 * 1024 * 1024) throw new Error(tr("{0} 签到回包长度异常：{1}", label, len));
     const reply = decodePlist(await readExact(len));
     if (!isPlistDict(reply) || reply.Request !== (i === 0 ? "RSDCheckin" : "StartService") ||
         reply.Error || reply.EnableServiceSSL) {
-      throw new Error(`${label} 服务签到失败`);
+      throw new Error(tr("{0} 服务签到失败", label));
     }
   }
 

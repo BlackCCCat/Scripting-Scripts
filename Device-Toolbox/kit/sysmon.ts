@@ -1,29 +1,15 @@
-// 实时性能数据：CPU、内存。走 DVT（Instruments 的那条通道）。
-//
-// 链路：RSD 服务表里的 com.apple.instruments.dtservicehub → 裸 DTX 连接 →
-//       在 0 号频道上申请服务频道 → 调方法。协议层在 core/dtx.ts。
-//
-// 要先挂上开发者磁盘镜像，否则服务表里根本没有 dtservicehub——「底层查询」页能看到状态。
-//
-// 属性名不写死：先问设备 sysmonProcessAttributes / sysmonSystemAttributes 支持哪些，
-// 再从里面挑要的。不同系统版本支持的字段不一样，问出来比猜稳。
-
-import { archivedArg, DtxConnection } from "../core/dtx";
-import { archive } from "../core/keyed_archive";
+// Per-process rows use the same SDK DTX transport as the CPU and memory dashboard.
+import type { DeviceSession, DtxConnection, SysmonSampleDelta } from "rsd-sdk";
+import { api } from "../sdk/runtime";
 import { debugLog, describeError } from "../core/debug";
 import type { PlistValue } from "../core/bplist";
 import { isPlistDict } from "./plist";
 import { asNumber } from "./services";
-import type { DeviceSession } from "./session";
-
-export const DVT_SERVICE = "com.apple.instruments.dtservicehub";
-const DEVICE_INFO_CHANNEL = "com.apple.instruments.server.services.deviceinfo";
-const SYSMONTAP_CHANNEL = "com.apple.instruments.server.services.sysmontap";
 
 /** 想要的进程字段，按偏好排；设备不支持的会被过滤掉。 */
 const WANTED_PROC_ATTRS = ["pid", "cpuUsage", "physFootprint", "memResidentSize", "memVirtualSize"];
 /** 想要的系统字段。 */
-const WANTED_SYS_ATTRS = ["physMemSize", "vmFreeCount", "vmUsedCount", "vmExtPageCount", "vmPurgeableCount"];
+const WANTED_SYS_ATTRS = ["physMemSize", "vmFreeCount", "vmUsedCount", "vmPurgeableCount"];
 
 export interface ProcessSample {
   pid: number;
@@ -36,6 +22,7 @@ export interface ProcessSample {
 
 export interface SystemSample {
   at: number;
+  performance: SysmonSampleDelta | null;
   /** 全机 CPU 占用百分比（用户 + 系统）。 */
   cpuPercent: number | null;
   /**
@@ -103,21 +90,13 @@ function pickRows(payload: unknown): Record<string, PlistValue>[] {
   const rows: Record<string, PlistValue>[] = [];
   const visit = (value: unknown) => {
     if (Array.isArray(value)) value.forEach(visit);
-    else if (value && typeof value === "object") rows.push(value as Record<string, PlistValue>);
+    else if (isPlistDict(value)) {
+      if (value.DTTapMessagePlist !== undefined) visit(value.DTTapMessagePlist);
+      else rows.push(value);
+    }
   };
   visit(payload);
   return rows;
-}
-
-/** SystemCPUUsage 里是 0..1 的比例，乘 100 变成百分比。 */
-function cpuOf(row: Record<string, PlistValue> | undefined): number | null {
-  if (!row) return null;
-  const total = asNumber(row.CPU_TotalLoad);
-  if (total !== null) return Math.round(total * 10) / 10;
-  const user = asNumber(row.CPU_UserLoad);
-  const system = asNumber(row.CPU_SystemLoad);
-  if (user === null && system === null) return null;
-  return Math.round(((user ?? 0) + (system ?? 0)) * 10) / 10;
 }
 
 /**
@@ -168,9 +147,10 @@ export function parseSample(
     });
   }
 
+  const performance = api.parseSysmonSample(payload, sysAttrs, at);
   return {
-    at,
-    cpuPercent: cpuOf(cpuRow && isPlistDict(cpuRow.SystemCPUUsage) ? cpuRow.SystemCPUUsage : undefined),
+    at, performance,
+    cpuPercent: performance?.cpuPercent ?? null,
     memory,
     processes: processes.sort((a, b) => (b.cpuPercent ?? -1) - (a.cpuPercent ?? -1)),
   };
@@ -217,25 +197,29 @@ export interface SysmonOptions {
   intervalMs?: number;
   /** 收到一次采样调一次。字段名已经对进 sample.memory，调用方不用再管顺序。 */
   onSample: (sample: SystemSample) => void;
-  /** 返回 true 就收工。 */
-  shouldStop: () => boolean;
+  signal: AbortSignal;
 }
 
-/**
- * 开一条 DVT 连接，持续采样直到 shouldStop 为 true。
- * 整个过程占一条裸连接，结束时一并收掉。
- */
 export async function monitorSystem(session: DeviceSession, options: SysmonOptions): Promise<void> {
   const intervalMs = options.intervalMs ?? 1000;
-  await session.withRawService(DVT_SERVICE, async (stream) => {
-    const dtx = new DtxConnection(stream);
-    const infoChannel = await dtx.makeChannel(DEVICE_INFO_CHANNEL);
+  const { signal } = options;
+  if (signal.aborted) return;
+  // The SDK keeps the open signal for the entire stream. Detach it after
+  // startup so cancelling the sample wait still lets us send "stop".
+  const opening = new AbortController();
+  const cancelOpening = () => opening.abort();
+  signal.addEventListener("abort", cancelOpening);
+  let dtx: DtxConnection | undefined;
+  try {
+    dtx = await api.DtxConnection.open(session, { signal: opening.signal });
+    if (signal.aborted) return;
+    const infoChannel = await dtx.makeChannel(api.DVT_CHANNELS.deviceInfo);
     const procAttrs = await negotiateAttrs(dtx, infoChannel, "sysmonProcessAttributes", WANTED_PROC_ATTRS);
     const sysAttrs = await negotiateAttrs(dtx, infoChannel, "sysmonSystemAttributes", WANTED_SYS_ATTRS);
     const names = await processNames(dtx, infoChannel);
 
-    const channel = await dtx.makeChannel(SYSMONTAP_CHANNEL);
-    const config: PlistValue = {
+    const channel = await dtx.makeChannel(api.DVT_CHANNELS.sysmonTap);
+    const config = {
       ur: intervalMs,
       bm: 0,
       procAttrs,
@@ -244,13 +228,15 @@ export async function monitorSystem(session: DeviceSession, options: SysmonOptio
       physFootprint: true,
       sampleInterval: intervalMs * 1_000_000,
     };
-    await dtx.callMethod(channel, "setConfig:", [archivedArg(archive(config))], false);
+    await dtx.callMethod(channel, "setConfig:", [api.archivedArg(config)], false);
     await dtx.callMethod(channel, "start", [], false);
+    signal.removeEventListener("abort", cancelOpening);
     debugLog("dvt", `sysmontap 已开始，间隔 ${intervalMs} ms`);
 
     try {
-      while (!options.shouldStop()) {
-        const message = await dtx.readMessage();
+      while (!signal.aborted) {
+        const message = await dtx.nextChannelMessage(channel, { timeoutMs: 15000, signal });
+        if (message.conversationIndex !== 0 || signal.aborted) continue;
         if (message.payload === undefined) continue;
         const sample = parseSample(message.payload, procAttrs, sysAttrs, names, Date.now());
         if (sample) options.onSample(sample);
@@ -260,5 +246,8 @@ export async function monitorSystem(session: DeviceSession, options: SysmonOptio
       await dtx.callMethod(channel, "stop", [], false).catch(() => undefined);
       debugLog("dvt", "sysmontap 已停止");
     }
-  });
+  } finally {
+    signal.removeEventListener("abort", cancelOpening);
+    await dtx?.close().catch(() => undefined);
+  }
 }
