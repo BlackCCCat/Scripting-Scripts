@@ -12,7 +12,6 @@ import {
   Section,
   Spacer,
   Text,
-  VStack,
   useEffect,
   useRef,
   useState,
@@ -24,18 +23,10 @@ import { monitorProcesses } from "../sdk/remote/sysmon";
 import { isTunnelDropped } from "../kit/session";
 import { formatBytes } from "../kit/services";
 import { memoryBreakdown, type MemoryBreakdown } from "../kit/sysmon";
+import { cpuColor, useProcessList } from "./useProcessList";
 import { withKeepAlive } from "../utils/keepalive";
 
 const INTERVAL_MS = 1000;
-/** 进程表只显示前几名，全列出来几百个进程没法看。 */
-const TOP_PROCESSES = 12;
-
-function cpuColor(percent: number | null): Color {
-  if (percent === null) return "secondaryLabel";
-  if (percent >= 80) return "systemRed";
-  if (percent >= 50) return "systemOrange";
-  return "systemGreen";
-}
 
 /** 内存比 CPU 容忍度低：iOS 常年八九成占用是正常的，所以阈值往上挪。 */
 function memoryColor(memory: MemoryBreakdown): Color {
@@ -46,7 +37,6 @@ function memoryColor(memory: MemoryBreakdown): Color {
 }
 
 export function SysmonPage({ session }: { session: DeviceSession }) {
-  const [expanded, setExpanded] = useState(false);
   const [history, setHistory] = useState(emptyHistory);
   const [metric, setMetric] = useState("peak");
   const latest = history.latest;
@@ -93,6 +83,7 @@ export function SysmonPage({ session }: { session: DeviceSession }) {
     else void start();
   }
 
+  const { searching, searchable, destination, section } = useProcessList(session, latest?.processes, "all");
   const memory = latest ? memoryBreakdown(latest) : null;
 
   return (
@@ -100,7 +91,9 @@ export function SysmonPage({ session }: { session: DeviceSession }) {
       navigationTitle={tr("进程占用")}
       navigationBarTitleDisplayMode="inline"
       listStyle="insetGroup"
-      toolbar={{
+      searchable={searchable}
+      navigationDestination={destination}
+      toolbar={destination.isPresented ? { topBarTrailing: [] } : {
         topBarTrailing: (
           <Button
             {...toolbarIcon(running ? tr("停止") : tr("开始"), running ? "stop.fill" : "play.fill")}
@@ -109,6 +102,7 @@ export function SysmonPage({ session }: { session: DeviceSession }) {
         ),
       }}
     >
+      {!searching || error || !latest ? (
         <Section
           footer={
             <Text foregroundStyle={error ? "systemRed" : "tertiaryLabel"}>
@@ -165,8 +159,9 @@ export function SysmonPage({ session }: { session: DeviceSession }) {
             </HStack>
           ) : null}
         </Section>
+      ) : null}
 
-      {history.cpu.length >= 2 || history.peaks.length >= 2 ? (
+      {!searching && (history.cpu.length >= 2 || history.peaks.length >= 2) ? (
         <Section header={<Text>{tr("CPU 曲线")}</Text>}
           footer={metric === "peak" ? <Text>{tr("每次采样取 CPU 占用最高的进程，可能来自不同应用。多核占用可超过 100%。")}</Text> : undefined}>
           <Picker title={tr("CPU 曲线")} pickerStyle="segmented" labelsHidden value={metric} onChanged={setMetric}>
@@ -182,34 +177,7 @@ export function SysmonPage({ session }: { session: DeviceSession }) {
         </Section>
       ) : null}
 
-      {latest && latest.processes.length > 0 ? (
-        <Section
-          header={<Text>{tr("吃 CPU 最多的 {0} 个", expanded ? latest.processes.length : Math.min(TOP_PROCESSES, latest.processes.length))}</Text>}
-          footer={<Text foregroundStyle="tertiaryLabel">{tr("只看，不做结束进程之类的操作。")}</Text>}
-        >
-          {(expanded ? latest.processes : latest.processes.slice(0, TOP_PROCESSES)).map((process) => (
-            <HStack key={process.pid}>
-              <VStack alignment="leading" spacing={2}>
-                <Text lineLimit={1}>{process.name}</Text>
-                <Text font="caption" foregroundStyle="tertiaryLabel">{`pid ${process.pid}`}</Text>
-              </VStack>
-              <Spacer />
-              <VStack alignment="trailing" spacing={2}>
-                <Text font="subheadline" foregroundStyle={cpuColor(process.cpuPercent)}>
-                  {process.cpuPercent === null ? "—" : `${process.cpuPercent}%`}
-                </Text>
-                <Text font="caption" foregroundStyle="secondaryLabel">
-                  {process.memoryBytes === null ? "—" : formatBytes(process.memoryBytes)}
-                </Text>
-              </VStack>
-            </HStack>
-          ))}
-          {latest.processes.length > TOP_PROCESSES ? (
-            <Button title={expanded ? tr("收起") : tr("显示全部 {0} 项", latest.processes.length)}
-              action={() => setExpanded(value => !value)} />
-          ) : null}
-        </Section>
-      ) : null}
+      {section}
     </List>
   );
 }

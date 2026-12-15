@@ -1,5 +1,7 @@
 import { tr } from "../../core/i18n";
 import { api } from "../runtime"
+import { indexProcessApps } from "../../kit/processes"
+import { sessionOwner } from "../session"
 import type { PlistDict, DeviceSession, InstallProgress } from "rsd-sdk"
 import { ensureAfcDir } from "./afc"
 import { createLocalFileSource, preparePickedTestFile, removeTempTestFile } from "./benchmark"
@@ -22,7 +24,7 @@ export interface AppInstallStage {
   detail: string
 }
 
-export interface InstallIpaOptions {
+interface InstallIpaOptions {
   pickedPath?: string
   packageName?: string
   bytes?: Uint8Array
@@ -70,20 +72,51 @@ export function parseExtendedApps(result: PlistDict): DetailedAppEntry[] {
   return apps.sort((a, b) => a.name.localeCompare(b.name))
 }
 
+async function lookup(session: DeviceSession, applicationType: AppLookupScope, returnAttributes: string[], bundleIds?: string[]) {
+  const installer = await api.InstallationProxy.open(session, { label: "device-toolbox" })
+  try {
+    return await installer.lookup({ applicationType, returnAttributes, bundleIds })
+  } finally {
+    await installer.close()
+  }
+}
+
+// Do not infer "User" from a missing ApplicationType for process actions.
+export async function lookupUserApp(session: DeviceSession, id: string) {
+  const result = await lookup(session, "User", [
+    "CFBundleIdentifier", "CFBundleDisplayName", "CFBundleName", "CFBundleExecutable", "ApplicationType",
+  ], [id])
+  const app = result[id]
+  if (app?.ApplicationType !== "User" || app.CFBundleIdentifier !== id) return null
+  return {
+    bundleId: id,
+    name: asString(app.CFBundleDisplayName) || asString(app.CFBundleName) || id,
+    executable: asString(app.CFBundleExecutable),
+  }
+}
+
 export async function lookupApps(
   session: DeviceSession,
   scope: AppLookupScope = "User",
 ): Promise<DetailedAppEntry[]> {
-  const installer = await api.InstallationProxy.open(session, { label: "device-toolbox" })
-  try {
-    const result = await installer.lookup({
-      applicationType: scope,
-      returnAttributes: EXTENDED_ATTRIBUTES,
-    })
-    return parseExtendedApps(result)
-  } finally {
-    await installer.close()
-  }
+  return parseExtendedApps(await lookup(session, scope, EXTENDED_ATTRIBUTES))
+}
+
+// Both performance pages share the same Loopback owner but have distinct SDK
+// handles. Retain only the name index, never a page's service connection.
+const processIndexes = new WeakMap<ReturnType<typeof sessionOwner>, {
+  expires: number
+  ids: ReturnType<typeof indexProcessApps>
+}>()
+
+export async function processAppIndex(session: DeviceSession) {
+  const owner = sessionOwner(session)
+  const cached = processIndexes.get(owner)
+  if (cached && cached.expires > Date.now()) return cached.ids
+  const apps = await lookup(session, "Any", ["CFBundleExecutable", "CFBundleName", "CFBundleDisplayName"])
+  const ids = indexProcessApps(apps)
+  if (ids.size) processIndexes.set(owner, { ids, expires: Date.now() + 60_000 })
+  return ids
 }
 
 export async function installIpaPackage(

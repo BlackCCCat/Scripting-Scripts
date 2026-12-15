@@ -16,6 +16,7 @@ import { ZoomLink } from "./ZoomLink";
 import { useOverview, type Overview } from "./overview";
 
 function DeviceCard({ model, namespace }: { model: Overview; namespace: NamespaceID }) {
+  useLanguage();
   const { connected, pending, progress, link, active, error, changeConnection } = model;
   const busy = pending !== null;
   const status = busy ? (pending ? tr("连接中…") : tr("断开中…")) : connected ? tr("已连接") : tr("未连接");
@@ -99,7 +100,7 @@ export function Dashboard() {
             onDisappear={() => model.setVisible(false)}
             refreshable={model.refresh}
           >
-            <VStack key={locale} spacing={15} frame={{ maxWidth: 620 }} padding={{ horizontal: 18, top: 4, bottom: 24 }}>
+            <VStack spacing={15} frame={{ maxWidth: 620 }} padding={{ horizontal: 18, top: 4, bottom: 24 }}>
               <DeviceCard model={model} namespace={namespace} />
               <Meters model={model} namespace={namespace} />
               <QuickTools namespace={namespace} health={model.summary?.health} />

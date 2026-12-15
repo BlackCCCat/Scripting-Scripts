@@ -12,7 +12,7 @@ import { tr } from "../core/i18n";
 // **只订阅、只接收，不往外发。** PostNotification 能让系统做事（触发备份之类），
 // 那是另一回事，这里不碰。
 
-import { debugLog } from "../core/debug";
+import { debugMessage } from "../core/debug";
 import { withTimeout } from "../core/stream";
 import type { DeviceSession } from "./session";
 
@@ -67,7 +67,7 @@ export function describeEvent(name: string, at = Date.now()): DeviceEvent {
 /** 这么久没有任何事件就当连接废了。系统平时很安静，给足时间。 */
 const IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 
-export interface WatchOptions {
+interface WatchOptions {
   /** 要订阅的事件名。 */
   names: string[];
   onEvent: (event: DeviceEvent) => void;
@@ -88,7 +88,7 @@ export async function watchEvents(session: DeviceSession, options: WatchOptions)
   if (names.length === 0) throw new Error(tr("没有选中任何事件"));
   await session.withService(NOTIFICATION_SERVICE, async (client) => {
     for (const name of names) await client.send({ Command: "ObserveNotification", Name: name });
-    debugLog("events", `订阅了 ${names.length} 个事件`);
+    debugMessage("events", "订阅了 {0} 个事件", names.length);
     options.onReady?.();
     try {
       while (!options.shouldStop()) {
@@ -96,7 +96,7 @@ export async function watchEvents(session: DeviceSession, options: WatchOptions)
         if (message.Command !== "RelayNotification") continue;
         const name = typeof message.Name === "string" ? message.Name : "";
         if (!name) continue;
-        debugLog("events", `收到 ${name}`);
+        debugMessage("events", "收到 {0}", name);
         options.onEvent(describeEvent(name));
       }
     } finally {

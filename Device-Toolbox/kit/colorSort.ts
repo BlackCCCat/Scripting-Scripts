@@ -20,10 +20,7 @@ export interface ColorKey {
   chromatic: boolean;
   /** 0..360，已经平移过：偏紫的红也算红，彩虹从红开始。 */
   hue: number;
-  saturation: number;
   lightness: number;
-  /** 代表色，界面上画个色块用。 */
-  hex: string;
 }
 
 /** 饱和度低于它算灰。 */
@@ -50,14 +47,6 @@ function toHsl(r: number, g: number, b: number): { h: number; s: number; l: numb
   return { h: h * 60, s, l };
 }
 
-function hexOf(sample: ColorSample): string {
-  const part = (value: number) =>
-    Math.round(Math.min(1, Math.max(0, value)) * 255)
-      .toString(16)
-      .padStart(2, "0");
-  return `#${part(sample.red)}${part(sample.green)}${part(sample.blue)}`;
-}
-
 /** 从主色列表里挑代表色，算出排序键。列表为空返回 null（图标没取到）。 */
 export function colorKey(samples: ColorSample[]): ColorKey | null {
   if (samples.length === 0) return null;
@@ -66,13 +55,13 @@ export function colorKey(samples: ColorSample[]): ColorKey | null {
     if (sample.fraction < MIN_FRACTION) continue;
     const { h, s, l } = toHsl(sample.red, sample.green, sample.blue);
     if (s >= MIN_SATURATION && l >= MIN_LIGHTNESS && l <= MAX_LIGHTNESS) {
-      return { chromatic: true, hue: (h + HUE_SHIFT) % 360, saturation: s, lightness: l, hex: hexOf(sample) };
+      return { chromatic: true, hue: (h + HUE_SHIFT) % 360, lightness: l };
     }
   }
   // 一个有颜色的都没有：按占比最高的那个颜色算黑白灰
   const top = ordered[0];
-  const { h, s, l } = toHsl(top.red, top.green, top.blue);
-  return { chromatic: false, hue: h, saturation: s, lightness: l, hex: hexOf(top) };
+  const { h, l } = toHsl(top.red, top.green, top.blue);
+  return { chromatic: false, hue: h, lightness: l };
 }
 
 /** 按颜色建文件夹时的分组，也是文件夹名和先后顺序（彩虹顺序，黑白灰最后）。 */

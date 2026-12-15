@@ -1,4 +1,4 @@
-import { tr, isEnglish } from "../../core/i18n";
+import { tr, displayLocale } from "../../core/i18n";
 import { api } from "../runtime"
 import type { PlistValue, PlistDict } from "rsd-sdk"
 
@@ -18,7 +18,7 @@ export function formatValue(value: PlistValue | undefined): string {
   if (typeof value === "string") return value
   if (typeof value === "number" || typeof value === "bigint") return String(value)
   if (typeof value === "boolean") return value ? tr("是") : tr("否")
-  if (value instanceof Date) return value.toLocaleString((isEnglish() ? "en-US" : "zh-CN"))
+  if (value instanceof Date) return value.toLocaleString(displayLocale())
   if (value instanceof Uint8Array) return formatBytesValue(value)
   if (value instanceof api.PlistUid) return `UID(${value.value})`
   if (value instanceof api.PlistReal) return String(value.value)

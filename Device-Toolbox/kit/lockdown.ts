@@ -19,7 +19,7 @@ import { tr } from "../core/i18n";
 
 import { PReal, PUid, type PlistValue } from "../core/bplist";
 import { concat } from "../core/bytes";
-import { debugLog, describeError } from "../core/debug";
+import { debugMessage, describeError } from "../core/debug";
 import { BufferedReader, StreamClosedError, withTimeout, writeAll, type ByteStream } from "../core/stream";
 import { decodePlist, encodeXmlPlist, isPlistDict, type PlistDict } from "./plist";
 
@@ -262,7 +262,7 @@ export class RawPlistClient extends BasePlistClient {
     if (length <= 0 || length > RAW_MAX_FRAME) throw new Error(tr("{0} 回包长度异常 {1}", this.serviceName, length));
     const value = decodePlist(await this.readBody(length));
     const elapsed = Date.now() - started;
-    if (elapsed >= SLOW_REPLY) debugLog("shim", `${this.serviceName} 回包 ${length} 字节，用了 ${elapsed} ms（裸帧）`);
+    if (elapsed >= SLOW_REPLY) debugMessage("shim", "{0} 回包 {1} 字节，用了 {2} ms（裸帧）", this.serviceName, length, elapsed);
     return value;
   }
 
@@ -293,7 +293,7 @@ export class PlistServiceClient extends BasePlistClient {
 
   /** 连上服务端口并完成 RSDCheckin。失败时连接已经关掉。 */
   static async open(tunnel: VPNRSDTunnel, serviceName: string, port: number): Promise<PlistServiceClient> {
-    debugLog("shim", `${serviceName} 连接端口 ${port}…`);
+    debugMessage("shim", "{0} 连接端口 {1}…", serviceName, port);
     const connecting = tunnel.connect({ port });
     let raw: VPNRSDConnection;
     try {
@@ -313,7 +313,7 @@ export class PlistServiceClient extends BasePlistClient {
         帧上限被拒就退回原生默认的 1 MiB。大回包（misagent 的全量描述文件能到 2 MB）
         会因此失败，但总比整条路走不通强，而且日志里留了痕，一看就知道是上限的事。
       */
-      debugLog("shim", `${serviceName} 按 ${MAX_FRAME} 字节接管被拒，改用默认帧上限：${describeError(first)}`);
+      debugMessage("shim", "{0} 按 {1} 字节接管被拒，改用默认帧上限：{2}", serviceName, MAX_FRAME, describeError(first));
       try {
         adopted = DeviceServices.adopt(raw);
       } catch (second) {
@@ -330,7 +330,7 @@ export class PlistServiceClient extends BasePlistClient {
         但空串在原生那边未必算合法参数，交给它自己的默认值。
       */
       await withTimeout(client.connection.checkin(), 10000, tr("{0} 签到超时", serviceName));
-      debugLog("shim", `${serviceName} 签到完成`);
+      debugMessage("shim", "{0} 签到完成", serviceName);
       return client;
     } catch (error) {
       await client.close();
@@ -364,7 +364,7 @@ export class PlistServiceClient extends BasePlistClient {
     if (value === null) throw new StreamClosedError();
     const elapsed = Date.now() - started;
     // 壁纸、misagent 这类大包记一下耗时：卡在这里的话日志上看得见。
-    if (elapsed >= SLOW_REPLY) debugLog("shim", `${this.serviceName} 回包用了 ${elapsed} ms`);
+    if (elapsed >= SLOW_REPLY) debugMessage("shim", "{0} 回包用了 {1} ms", this.serviceName, elapsed);
     return fromNative(value);
   }
 

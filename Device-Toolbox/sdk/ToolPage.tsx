@@ -1,6 +1,6 @@
-import { actionStyle, pageSurface } from "../pages/appearance";
+import { actionStyle, pageBackdrop, pageBars } from "../pages/appearance";
 import { tr } from "../core/i18n";
-import { Button, NavigationStack, ProgressView, Text, VStack, useEffect, useState, type VirtualNode } from "scripting"
+import { Button, NavigationStack, ProgressView, Text, VStack, ZStack, useEffect, useState, type VirtualNode } from "scripting"
 import type { DeviceSession } from "rsd-sdk"
 import { describeError } from "../core/debug"
 import { SysmonPage } from "../pages/SysmonPage"
@@ -37,7 +37,7 @@ function AppInstaller({ session }: { session: DeviceSession }) {
 function tool(title: () => string, Page: (props: { session: DeviceSession }) => VirtualNode) {
   return function ToolPage() {
     const [session, setSession] = useState<DeviceSession | null>(null)
-    const [status, setStatus] = useState("")
+    const [status, setStatus] = useState(() => tr("正在准备设备服务…"))
     const [error, setError] = useState("")
     const [attempt, setAttempt] = useState(0)
     useEffect(() => {
@@ -46,8 +46,6 @@ function tool(title: () => string, Page: (props: { session: DeviceSession }) => 
       let unsubscribe: (() => void) | undefined
       const report = (text: string) => { if (!disposed) setStatus(text) }
       async function connect() {
-        setError("")
-        report(tr("正在准备设备服务…"))
         await prepareSdk(report)
         if (disposed) return
         report(tr("正在连接 Loopback…"))
@@ -74,17 +72,28 @@ function tool(title: () => string, Page: (props: { session: DeviceSession }) => 
 
     if (session) return <Page session={session} />
     return (
-      <VStack
-        {...pageSurface()}
+      <ZStack
+        frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
         navigationTitle={title()}
         navigationBarTitleDisplayMode="inline"
+        toolbarBackground={pageBars}
         toolbar={{ topBarTrailing: [] }}
-        spacing={12} padding={22} frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
       >
-        {!error ? <ProgressView /> : null}
-        <Text foregroundStyle={error ? "systemRed" : "secondaryLabel"}>{error || status}</Text>
-        {error ? <Button buttonStyle={actionStyle} title={tr("重试")} action={() => setAttempt(value => value + 1)} /> : null}
-      </VStack>
+        {pageBackdrop()}
+        <VStack spacing={12} padding={22}>
+          {!error ? <ProgressView progressViewStyle="circular" /> : null}
+          <Text foregroundStyle={error ? "systemRed" : "secondaryLabel"} multilineTextAlignment="center">
+            {error || status}
+          </Text>
+          {error ? (
+            <Button buttonStyle={actionStyle} title={tr("重试")} action={() => {
+              setError("")
+              setStatus(tr("正在准备设备服务…"))
+              setAttempt(value => value + 1)
+            }} />
+          ) : null}
+        </VStack>
+      </ZStack>
     )
   }
 }

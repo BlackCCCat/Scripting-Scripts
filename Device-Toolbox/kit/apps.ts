@@ -13,7 +13,7 @@ import { tr } from "../core/i18n";
 //   下次进页先显示上次的数，后台再刷新。
 
 import type { PlistValue } from "../core/bplist";
-import { debugLog } from "../core/debug";
+import { debugMessage } from "../core/debug";
 import { withTimeout } from "../core/stream";
 import { compareNames } from "./homeOrganize";
 import { isPlistDict, type PlistDict } from "./plist";
@@ -219,7 +219,7 @@ export async function readAppInventory(session: DeviceSession, report: (status: 
     );
     if (!isPlistDict(idReply.LookupResult)) throw new Error(tr("设备没有返回应用列表"));
     const ids = Object.keys(idReply.LookupResult);
-    debugLog("apps", `Lookup（只要 ID）回包 ${Date.now() - started} ms，${ids.length} 个`);
+    debugMessage("apps", "Lookup（只要 ID）回包 {0} ms，{1} 个", Date.now() - started, ids.length);
 
     const merged: PlistDict = {};
     for (let offset = 0; offset < ids.length; offset += LIST_CHUNK) {
@@ -233,11 +233,11 @@ export async function readAppInventory(session: DeviceSession, report: (status: 
       if (isPlistDict(reply.LookupResult)) Object.assign(merged, reply.LookupResult);
       if (ids.length > LIST_CHUNK) report(tr("读取应用信息 {0}/{1}…", Math.min(offset + LIST_CHUNK, ids.length), ids.length));
     }
-    debugLog("apps", `Lookup 分 ${Math.ceil(ids.length / LIST_CHUNK)} 批取完，共 ${Date.now() - started} ms`);
+    debugMessage("apps", "Lookup 分 {0} 批取完，共 {1} ms", Math.ceil(ids.length / LIST_CHUNK), Date.now() - started);
     return { merged, complete: ids.every(id => isPlistDict(merged[id])) };
   });
   const apps = parseApps(result.merged);
-  debugLog("apps", `解析出 ${apps.length} 个 App`);
+  debugMessage("apps", "解析出 {0} 个 App", apps.length);
   return { apps, complete: result.complete };
 }
 
@@ -253,7 +253,7 @@ export async function readAppDetail(session: DeviceSession, bundleId: string): P
   const result = response.LookupResult;
   const detail = isPlistDict(result) ? result[bundleId] : undefined;
   if (!isPlistDict(detail)) throw new Error(tr("设备没有返回这个 App 的信息"));
-  debugLog("apps", `${bundleId} 完整信息 ${Object.keys(detail).length} 个字段`);
+  debugMessage("apps", "{0} 完整信息 {1} 个字段", bundleId, Object.keys(detail).length);
   return detail;
 }
 
@@ -348,13 +348,13 @@ export async function readAppSizes(
           SIZE_CHUNK_TIMEOUT_MS,
         );
         done += chunk.length;
-        debugLog("apps", `占用空间 ${done}/${bundleIds.length}，已用 ${Date.now() - started} ms`);
+        debugMessage("apps", "占用空间 {0}/{1}，已用 {2} ms", done, bundleIds.length, Date.now() - started);
         onBatch(parseSizes(reply.LookupResult), done, bundleIds.length);
       }
     });
   const workers = Math.min(SIZE_WORKERS, chunks.length);
   const results = await Promise.allSettled(Array.from({ length: workers }, worker));
-  debugLog("apps", `占用空间取完：${workers} 路并发，${bundleIds.length} 个，${Date.now() - started} ms`);
+  debugMessage("apps", "占用空间取完：{0} 路并发，{1} 个，{2} ms", workers, bundleIds.length, Date.now() - started);
   const failure = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
   if (failure) throw failure.reason;
 }

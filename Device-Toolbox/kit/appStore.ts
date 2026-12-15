@@ -1,9 +1,11 @@
+import { english } from "../core/en";
+import { traditional } from "../core/traditional";
 import { tr } from "../core/i18n";
 // App Store 链接：按 bundle ID 查苹果的公开接口（itunes.apple.com/lookup），拿下载页链接和分类。
 //
 // 实测（2026-10-18）：
 //   - bundleId 可以逗号分隔一次查多个，结果里带 bundleId，查不到的直接不出现
-//   - lang 参数不影响分类名（总是英文），所以分类名在这里自己翻成中文
+//   - 缓存保留分类标识，界面和分享时再按当前语言翻译
 // 只发 bundle ID 和地区，别的什么都不发。接口有频率限制，所以只查用户选中的、一次一批，结果缓存。
 //
 // TestFlight、自签的 App 也拿去查：bundle ID 和 App Store 上的正式版一样时，能查到正式版的页面。
@@ -13,7 +15,7 @@ export interface StoreLink {
   url: string;
   /** App Store 上的名字，可能比主屏上的显示名长。 */
   name: string;
-  /** 中文分类名。 */
+  /** App Store 分类名。 */
   genre: string;
   /** 查到它的地区，如 cn、us。 */
   country: string;
@@ -24,37 +26,40 @@ export const LOOKUP_BATCH = 50;
 const LOOKUP_TIMEOUT_MS = 15000;
 
 /** App Store 的固定分类。没在表里的原样用英文。 */
-const GENRE_NAMES: Record<string, string> = {
-  get Books() { return tr("图书") },
-  get Business() { return tr("商务") },
-  get "Developer Tools"() { return tr("开发者工具") },
-  get Education() { return tr("教育") },
-  get Entertainment() { return tr("娱乐") },
-  get Finance() { return tr("财务") },
-  get "Food & Drink"() { return tr("美食佳饮") },
-  get Games() { return tr("游戏") },
-  get "Graphics & Design"() { return tr("图形和设计") },
-  get "Health & Fitness"() { return tr("健康健美") },
-  get Kids() { return tr("儿童") },
-  get Lifestyle() { return tr("生活") },
-  get "Magazines & Newspapers"() { return tr("报刊杂志") },
-  get Medical() { return tr("医疗") },
-  get Music() { return tr("音乐") },
-  get Navigation() { return tr("导航") },
-  get News() { return tr("新闻") },
-  get "Photo & Video"() { return tr("摄影与录像") },
-  get Productivity() { return tr("效率") },
-  get Reference() { return tr("参考资料") },
-  get Shopping() { return tr("购物") },
-  get "Social Networking"() { return tr("社交") },
-  get Sports() { return tr("体育") },
-  get Travel() { return tr("旅游") },
-  get Utilities() { return tr("工具") },
-  get Weather() { return tr("天气") },
-};
+const GENRES = {
+  "Books": "图书",
+  "Business": "商务",
+  "Developer Tools": "开发者工具",
+  "Education": "教育",
+  "Entertainment": "娱乐",
+  "Finance": "财务",
+  "Food & Drink": "美食佳饮",
+  "Games": "游戏",
+  "Graphics & Design": "图形和设计",
+  "Health & Fitness": "健康健美",
+  "Kids": "儿童",
+  "Lifestyle": "生活",
+  "Magazines & Newspapers": "报刊杂志",
+  "Medical": "医疗",
+  "Music": "音乐",
+  "Navigation": "导航",
+  "News": "新闻",
+  "Photo & Video": "摄影与录像",
+  "Productivity": "效率",
+  "Reference": "参考资料",
+  "Shopping": "购物",
+  "Social Networking": "社交",
+  "Sports": "体育",
+  "Travel": "旅游",
+  "Utilities": "工具",
+  "Weather": "天气",
+} as const;
 
-export function genreName(english: string): string {
-  return GENRE_NAMES[english] ?? english;
+export function genreName(value: string): string {
+  if (Object.hasOwn(GENRES, value)) return tr(GENRES[value as keyof typeof GENRES]);
+  // Older caches contain a translated label instead of the App Store identifier.
+  const key = Object.values(GENRES).find(label => label === value || traditional[label] === value || english[label] === value);
+  return key ? tr(key) : value;
 }
 
 /** 去掉统计参数（?uo=4），分享出去干净些。 */
@@ -84,14 +89,14 @@ export function parseLookup(json: unknown, country: string): Map<string, StoreLi
     links.set(record.bundleId, {
       url: cleanStoreUrl(record.trackViewUrl),
       name: typeof record.trackName === "string" ? record.trackName : record.bundleId,
-      genre: genreName(typeof record.primaryGenreName === "string" ? record.primaryGenreName : ""),
+      genre: typeof record.primaryGenreName === "string" ? record.primaryGenreName : "",
       country,
     });
   }
   return links;
 }
 
-export type JsonFetcher = (url: string) => Promise<unknown>;
+type JsonFetcher = (url: string) => Promise<unknown>;
 
 const defaultFetcher: JsonFetcher = async (url) => {
   const response = await fetch(url, { signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS) });
@@ -161,7 +166,7 @@ export async function findStoreLinks(
 export function shareText(entries: { name: string; link: StoreLink }[]): string {
   const groups = new Map<string, string[]>();
   for (const { name, link } of entries) {
-    const genre = link.genre || tr("其他");
+    const genre = genreName(link.genre) || tr("其他");
     groups.set(genre, [...(groups.get(genre) ?? []), `${name}  ${link.url}`]);
   }
   return [...groups].map(([genre, lines]) => `【${genre}】\n${lines.join("\n")}`).join("\n\n");

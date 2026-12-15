@@ -12,7 +12,7 @@ import { tr } from "../core/i18n";
 //
 // 只读：只发 IORegistry 查询，不写任何东西。
 
-import { debugLog, describeError } from "../core/debug";
+import { debugMessage, describeError } from "../core/debug";
 import { isNativeParseFailure, type PlistClient } from "./lockdown";
 import { isPlistDict, type PlistDict } from "./plist";
 import { DIAGNOSTICS_SERVICE, flattenSorted } from "./services";
@@ -131,7 +131,7 @@ export async function readRegistry(
   */
   const stuck = results.filter((result) => result.error && isNativeParseFailure(result.error));
   if (stuck.length > 0) {
-    debugLog("ioregistry", `${stuck.length} 条原生解不动，换裸帧重查：${stuck.map((r) => r.query.label).join("、")}`);
+    debugMessage("ioregistry", "{0} 条原生解不动，换裸帧重查：{1}", stuck.length, stuck.map((r) => r.query.label).join(", "));
     await session
       .withRawPlistService(DIAGNOSTICS_SERVICE, async (client) => {
         for (const result of stuck) {
@@ -140,7 +140,7 @@ export async function readRegistry(
           results[results.indexOf(result)] = retried;
         }
       })
-      .catch((error) => debugLog("ioregistry", "裸帧重查没跑成", describeError(error)));
+      .catch((error) => debugMessage("ioregistry", "裸帧重查没跑成 {0}", describeError(error)));
   }
 
   onProgress?.(entries.length, entries.length, "");
@@ -206,7 +206,7 @@ export async function readNodes(
   const pending = stuck.filter((item) => out[item.key] === undefined);
   if (pending.length === 0) return out;
 
-  debugLog("ioregistry", `${pending.length} 个候选原生解不动，换裸帧重查`);
+  debugMessage("ioregistry", "{0} 个候选原生解不动，换裸帧重查", pending.length);
   await session
     .withRawPlistService(DIAGNOSTICS_SERVICE, async (client) => {
       for (const { key, entry } of pending) {
@@ -215,11 +215,11 @@ export async function readNodes(
           const found = await nodeOf(client, entry);
           if (found) out[key] = found;
         } catch (error) {
-          debugLog("ioregistry", `${entry.label} 裸帧也不行`, describeError(error));
+          debugMessage("ioregistry", "{0} 裸帧也不行 {1}", entry.label, describeError(error));
         }
       }
     })
-    .catch((error) => debugLog("ioregistry", "裸帧重查没跑成", describeError(error)));
+    .catch((error) => debugMessage("ioregistry", "裸帧重查没跑成 {0}", describeError(error)));
 
   return out;
 }

@@ -12,6 +12,7 @@
 // 地址、设备标识这类拦不住的（排查时又确实需要），在导出那一刻统一打码，
 // 见 `core/redact.ts`。
 
+import { tr, type Phrase } from "./i18n";
 import { redactLog } from "./redact";
 
 /** 每行日志的前缀，用来在终端里和别的脚本区分开。 */
@@ -55,7 +56,9 @@ const RING_SIZE = 600;
 
 interface LogEntry {
   stamp: string;
-  line: string;
+  tag: string;
+  phrase: Phrase | null;
+  values: string[];
   /** 这一行连着刷了多少次。见 debugLog 里的折叠。 */
   count: number;
 }
@@ -72,27 +75,32 @@ function formatArg(value: unknown): string {
   }
 }
 
+// Keep only formatted arguments. Preview and export use the current language,
+// while raw protocol messages and values remain unchanged.
+function renderLine({ tag, phrase, values }: LogEntry): string {
+  return `[${LOG_PREFIX}:${tag}] ${phrase === null ? values.join(" ") : tr(phrase, ...values)}`;
+}
+
 export function debugLog(tag: string, ...args: unknown[]): void {
-  const line = `[${LOG_PREFIX}:${tag}] ${args.map(formatArg).join(" ")}`;
-  // 只留时分秒毫秒，日期对排查没用，反而占宽度。
+  record(tag, null, args.map(formatArg));
+}
+
+export function debugMessage(tag: string, phrase: Phrase, ...args: unknown[]): void {
+  record(tag, phrase, args.map(formatArg));
+}
+
+function record(tag: string, phrase: LogEntry["phrase"], values: string[]): void {
   const stamp = new Date().toISOString().slice(11, 23);
-
-  /*
-    连着刷的同一行只占一条，末尾累加次数。
-
-    保活续期、重试循环这类地方一秒能刷好几条，不折叠的话几十条噪音就把前面的
-    连接过程（握手、隧道、RSD）挤出缓冲区了——而那才是排查「连不上」要看的东西。
-  */
   const last = ring[ring.length - 1];
-  if (last && last.line === line) {
+  if (last && last.tag === tag && last.phrase === phrase && last.values.length === values.length
+      && values.every((value, i) => value === last.values[i])) {
     last.count += 1;
     last.stamp = stamp;
   } else {
-    ring.push({ stamp, line, count: 1 });
+    ring.push({ stamp, tag, phrase, values, count: 1 });
     if (ring.length > RING_SIZE) ring.shift();
   }
-
-  if (debugEcho()) console.log(line);
+  if (debugEcho()) console.log(renderLine(ring[ring.length - 1]));
 }
 
 /**
@@ -103,7 +111,7 @@ export function debugLog(tag: string, ...args: unknown[]): void {
  */
 export function debugLogText(options?: { raw?: boolean }): string {
   const text = ring
-    .map((entry) => (entry.count > 1 ? `${entry.stamp} ${entry.line} ×${entry.count}` : `${entry.stamp} ${entry.line}`))
+    .map(entry => `${entry.stamp} ${renderLine(entry)}${entry.count > 1 ? ` ×${entry.count}` : ""}`)
     .join("\n");
   return options?.raw ? text : redactLog(text);
 }

@@ -38,7 +38,8 @@ export function accumulate(history: SampleHistory, sample: SystemSample): Sample
     latest: {
       ...sample,
       cpuPercent: sample.cpuPercent ?? latest?.cpuPercent ?? null,
-      processes: sample.processes?.length ? sample.processes : latest?.processes ?? [],
+      processAt: sample.processAt ?? (sample.processes?.length ? sample.at : latest?.processAt),
+      processes: sample.processAt !== undefined || sample.processes?.length ? sample.processes : latest?.processes ?? [],
       memory: sample.memory?.size ? sample.memory : latest?.memory ?? sample.memory,
     },
     cpu: append(scopeChanged ? [] : history.cpu, sample.at, sample.cpuPercent),

@@ -259,9 +259,9 @@ export function DeveloperView({ session }: DeveloperViewProps) {
 
             {personalization ? (
               <SunkenSlot contentPadding={12} spacing={6}>
-                <KeyValueRow label="Board ID" value={`0x${personalization.boardId.toString(16)}`} monospaced />
+                <KeyValueRow label={tr("主板 ID")} value={`0x${personalization.boardId.toString(16)}`} monospaced />
                 <DividerLine />
-                <KeyValueRow label="Chip ID" value={`0x${personalization.chipId.toString(16)}`} monospaced />
+                <KeyValueRow label={tr("芯片 ID")} value={`0x${personalization.chipId.toString(16)}`} monospaced />
                 <DividerLine />
                 <KeyValueRow label={`Nonce (${personalization.nonceBytes}B)`} value={personalization.nonceHex || "-"} monospaced />
               </SunkenSlot>

@@ -1,9 +1,6 @@
 import { tr } from "./i18n";
 // 二进制 plist（bplist00）读写。
 //
-// 写用于 NSKeyedArchiver（DTX 的方法名与参数必须是归档后的 plist）；
-// 读用于解析配对文件与 DTX 回包里的 NSError。
-//
 // 只实现实际会碰到的类型：null/bool/int/real/data/string/array/dict/uid。
 // 不做对象去重——归档的对象图只有几个节点，去重省不下什么。
 
@@ -253,11 +250,6 @@ export function encodeBplist(root: PlistValue): Uint8Array {
 
 // ── 读 ────────────────────────────────────────────────────────────────────
 
-export interface ParsedBplist {
-  root: PlistValue;
-  objects: PlistValue[];
-}
-
 function readUIntBE(bytes: Uint8Array, offset: number, size: number): number {
   let value = 0;
   for (let i = 0; i < size; i++) value = value * 256 + bytes[offset + i];
@@ -276,7 +268,7 @@ export function isBplist(bytes: Uint8Array): boolean {
  * 解析 bplist。UID 原样保留为 PUid，由调用方（NSKeyedUnarchiver）解引用；
  * 嵌套容器按引用延迟解析，循环引用不会导致无限递归。
  */
-export function decodeBplist(bytes: Uint8Array): ParsedBplist {
+export function decodeBplist(bytes: Uint8Array): PlistValue {
   if (!isBplist(bytes)) throw new Error(tr("不是 bplist00 数据"));
   if (bytes.length < 40) throw new Error(tr("bplist 数据过短"));
 
@@ -399,8 +391,7 @@ export function decodeBplist(bytes: Uint8Array): ParsedBplist {
     return result;
   }
 
-  const objects: PlistValue[] = [];
-  for (let i = 0; i < count; i++) objects.push(parseAt(i));
-
-  return { root: parseAt(topObject), objects };
+  // 仍校验完整对象表。parseAt 已缓存解析结果，调用方只需要根值。
+  for (let i = 0; i < count; i++) parseAt(i);
+  return parseAt(topObject);
 }

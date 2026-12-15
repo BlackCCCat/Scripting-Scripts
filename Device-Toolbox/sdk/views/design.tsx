@@ -324,7 +324,7 @@ function ActionButton({
     >
       <HStack
         spacing={compact ? 5 : 8}
-        frame={compact ? { minHeight: 28 } : { minHeight: 24, maxWidth: "infinity" }}
+        frame={compact ? { minHeight: 28 } : { minHeight: 24, minWidth: 0, maxWidth: "infinity" }}
       >
         {isBusy ? <ProgressView controlSize="small" /> : systemImage ? (
           <Image systemName={systemImage} font={compact ? 13 : 16} fontWeight="medium" />

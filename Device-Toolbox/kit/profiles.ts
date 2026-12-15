@@ -8,7 +8,7 @@ import { tr } from "../core/i18n";
 // 这一段解开就行，不用解 CMS。
 
 import { utf8 } from "../core/bytes";
-import { debugLog } from "../core/debug";
+import { debugMessage } from "../core/debug";
 import type { AppEntry } from "./apps";
 import { isoSeconds } from "./dates";
 import { decodePlist, isPlistDict, type PlistDict } from "./plist";
@@ -139,7 +139,7 @@ function parseCertificates(value: PlistValue | undefined): CertInfo[] {
     if (!(der instanceof Uint8Array)) continue;
     const parsed = parseCertificate(der);
     if (parsed) certs.push(parsed);
-    else debugLog("misagent", `有一张证书解不开（${der.length} 字节）`);
+    else debugMessage("misagent", "有一张证书解不开（{0} 字节）", der.length);
   }
   return certs;
 }
@@ -201,7 +201,7 @@ export async function readProfiles(session: DeviceSession): Promise<ProfileEntry
   for (const blob of payload) {
     const dict = blob instanceof Uint8Array ? extractProfilePlist(blob) : null;
     if (dict) profiles.push(parseProfile(dict));
-    else debugLog("misagent", `有一个描述文件解不开（${blob instanceof Uint8Array ? `${blob.length} 字节` : typeof blob}）`);
+    else debugMessage("misagent", "有一个描述文件解不开（{0}）", blob instanceof Uint8Array ? `${blob.length} B` : typeof blob);
   }
   return sortProfiles(profiles);
 }

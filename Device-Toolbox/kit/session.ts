@@ -1,6 +1,6 @@
 import { tr } from "../core/i18n";
 // 设备工具箱仅借用 Loopback 的隧道句柄。配对、回环、RSD 握手和重建均由 Loopback 负责。
-import { debugLog, describeError } from "../core/debug";
+import { debugMessage, describeError } from "../core/debug";
 import { concat } from "../core/bytes";
 import { MAX_CHUNK, withTimeout, type ByteStream } from "../core/stream";
 import { isNativeParseFailure, PlistServiceClient, RawPlistClient, type PlistClient } from "./lockdown";
@@ -92,7 +92,7 @@ export class DeviceSession {
       });
     } catch (error) {
       if (!isNativeParseFailure(error) || sent > 1) throw error;
-      debugLog("session", `${label} 原生 plist 层解不动回包，换裸帧重来：${describeError(error)}`);
+      debugMessage("session", "{0} 原生 plist 层解不动回包，换裸帧重来：{1}", label, describeError(error));
       return await this.runPlistService(name, port, label, true, use, () => {});
     }
   }
@@ -137,11 +137,11 @@ export class DeviceSession {
   ): Promise<T> {
     const queued = Date.now();
     if (this.activeServices >= MAX_SERVICE_CONNECTIONS) {
-      debugLog("session", `${label} 等空闲连接（占用 ${this.activeServices}/${MAX_SERVICE_CONNECTIONS}，前面排着 ${this.waiting.length} 个）`);
+      debugMessage("session", "{0} 等空闲连接（占用 {1}/{2}，前面排着 {3} 个）", label, this.activeServices, MAX_SERVICE_CONNECTIONS, this.waiting.length);
     }
     await this.acquireSlot();
     const started = Date.now();
-    if (started - queued > 100) debugLog("session", `${label} 排队 ${started - queued} ms 后拿到连接`);
+    if (started - queued > 100) debugMessage("session", "{0} 排队 {1} ms 后拿到连接", label, started - queued);
     let client: PlistClient | null = null;
     let connection: ByteStream | null = null;
     try {
@@ -153,7 +153,7 @@ export class DeviceSession {
       } else {
         client = await PlistServiceClient.open(this.tunnel.handle, name, port);
       }
-      debugLog("session", `${label} 连接 + 签到 ${Date.now() - started} ms${raw ? "（裸帧）" : ""}`);
+      debugMessage("session", "{0} 连接 + 签到 {1} ms{2}", label, Date.now() - started, raw ? " (raw)" : "");
       return await use(client);
     } finally {
       reportSent(client?.sentMessages ?? 0);
@@ -161,7 +161,7 @@ export class DeviceSession {
       // 签到失败时连接尚未移交给 client。
       if (!client) await connection?.close().catch(() => undefined);
       this.releaseSlot();
-      debugLog("session", `${label} 用完归还，共 ${Date.now() - started} ms`);
+      debugMessage("session", "{0} 用完归还，共 {1} ms", label, Date.now() - started);
     }
   }
 
@@ -212,12 +212,12 @@ export class DeviceSession {
     try {
       connection = await withTimeout(this.tunnel.handle.connect({ port }), 10000, tr("{0} 连接超时", label));
       const stream = await withTimeout(rsdCheckinRaw(connection, label), 15000, tr("{0} 签到超时", label));
-      debugLog("session", `${label} 签到+裸连接 ${Date.now() - started} ms`);
+      debugMessage("session", "{0} 签到+裸连接 {1} ms", label, Date.now() - started);
       return await use(stream);
     } finally {
       await connection?.close().catch(() => undefined);
       this.releaseSlot();
-      debugLog("session", `${label} 用完归还，共 ${Date.now() - started} ms`);
+      debugMessage("session", "{0} 用完归还，共 {1} ms", label, Date.now() - started);
     }
   }
 
@@ -241,7 +241,7 @@ export class DeviceSession {
       adopted = DeviceServices.adopt(connection, { maximumFrameBytes: 8 * 1024 * 1024 });
       await withTimeout(adopted.checkin(), 10000, tr("{0} 签到超时", label));
       afc = await withTimeout(adopted.openAFC(), 10000, tr("{0} AFC 打开超时", label));
-      debugLog("session", `${label} AFC 就绪 ${Date.now() - started} ms`);
+      debugMessage("session", "{0} AFC 就绪 {1} ms", label, Date.now() - started);
       return await use(afc);
     } finally {
       // adopt 之后 connection 归原生托管，afc.close 会一并收掉；
@@ -249,7 +249,7 @@ export class DeviceSession {
       await afc?.close().catch(() => undefined);
       if (!adopted) await connection?.close().catch(() => undefined);
       this.releaseSlot();
-      debugLog("session", `${label} AFC 用完归还，共 ${Date.now() - started} ms`);
+      debugMessage("session", "{0} AFC 用完归还，共 {1} ms", label, Date.now() - started);
     }
   }
 

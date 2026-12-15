@@ -201,7 +201,7 @@ export function CoreDeviceView({ session }: CoreDeviceViewProps) {
         options={[
           { label: tr("设备信息"), value: "info" },
           { label: tr("应用与进程"), value: "apps" },
-          { label: "XPC Ping", value: "ping" },
+          { label: tr("XPC 延迟"), value: "ping" },
         ]}
         value={tab}
         onChanged={next => {
@@ -249,7 +249,7 @@ export function CoreDeviceView({ session }: CoreDeviceViewProps) {
 
           {overview.deviceRows.length > 0 ? (
             <BentoCard spacing={8}>
-              <SectionHeader title="DeviceInfo" />
+              <SectionHeader title={tr("设备信息")} />
               {overview.deviceRows.map((row, idx, list) => (
                 <KeyValueRow key={row.key} label={row.key} value={row.value} showDivider={idx < list.length - 1} />
               ))}
@@ -258,7 +258,7 @@ export function CoreDeviceView({ session }: CoreDeviceViewProps) {
 
           {overview.lockRows.length > 0 ? (
             <BentoCard spacing={8}>
-              <SectionHeader title="LockState" />
+              <SectionHeader title={tr("锁定状态")} />
               {overview.lockRows.map((row, idx, list) => (
                 <KeyValueRow key={row.key} label={row.key} value={row.value} showDivider={idx < list.length - 1} />
               ))}
@@ -345,14 +345,14 @@ export function CoreDeviceView({ session }: CoreDeviceViewProps) {
         <>
           <HStack spacing={10}>
             <PrimaryButton
-              title="Ping appservice"
+              title={tr("测试应用服务")}
               systemImage="antenna.radiowaves.left.and.right"
               isBusy={busy === "ping"}
               isDisabled={Boolean(busy)}
               action={() => { void handlePing(api.SERVICES.coreDeviceAppService) }}
             />
             <SecondaryButton
-              title="Ping deviceinfo"
+              title={tr("测试设备信息服务")}
               systemImage="info.circle"
               isBusy={busy === "ping"}
               isDisabled={Boolean(busy)}
@@ -363,7 +363,7 @@ export function CoreDeviceView({ session }: CoreDeviceViewProps) {
           {pingResult ? (
             <BentoCard spacing={8}>
               <KeyValueRow label={tr("目标服务")} value={pingResult.serviceName} monospaced showDivider />
-              <KeyValueRow label="HTTP/2 PING RTT" value={`${pingResult.rttMs} ms`} />
+              <KeyValueRow label={tr("HTTP/2 往返时间")} value={`${pingResult.rttMs} ms`} />
             </BentoCard>
           ) : null}
         </>

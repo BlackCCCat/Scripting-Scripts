@@ -14,12 +14,14 @@ export function pageBackdrop() {
   );
 }
 
+export const pageBars = { style: paper, bars } as const;
+
 export function pageSurface() {
   return {
     background: pageBackdrop(),
     scrollContentBackground: "hidden" as const,
     scrollEdgeEffectHidden: supportsGlass ? "vertical" as const : undefined,
-    toolbarBackground: { style: paper, bars } as const,
+    toolbarBackground: pageBars,
   };
 }
 

@@ -23,7 +23,7 @@ import {
   type Color,
 } from "scripting";
 import type { PlistDict } from "../kit/plist";
-import { debugLog, describeError } from "../core/debug";
+import { debugMessage, describeError } from "../core/debug";
 import {
   entitlementHighlights,
   infoHighlights,
@@ -50,7 +50,7 @@ import {
   type AppSort,
   type AppSource,
 } from "../kit/apps";
-import { findStoreLinks, shareText, type StoreLink } from "../kit/appStore";
+import { findStoreLinks, genreName, shareText, type StoreLink } from "../kit/appStore";
 import { loadIconsWithCache } from "../kit/cache";
 import { deviceHub } from "../kit/hub";
 import {
@@ -254,7 +254,7 @@ function AppDetailPage({ app, icon, onUninstalled }: { app: AppEntry; icon: UIIm
         {link ? (
           [
             <ValueRow key="url" label={tr("链接")} value={link.url} />,
-            <ValueRow key="genre" label={tr("分类")} value={link.genre || "—"} />,
+            <ValueRow key="genre" label={tr("分类")} value={genreName(link.genre) || "—"} />,
             <Button key="share" title={tr("分享链接")} systemImage="square.and.arrow.up" action={() => void ShareSheet.present([link.url])} />,
             <Button key="open" title={tr("在 App Store 打开")} systemImage="arrow.up.forward.app" action={() => void Safari.openURL(link.url)} />,
           ]
@@ -325,7 +325,7 @@ export function AppsPage() {
       );
     } catch (error) {
       // 取不到就显示占位方块，不影响别的
-      debugLog("apps", "图标没取到", describeError(error));
+      debugMessage("apps", "图标没取到 {0}", describeError(error));
     } finally {
       setIconStatus("");
       iconsBusy.current = false;
@@ -392,7 +392,7 @@ export function AppsPage() {
     // 安装时间在主屏布局里，顺带读一次；读不到不影响别的
     readHomeLayout(session)
       .then((layout) => setInstalledAt(installTimes(layout.raw)))
-      .catch((error) => debugLog("apps", "安装时间没取到", describeError(error)));
+      .catch((error) => debugMessage("apps", "安装时间没取到 {0}", describeError(error)));
     setTimeout(() => void loadIcons(ids), 0);
     setTimeout(() => void loadSizes(apps, complete ? "complete" : "partial"), 0);
     return apps;

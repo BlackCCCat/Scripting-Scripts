@@ -13,7 +13,7 @@ import { tr } from "../core/i18n";
 // 为什么不用 Conversation API（startConversation / present）：那是系统托管的聊天页，
 // 脚本拿不回模型的输出，没法据此改主屏。
 
-import { debugLog, describeError } from "../core/debug";
+import { debugMessage, describeError } from "../core/debug";
 import { delay, withTimeout } from "../core/stream";
 import type { LooseApp } from "./homeOrganize";
 import { FOLDER_NAME_LIMIT } from "./homeOrganize";
@@ -320,7 +320,7 @@ async function streamOnce(
   } finally {
     if (control) control.cancel = undefined;
   }
-  debugLog("ai", `流式收完：正文 ${text.length} 字，推理 ${reasoning} 字`);
+  debugMessage("ai", "流式收完：正文 {0} 字，推理 {1} 字", text.length, reasoning);
   return text;
 }
 
@@ -341,16 +341,16 @@ export async function askOrganizer(
   }
   const prompt = buildPrompt(apps, history, currentPlan, loadStylePrompt(), options.folderApps ?? 0);
   const modelText = model ? `${typeof model.provider === "string" ? model.provider : model.provider.custom}${model.modelId ? ` · ${model.modelId}` : ""}` : tr("默认模型");
-  debugLog("ai", `发请求（流式）：${apps.length} 个散放 App，提示词 ${prompt.length} 字，模型 ${modelText}`);
+  debugMessage("ai", "发请求（流式）：{0} 个散放 App，提示词 {1} 字，模型 {2}", apps.length, prompt.length, modelText);
   const MAX_ATTEMPTS = 2;
   for (let attempt = 1; ; attempt++) {
     const started = Date.now();
     try {
       const reply = parseReply(extractJson(await streamOnce(prompt, model, options.onProgress, options.control)));
-      debugLog("ai", `第 ${attempt} 次成功，用了 ${Date.now() - started} ms，动作 ${reply.action}`);
+      debugMessage("ai", "第 {0} 次成功，用了 {1} ms，动作 {2}", attempt, Date.now() - started, reply.action);
       return reply;
     } catch (error) {
-      debugLog("ai", `第 ${attempt} 次失败，用了 ${Date.now() - started} ms：${describeError(error)}`);
+      debugMessage("ai", "第 {0} 次失败，用了 {1} ms：{2}", attempt, Date.now() - started, describeError(error));
       if (attempt >= MAX_ATTEMPTS || !isRetryable(error)) throw error;
       options.onRetry?.(attempt + 1, transientReason(error));
       await delay(1500);

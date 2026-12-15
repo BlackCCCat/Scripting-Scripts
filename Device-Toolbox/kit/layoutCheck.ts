@@ -15,7 +15,7 @@ import { tr } from "../core/i18n";
 // 日志留着防回归：哪天又有人说设置丢了，先看重读后的比对有没有「第 x 个变了」。
 
 import { PReal, type PlistValue } from "../core/bplist";
-import { debugLog } from "../core/debug";
+import { debugLog, debugMessage } from "../core/debug";
 import { isPlistDict, type PlistDict } from "./plist";
 import { formatValue } from "./services";
 
@@ -82,9 +82,9 @@ export function widgetDiff(before: PlistValue, after: PlistValue): string[] {
 export function logWidgetCheck(expected: PlistValue, actual: PlistValue): void {
   const first = widgetEntries(expected)[0];
   if (first) {
-    debugLog("layout", `第 1 个小组件的字段：${Object.entries(first).map(([key, value]) => `${key}=${short(value)}`).join("，")}`);
+    debugMessage("layout", "第 1 个小组件的字段：{0}", Object.entries(first).map(([key, value]) => `${key}=${short(value)}`).join(", "));
   }
   const suspicious = suspiciousValues(expected);
-  debugLog("layout", `可能在写回时变样的值：${suspicious.join("；") || "没有"}`);
+  debugMessage("layout", "可能在写回时变样的值：{0}", suspicious.join("; ") || "—");
   for (const line of widgetDiff(expected, actual)) debugLog("layout", line);
 }

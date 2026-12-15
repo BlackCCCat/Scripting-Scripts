@@ -1,12 +1,12 @@
 import { Button, Chart, HStack, LineChart, List, NavigationLink, Picker, Section, Spacer, Text, VStack, useMemo, useState } from "scripting"
-import { isEnglish, tr } from "../core/i18n"
+import { displayLocale, tr } from "../core/i18n"
 import { baseline, changes, usage, type Metric, type Period, type Snapshot } from "../kit/appGrowth"
 import { formatBytes } from "../kit/services"
 import { AppIcon } from "./AppIcon"
 import { pageSurface, toolbarIcon } from "./appearance"
 
 function timestamp(at: number) {
-  return new Date(at).toLocaleString(isEnglish() ? "en-US" : "zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })
+  return new Date(at).toLocaleString(displayLocale(), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })
 }
 
 function total(n: number | null) { return n === null ? "—" : formatBytes(n) }

@@ -1,5 +1,5 @@
 import { Script } from "scripting";
-import { debugLog, describeError } from "../core/debug";
+import { debugMessage, describeError } from "../core/debug";
 
 type AudioTask = "apps-icons" | "apps-sizes" | "home-icons" | "sysmon" | "events";
 type Mode = "audio" | "location";
@@ -20,16 +20,16 @@ async function stop() {
   try {
     await BackgroundKeeper.stopKeepAlive();
   } catch (error) {
-    debugLog("keepalive", "释放失败", describeError(error));
+    debugMessage("keepalive", "释放失败 {0}", describeError(error));
   }
 }
 
 async function restoreAudio() {
   if (users.audio === 0) return;
   try {
-    if (!await BackgroundKeeper.keepAlive()) debugLog("keepalive", "恢复音频保活失败");
+    if (!await BackgroundKeeper.keepAlive()) debugMessage("keepalive", "恢复音频保活失败");
   } catch (error) {
-    debugLog("keepalive", "恢复音频保活失败", describeError(error));
+    debugMessage("keepalive", "恢复音频保活失败 {0}", describeError(error));
   }
 }
 
@@ -62,9 +62,9 @@ export async function acquireBatteryBackground(signal: AbortSignal): Promise<Bat
           signal.addEventListener("abort", () => { void release("location"); });
           return "active";
         }
-        debugLog("keepalive", "定位保活未启动", state.modeStates.location.lastFailure ?? state.modeStates.location.status);
+        debugMessage("keepalive", "定位保活未启动 {0}", state.modeStates.location.lastFailure ?? state.modeStates.location.status);
       } catch (error) {
-        debugLog("keepalive", "定位保活失败", describeError(error));
+        debugMessage("keepalive", "定位保活失败 {0}", describeError(error));
       }
       // A failed mode switch preserves the host's previous audio request.
       if (started && !users.location) {
@@ -74,7 +74,7 @@ export async function acquireBatteryBackground(signal: AbortSignal): Promise<Bat
       return "unavailable";
     });
   } catch (error) {
-    debugLog("keepalive", "定位授权或状态查询失败", describeError(error));
+    debugMessage("keepalive", "定位授权或状态查询失败 {0}", describeError(error));
     return "unavailable";
   }
 }
@@ -88,7 +88,7 @@ export async function withKeepAlive<T>(owner: AudioTask, work: () => Promise<T>)
       users.audio++;
       return true;
     } catch (error) {
-      debugLog("keepalive", `${owner} 申请保活失败`, describeError(error));
+      debugMessage("keepalive", "{0} 申请保活失败 {1}", owner, describeError(error));
       return false;
     }
   });

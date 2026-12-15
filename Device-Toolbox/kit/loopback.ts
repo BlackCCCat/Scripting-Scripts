@@ -10,7 +10,13 @@ import {
 } from "./client/loopback";
 
 export type Installation = "installed" | "missing" | "unknown";
-export const installHint = () => tr("请在「连接设置」中安装 Loopback，再重新检测。");
+export const installHint = () => tr("请先安装 Loopback，然后到「连接设置」中重新检测。");
+
+export class LoopbackMissingError extends Error {
+  constructor() {
+    super(installHint());
+  }
+}
 
 /** 自动检测只读清单。旧版无法列出脚本时，用户可主动查询状态，不建立隧道。 */
 export async function detectLoopback(allowStatus = false): Promise<Installation> {
@@ -36,7 +42,7 @@ export type Tunnel =
   | { kind: "bridge"; handle: LoopbackTunnel };
 
 async function acquire(): Promise<Tunnel> {
-  if (await detectLoopback() === "missing") throw new Error(installHint());
+  if (await detectLoopback() === "missing") throw new LoopbackMissingError();
   if (typeof ScriptSession === "undefined" || typeof ScriptSession.call !== "function") {
     throw new Error(tr("当前 Scripting 不支持跨脚本连接，请更新 Scripting。"));
   }
@@ -80,7 +86,7 @@ export async function borrowTunnel(log: (message: string) => void) {
     }
   } catch (error) {
     const code = (error as { code?: string } | null)?.code;
-    if (code === "SCRIPT_SESSION_SCRIPT_NOT_FOUND") throw new Error(installHint());
+    if (code === "SCRIPT_SESSION_SCRIPT_NOT_FOUND") throw new LoopbackMissingError();
     if (code === "SCRIPT_INVOCATION_BLOCKED") throw new Error(tr("请允许设备工具箱调用 Loopback 后重试。"));
     if (code === "SCRIPT_SESSION_SERVER_NOT_REGISTERED") throw new Error(tr("Loopback 未提供跨脚本服务，请更新并运行 Loopback。"));
     if (code === "SCRIPT_SESSION_START_FAILED") throw new Error(tr("Loopback 启动失败，请单独运行它检查脚本。"));

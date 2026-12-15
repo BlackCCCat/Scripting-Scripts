@@ -10,7 +10,7 @@ import { tr } from "../core/i18n";
 
 import { PReal, type PlistValue } from "../core/bplist";
 import { toHex } from "../core/bytes";
-import { debugLog, describeError } from "../core/debug";
+import { debugMessage, describeError } from "../core/debug";
 import { ymdhm } from "./dates";
 import { withWidgetIdentifiers } from "./homeEdit";
 import type { PlistClient } from "./lockdown";
@@ -390,12 +390,12 @@ function batteryReader(client: PlistClient, shouldStop?: () => boolean) {
       const pack = await ioRegistry(client, { EntryClass: "AppleSmartBatteryPack" });
       const temperature = pack && batteryTemperature(pack);
       if (temperature !== null) {
-        debugLog("battery", "温度来源 AppleSmartBatteryPack");
+        debugMessage("battery", "温度来源 AppleSmartBatteryPack");
         return { ...registry, Temperature: temperature };
       }
-      debugLog("battery", "AppleSmartBatteryPack 未返回当前温度");
+      debugMessage("battery", "AppleSmartBatteryPack 未返回当前温度");
     } catch (error) {
-      debugLog("battery", "补查 AppleSmartBatteryPack 失败", describeError(error));
+      debugMessage("battery", "补查 AppleSmartBatteryPack 失败 {0}", describeError(error));
     }
     retryPackAt = Date.now() + 30_000;
     return registry;
@@ -519,20 +519,27 @@ const TEMPERATURE_HINT = /[Tt]emperature|[Tt]hermal|Temp(?![a-z])/;
  */
 function logBattery(tag: string, report: BatteryReport): void {
   const show = (value: number | boolean | null) => (value === null ? "?" : String(value));
-  debugLog(
+  debugMessage(
     "battery",
-    `${tag}：电量 ${show(report.chargePercent)}% · 电压 ${show(report.voltageV)} V · 电流 ${show(report.amperageMA)} mA · ` +
-      `功率 ${show(report.powerW)} W · 温度 ${show(report.temperatureC)}°C · 充电中 ${show(report.isCharging)} · 接电 ${show(report.externalConnected)}`,
+    "{0}：电量 {1}% · 电压 {2} V · 电流 {3} mA · 功率 {4} W · 温度 {5}°C · 充电中 {6} · 接电 {7}",
+    tag,
+    show(report.chargePercent),
+    show(report.voltageV),
+    show(report.amperageMA),
+    show(report.powerW),
+    show(report.temperatureC),
+    show(report.isCharging),
+    show(report.externalConnected),
   );
   const fields = report.raw.filter(([key]) => TEMPERATURE_HINT.test(key)).map(([key, value]) => `${key}=${value}`);
-  debugLog("battery", `温度相关原始字段：${fields.join("，") || "（没有）"}`);
+  debugMessage("battery", "温度相关原始字段：{0}", fields.join(", ") || "—");
 }
 
 export async function readBattery(session: DeviceSession): Promise<BatteryReport> {
   const registry = await session.withService(DIAGNOSTICS_SERVICE, async (client) => {
     const read = batteryReader(client);
     const found = await read();
-    await client.send({ Request: "Goodbye" }).catch((error) => debugLog("battery", "Goodbye 没发出去", describeError(error)));
+    await client.send({ Request: "Goodbye" }).catch((error) => debugMessage("battery", "Goodbye 没发出去 {0}", describeError(error)));
     return found;
   });
   if (!registry) {
@@ -684,7 +691,7 @@ export async function writeHomeLayout(session: DeviceSession, raw: PlistValue): 
   if (!Array.isArray(raw) || raw.length === 0) throw new Error(tr("布局格式不对，拒绝写入"));
   // 单独摆放的小组件补上实例 ID，不然写回后它的设置会被重置（见 withWidgetIdentifiers）
   const { layout, patched } = withWidgetIdentifiers(raw);
-  if (patched > 0) debugLog("layout", `写回前给 ${patched} 个单独摆放的小组件补了 uniqueIdentifier`);
+  if (patched > 0) debugMessage("layout", "写回前给 {0} 个单独摆放的小组件补了 uniqueIdentifier", patched);
   await session.withService(SPRINGBOARD_SERVICE, async (client) => {
     await client.send({ command: "setIconState", iconState: layout, formatVersion: "2" });
     await new Promise<void>((resolve) => setTimeout(resolve, 800));
@@ -748,7 +755,7 @@ export async function readIcons(
           }
         } catch (error) {
           // 系统 App、已卸载的占位都可能取不到，单个失败不影响其余
-          debugLog("springboard", `${bundleId} 图标取不到`, describeError(error));
+          debugMessage("springboard", "{0} 图标取不到 {1}", bundleId, describeError(error));
           timedOut = error instanceof Error && /超时|timed out|timeout/i.test(error.message);
         }
         onProgress?.(index, bundleIds.length);
@@ -769,7 +776,7 @@ export async function readWallpapers(session: DeviceSession): Promise<{ home: Ui
         const response = await client.request({ command: "getWallpaperPreviewImage", wallpaperName }, 30000);
         return response.pngData instanceof Uint8Array && response.pngData.length > 0 ? response.pngData : null;
       } catch (error) {
-        debugLog("springboard", `${wallpaperName} 壁纸取不到`, describeError(error));
+        debugMessage("springboard", "{0} 壁纸取不到 {1}", wallpaperName, describeError(error));
         return null;
       }
     };

@@ -1,6 +1,6 @@
 import { AppEvents, useEffect, useRef, useState } from "scripting";
 import { describeError } from "../core/debug";
-import { tr, isEnglish } from "../core/i18n";
+import { tr, displayLocale } from "../core/i18n";
 import { shouldEndOnUnplug } from "../kit/batteryCard";
 import { appendSample, type CurveSample } from "../kit/batteryCurve";
 import { deviceHub } from "../kit/hub";
@@ -148,7 +148,7 @@ export function useBatteryMonitor() {
   const last = samples[samples.length - 1];
   return {
     samples, live, liveError, cardNote, background, cardEnabled, backgroundEnabled,
-    updatedAt: last ? new Date(last.at).toLocaleTimeString(isEnglish() ? "en-US" : "zh-CN", { hour12: false }) : "",
+    updatedAt: last ? new Date(last.at).toLocaleTimeString(displayLocale(), { hour12: false }) : "",
     task: { data: report, error, status, loading, reload: () => start(true) },
     refresh: () => start(false),
     toggleLive() { if (live) stop(); else void start(true); },

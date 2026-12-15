@@ -1,5 +1,6 @@
 import { pageSurface, toolbarIcon } from "../appearance";
-import { tr } from "../../core/i18n";
+import type { Locale } from "../../core/language";
+import { localized, tr, type Phrase } from "../../core/i18n";
 import {
   Button, Divider, ForEach, HStack, Image, List, NamespaceReader, Section, Spacer, Text,
   VStack, useEffect, useObservable, useState, type Color,
@@ -19,50 +20,50 @@ import {
   LogPage, PerformancePage, ProcessPage, ProfileManagerPage, SpringBoardPage, TransferPage,
 } from "../../sdk/ToolPage";
 
+import { canFavorite, favoriteIDs } from "./shortcuts";
 import { deviceName } from "./DeviceArt";
 import { useLanguage } from "../useLanguage";
 import { ZoomLink, zoomSource, zoomTransition } from "./ZoomLink";
 
 const tools = {
-  info: { get title() { return tr("设备信息") }, get detail() { return tr("型号、存储与序列号") }, icon: "iphone", color: "systemBlue", page: InfoPage },
-  battery: { get title() { return tr("电池健康") }, get detail() { return tr("容量、温度与充电曲线") }, icon: "battery.100percent", color: "systemGreen", page: BatteryPage },
-  sysmon: { get title() { return tr("实时性能") }, get detail() { return tr("CPU 与内存实时曲线") }, icon: "waveform.path.ecg", color: "systemRed", page: PerformancePage },
-  processes: { get title() { return tr("进程占用") }, get detail() { return tr("按 CPU 排序，查看内存占用") }, icon: "chart.bar.fill", color: "systemIndigo", page: ProcessPage },
-  files: { get title() { return tr("文件管理") }, get detail() { return tr("浏览、预览与传输设备文件") }, icon: "folder.fill", color: "systemBlue", page: FilesPage },
-  containers: { get title() { return tr("应用容器") }, get detail() { return tr("访问应用共享的文稿和目录") }, icon: "shippingbox.fill", color: "systemOrange", page: ContainersPage },
-  installer: { get title() { return tr("应用安装") }, get detail() { return tr("安装 IPA、查找和卸载应用") }, icon: "square.and.arrow.down.fill", color: "systemGreen", page: InstallPage },
-  transfer: { get title() { return tr("传输测速") }, get detail() { return tr("双向读写与文件校验") }, icon: "speedometer", color: "systemTeal", page: TransferPage },
-  desktop: { get title() { return tr("桌面与图标") }, get detail() { return tr("屏幕方向、图标与壁纸预览") }, icon: "apps.iphone", color: "systemPurple", page: SpringBoardPage },
-  manage: { get title() { return tr("描述文件管理") }, get detail() { return tr("安装、移除和检查权限") }, icon: "doc.badge.gearshape", color: "systemBlue", page: ProfileManagerPage },
-  developer: { get title() { return tr("开发者镜像") }, get detail() { return tr("个性化信息、挂载和卸载") }, icon: "externaldrive.fill", color: "systemIndigo", page: DeveloperPage },
-  logs: { get title() { return tr("日志与通知") }, get detail() { return tr("系统日志、崩溃报告与通知") }, icon: "doc.text.magnifyingglass", color: "systemGray", page: LogPage },
-  instruments: { get title() { return tr("DVT 仪器箱") }, get detail() { return tr("截图、模拟定位、进程与诊断") }, icon: "wrench.and.screwdriver.fill", color: "systemOrange", page: InstrumentsPage },
-  coredevice: { title: "CoreDevice XPC", get detail() { return tr("设备状态、应用与进程") }, icon: "cpu", color: "systemTeal", page: CoreDevicePage },
-  events: { get title() { return tr("系统事件") }, get detail() { return tr("查看实时系统事件") }, icon: "bolt.fill", color: "systemOrange", page: EventsPage },
-  hardware: { get title() { return tr("硬件与服务") }, get detail() { return tr("硬件规格、硬件树、镜像与 RSD 服务") }, icon: "cpu.fill", color: "systemGray", page: LowLevelPage },
-  apps: { get title() { return tr("应用管理") }, get detail() { return tr("版本、来源与占用空间") }, icon: "square.stack.3d.up.fill", color: "systemOrange", page: AppsPage },
-  home: { get title() { return tr("主屏布局") }, get detail() { return tr("整理、备份与导出") }, icon: "square.grid.3x3.fill", color: "systemIndigo", page: HomeScreenPage },
-  beep: { get title() { return tr("通话录音提示音") }, get detail() { return tr("查看提示音状态") }, icon: "speaker.slash.fill", color: "systemMint", page: BeepPage },
-  profiles: { get title() { return tr("签名到期") }, get detail() { return tr("有效期与关联应用") }, icon: "calendar", color: "systemTeal", page: ProfilesPage },
-  sign: { get title() { return tr("签名检查") }, get detail() { return tr("排查应用签名问题") }, icon: "checkmark.seal.fill", color: "systemPurple", page: SignCheckPage },
-  config: { get title() { return tr("配置描述文件") }, get detail() { return tr("VPN、根证书与网页剪辑") }, icon: "doc.badge.gearshape.fill", color: "systemGray", page: ConfigProfilesPage },
+  info: { title: "设备信息", detail: "型号、存储与序列号", icon: "iphone", color: "systemBlue", page: InfoPage },
+  battery: { title: "电池健康", detail: "容量、温度与充电曲线", icon: "battery.100percent", color: "systemGreen", page: BatteryPage },
+  sysmon: { title: "实时性能", detail: "CPU 与内存实时曲线", icon: "waveform.path.ecg", color: "systemRed", page: PerformancePage },
+  processes: { title: "进程占用", detail: "按 CPU 或内存占用排序", icon: "chart.bar.fill", color: "systemIndigo", page: ProcessPage },
+  files: { title: "文件管理", detail: "浏览、预览与传输设备文件", icon: "folder.fill", color: "systemBlue", page: FilesPage },
+  containers: { title: "应用容器", detail: "访问应用共享的文稿和目录", icon: "shippingbox.fill", color: "systemOrange", page: ContainersPage },
+  installer: { title: "应用安装", detail: "安装 IPA、查找和卸载应用", icon: "square.and.arrow.down.fill", color: "systemGreen", page: InstallPage },
+  transfer: { title: "传输测速", detail: "双向读写与文件校验", icon: "speedometer", color: "systemTeal", page: TransferPage },
+  desktop: { title: "桌面与图标", detail: "屏幕方向、图标与壁纸预览", icon: "apps.iphone", color: "systemPurple", page: SpringBoardPage },
+  manage: { title: "描述文件管理", detail: "安装、移除和检查权限", icon: "doc.badge.gearshape", color: "systemBlue", page: ProfileManagerPage },
+  developer: { title: "开发者镜像", detail: "个性化信息、挂载和卸载", icon: "externaldrive.fill", color: "systemIndigo", page: DeveloperPage },
+  logs: { title: "日志与通知", detail: "系统日志、崩溃报告与通知", icon: "doc.text.magnifyingglass", color: "systemGray", page: LogPage },
+  instruments: { title: "DVT 仪器箱", detail: "截图、模拟定位、进程与诊断", icon: "wrench.and.screwdriver.fill", color: "systemOrange", page: InstrumentsPage },
+  coredevice: { title: "CoreDevice XPC", detail: "设备状态、应用与进程", icon: "cpu", color: "systemTeal", page: CoreDevicePage },
+  events: { title: "系统事件", detail: "查看实时系统事件", icon: "bolt.fill", color: "systemOrange", page: EventsPage },
+  hardware: { title: "硬件与服务", detail: "硬件规格、硬件树、镜像与 RSD 服务", icon: "cpu.fill", color: "systemGray", page: LowLevelPage },
+  apps: { title: "应用管理", detail: "版本、来源与占用空间", icon: "square.stack.3d.up.fill", color: "systemOrange", page: AppsPage },
+  home: { title: "主屏布局", detail: "整理、备份与导出", icon: "square.grid.3x3.fill", color: "systemIndigo", page: HomeScreenPage },
+  beep: { title: "通话录音提示音", detail: "查看提示音状态", icon: "speaker.slash.fill", color: "systemMint", page: BeepPage },
+  profiles: { title: "签名到期", detail: "有效期与关联应用", icon: "calendar", color: "systemTeal", page: ProfilesPage },
+  sign: { title: "签名检查", detail: "排查应用签名问题", icon: "checkmark.seal.fill", color: "systemPurple", page: SignCheckPage },
+  config: { title: "配置描述文件", detail: "VPN、根证书与网页剪辑", icon: "doc.badge.gearshape.fill", color: "systemGray", page: ConfigProfilesPage },
 } as const;
 
 type ToolID = keyof typeof tools;
 type Shortcut = { id: ToolID };
-const groups: { title: string; ids: ToolID[] }[] = [
-  { get title() { return tr("设备与监测") }, ids: ["info", "battery", "sysmon", "processes", "events", "hardware"] },
-  { get title() { return tr("应用与主屏") }, ids: ["apps", "installer", "home", "desktop", "beep"] },
-  { get title() { return tr("签名与配置") }, ids: ["profiles", "sign", "config", "manage"] },
-  { get title() { return tr("文件与传输") }, ids: ["files", "containers", "transfer"] },
-  { get title() { return tr("开发与诊断") }, ids: ["developer", "logs", "instruments", "coredevice"] },
+const groups: { title: Phrase; ids: ToolID[] }[] = [
+  { title: "设备与监测", ids: ["info", "battery", "sysmon", "processes", "events", "hardware"] },
+  { title: "应用与主屏", ids: ["apps", "installer", "home", "desktop", "beep"] },
+  { title: "签名与配置", ids: ["profiles", "sign", "config", "manage"] },
+  { title: "文件与传输", ids: ["files", "containers", "transfer"] },
+  { title: "开发与诊断", ids: ["developer", "logs", "instruments", "coredevice"] },
 ];
 const KEY = "devicekit_shortcuts_v1";
 
 function shortcuts(): Shortcut[] {
   const saved = Storage.get<string[]>(KEY);
-  const ids = Array.isArray(saved) ? saved : ["apps", "home", "hardware", "sign"];
-  return [...new Set(ids)]
+  return favoriteIDs(saved)
     .filter((id): id is ToolID => Object.prototype.hasOwnProperty.call(tools, id))
     .map(id => ({ id }));
 }
@@ -77,14 +78,20 @@ function TileIcon({ name, color }: { name: string; color: Color }) {
   );
 }
 
-function ToolRow({ id, detail, note, disclosure = detail }: { id: ToolID; detail?: boolean; note?: string; disclosure?: boolean }) {
+function toolTitle(id: ToolID, locale: Locale) {
+  return id === "coredevice" ? tools[id].title : localized(tools[id].title, locale);
+}
+
+// Build the native label in the subscribing view, including the text inside NavigationLink.
+function toolRow(id: ToolID, locale: Locale, options: { detail?: boolean; note?: string; disclosure?: boolean } = {}) {
+  const { detail, note, disclosure = detail } = options;
   const tool = tools[id];
   return (
-    <HStack spacing={13} frame={{ minHeight: detail ? 60 : 40 }}>
+    <HStack key={`${id}-${locale}`} spacing={13} frame={{ minHeight: detail ? 60 : 40 }}>
       <TileIcon name={tool.icon} color={tool.color} />
       <VStack alignment="leading" spacing={2}>
-        <Text foregroundStyle="label">{tool.title}</Text>
-        {detail ? <Text font="footnote" foregroundStyle="secondaryLabel">{tool.detail}</Text> : null}
+        <Text foregroundStyle="label">{toolTitle(id, locale)}</Text>
+        {detail ? <Text font="footnote" foregroundStyle="secondaryLabel">{localized(tool.detail, locale)}</Text> : null}
       </VStack>
       <Spacer minLength={2} />
       {note ? <Text font="subheadline" foregroundStyle="secondaryLabel" lineLimit={1}>{note}</Text> : null}
@@ -94,6 +101,7 @@ function ToolRow({ id, detail, note, disclosure = detail }: { id: ToolID; detail
 }
 
 function ShortcutEditor() {
+  const { locale } = useLanguage();
   const items = useObservable(shortcuts);
   const mode = useObservable(() => EditMode.inactive());
   const editing = mode.value.isEditing;
@@ -102,7 +110,7 @@ function ShortcutEditor() {
     items.subscribe(save);
     return () => items.unsubscribe(save);
   }, [items]);
-  const available = groups.flatMap(group => group.ids).filter(id => !items.value.some(item => item.id === id));
+  const available = groups.flatMap(group => group.ids).filter(id => canFavorite(id) && !items.value.some(item => item.id === id));
   return (
     <List {...pageSurface()}
       navigationTitle={tr("编辑常用工具")} navigationBarTitleDisplayMode="inline"
@@ -117,14 +125,14 @@ function ShortcutEditor() {
       }}
     >
       <Section header={<Text>{tr("常用工具")}</Text>} footer={<Text>{tr("向左轻扫移除，点右上角的铅笔可拖动排序。")}</Text>}>
-        <ForEach data={items} editActions="all" builder={({ id }) => <ToolRow key={id} id={id} />} />
+        <ForEach data={items} editActions="all" builder={({ id }) => toolRow(id, locale)} />
       </Section>
       {available.length ? (
         <Section header={<Text>{tr("添加工具")}</Text>}>
           {available.map(id => (
             <Button key={id} action={() => items.setValue([...items.value, { id }])}>
               <HStack>
-                <ToolRow id={id} />
+                {toolRow(id, locale)}
                 <Image systemName="plus.circle.fill" foregroundStyle="systemGreen" />
               </HStack>
             </Button>
@@ -141,10 +149,12 @@ function AllTools({ health }: { health?: number | null }) {
   const Page = selected ? tools[selected].page : null;
   const [query, setQuery] = useState("");
   const term = query.trim().toLowerCase();
-  const sections = groups.map(({ title, ids }) => ({
-    title,
-    ids: ids.filter(id => [tools[id].title, tools[id].detail, title].join(" ").toLowerCase().includes(term)),
-  })).filter(section => section.ids.length > 0);
+  const sections = groups.map(group => {
+    const title = localized(group.title, locale);
+    const ids = group.ids.filter(id => !term || [toolTitle(id, locale), localized(tools[id].detail, locale), title]
+      .join(" ").toLowerCase().includes(term));
+    return { title, ids };
+  }).filter(section => section.ids.length > 0);
 
   return (
     <NamespaceReader>
@@ -156,7 +166,7 @@ function AllTools({ health }: { health?: number | null }) {
             isPresented: selected !== null,
             onChanged: visible => { if (!visible) setSelected(null); },
             content: selected && Page ? (
-              <VStack key={selected} spacing={0} navigationTransition={zoomTransition(selected, namespace)}>
+              <VStack key={`${locale}-${selected}`} spacing={0} navigationTransition={zoomTransition(selected, namespace)}>
                 <Page />
               </VStack>
             ) : <VStack />,
@@ -180,7 +190,7 @@ function AllTools({ health }: { health?: number | null }) {
                   return (
                     <Button key={id} buttonStyle="plain" action={() => setSelected(id)}>
                       <VStack spacing={0} matchedTransitionSource={zoomSource(id, namespace)} contentShape="rect">
-                        <ToolRow id={id} note={note} disclosure />
+                        {toolRow(id, locale, { note, disclosure: true })}
                       </VStack>
                     </Button>
                   );
@@ -195,6 +205,7 @@ function AllTools({ health }: { health?: number | null }) {
 }
 
 export function QuickTools({ namespace, health }: { namespace: NamespaceID; health?: number | null }) {
+  const { locale } = useLanguage();
   const [items, setItems] = useState(shortcuts);
   return (
     <VStack spacing={6} onAppear={() => setItems(shortcuts())}>
@@ -212,10 +223,10 @@ export function QuickTools({ namespace, health }: { namespace: NamespaceID; heal
         {items.length ? items.map(({ id }, index) => {
           const Page = tools[id].page;
           return (
-            <VStack key={id} spacing={0}>
+            <VStack key={`${locale}-${id}`} spacing={0}>
               {index ? <Divider padding={{ leading: 47 }} /> : null}
-              <ZoomLink id={`quick-${id}`} namespace={namespace} destination={<Page />} plain>
-                <ToolRow id={id} detail />
+              <ZoomLink id={`quick-${id}`} label={toolTitle(id, locale)} namespace={namespace} destination={<Page />} plain>
+                {toolRow(id, locale, { detail: true })}
               </ZoomLink>
             </VStack>
           );

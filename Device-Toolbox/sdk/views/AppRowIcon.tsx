@@ -8,7 +8,7 @@ import { fetchAppIcons } from "../remote/springboard"
 // queue, and an image arriving only redraws its own row.
 function createIcons(session: DeviceSession) {
   const ready = new Map<string, UIImage>()
-  const pending = new Map<string, (icon: UIImage) => void>()
+  const pending = new Map<string, Set<(icon: UIImage) => void>>()
   let timer: ReturnType<typeof setTimeout> | undefined
   let busy = false
   let stopped = false
@@ -27,7 +27,7 @@ function createIcons(session: DeviceSession) {
       for (const [id, image] of toImages(batch)) {
         if (ready.size >= 96) ready.delete(ready.keys().next().value!)
         ready.set(id, image)
-        pending.get(id)?.(image)
+        pending.get(id)?.forEach(receive => receive(image))
       }
     }
     try {
@@ -51,10 +51,15 @@ function createIcons(session: DeviceSession) {
       const image = ready.get(id)
       if (image) callback(image)
       else {
-        pending.set(id, callback)
+        const listeners = pending.get(id) ?? new Set<(icon: UIImage) => void>()
+        listeners.add(callback)
+        pending.set(id, listeners)
         schedule()
       }
-      return () => { if (pending.get(id) === callback) pending.delete(id) }
+      return () => {
+        const listeners = pending.get(id)
+        if (listeners?.delete(callback) && !listeners.size) pending.delete(id)
+      }
     },
     stop() {
       stopped = true
@@ -71,7 +76,7 @@ export function useAppIcons(session: DeviceSession) {
   return icons
 }
 
-export function AppRowIcon({ icons, id }: { icons: ReturnType<typeof createIcons>; id: string }) {
+export function AppRowIcon({ icons, id, size = 38 }: { icons: ReturnType<typeof createIcons>; id: string; size?: number }) {
   const [visible, setVisible] = useState(false)
   const [image, setImage] = useState<UIImage | undefined>(undefined)
   useEffect(() => {
@@ -80,7 +85,7 @@ export function AppRowIcon({ icons, id }: { icons: ReturnType<typeof createIcons
   }, [icons, id, visible])
   return (
     <VStack onAppear={() => setVisible(true)} onDisappear={() => { setVisible(false); setImage(undefined) }}>
-      <AppIcon icon={image} size={38} />
+      <AppIcon icon={image} size={size} />
     </VStack>
   )
 }

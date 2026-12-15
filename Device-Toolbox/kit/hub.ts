@@ -10,7 +10,7 @@ import { tr } from "../core/i18n";
 // 各功能页进来都会顺手建会话，首页靠 subscribe 跟着刷新「已连接 / 未连接」，
 // 不然从功能页回来，首页还显示进去之前的状态。
 
-import { debugLog, describeError } from "../core/debug";
+import { debugMessage, describeError } from "../core/debug";
 import { DeviceSession, type StatusReporter } from "./session";
 
 type ConnectionListener = (connected: boolean) => void;
@@ -84,7 +84,7 @@ class DeviceHub {
     const current = this.session;
     if (!current || this.opening || (await current.isAlive())) return;
     if (this.session !== current || this.opening) return;
-    debugLog("hub", "回到前台核对：隧道已不在");
+    debugMessage("hub", "回到前台核对：隧道已不在");
     await this.disconnect();
   }
 
@@ -95,7 +95,7 @@ class DeviceHub {
     if (!current) return;
     // 先通知再关：界面立刻显示未连接，不用等隧道收完
     this.setSession(null);
-    await current.close().catch((error) => debugLog("hub", "关闭会话出错", describeError(error)));
+    await current.close().catch((error) => debugMessage("hub", "关闭会话出错 {0}", describeError(error)));
   }
 }
 

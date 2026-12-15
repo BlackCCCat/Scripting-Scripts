@@ -6,7 +6,8 @@ import { RevealCanvas } from "../RevealCanvas";
 import { PerformancePage, ProcessPage } from "../../sdk/ToolPage";
 import type { DeviceSession } from "../../kit/session";
 import { usePerformance } from "./usePerformance";
-import { InfoPage } from "../InfoPage";
+import { useLanguage } from "../useLanguage";
+import { AppsPage } from "../AppsPage";
 import { ZoomLink } from "./ZoomLink";
 import type { Overview } from "./overview";
 
@@ -102,6 +103,7 @@ function Meter({ symbol, accent, heading, value, unit, track, fraction = 0, seri
 }
 
 function LiveMeters({ owner, active, selected, namespace }: { owner: DeviceSession | null; active: boolean; selected: boolean; namespace: NamespaceID }) {
+  useLanguage();
   const { history, available, status } = usePerformance(owner, selected, active);
   const { cpu, peaks, name } = history;
   const hint = !owner ? tr("连接后查看")
@@ -125,6 +127,7 @@ function LiveMeters({ owner, active, selected, namespace }: { owner: DeviceSessi
 }
 
 export function Meters({ model, namespace }: { model: Overview; namespace: NamespaceID }) {
+  useLanguage();
   const { summary, connected } = model;
   const health = summary?.health == null ? null : Math.min(100, Math.max(0, summary.health));
   const disk = summary?.storage;
@@ -138,7 +141,7 @@ export function Meters({ model, namespace }: { model: Overview; namespace: Names
             value={health == null ? "—" : String(health)} unit={health == null ? "" : "%"}
             note={summary?.cycles != null ? tr("循环 {0} 次", summary.cycles) : hint} fraction={(health ?? 0) / 100} />
         </ZoomLink>
-        <ZoomLink id="disk" namespace={namespace} destination={<InfoPage />} plain>
+        <ZoomLink id="disk" namespace={namespace} destination={<AppsPage />} plain>
           <Meter symbol="internaldrive.fill" accent="systemBlue" heading={tr("已用存储")} track="storage"
             value={used} unit={unit} note={disk ? tr("共 {0}", formatBytes(disk.total)) : hint}
             fraction={disk ? disk.used / disk.total : 0} />

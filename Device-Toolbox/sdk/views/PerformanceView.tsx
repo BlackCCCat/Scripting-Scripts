@@ -1,4 +1,7 @@
-import { tr, isEnglish } from "../../core/i18n";
+import { tr, displayLocale } from "../../core/i18n";
+import type { ProcessSample } from "../../kit/processes"
+import { useProcessList } from "../../pages/useProcessList"
+import { pageSurface } from "../../pages/appearance"
 import { TREND_LENGTH } from "../remote/sampleHistory"
 import { withKeepAlive } from "../../utils/keepalive"
 import {
@@ -6,6 +9,10 @@ import {
   HStack,
   Image,
   LineChart,
+  List,
+  Rectangle,
+  Toolbar,
+  ToolbarItem,
   ProgressView,
   Spacer,
   Text,
@@ -29,7 +36,6 @@ import {
   BentoCard,
   GaugeBar,
   MetricTile,
-  PageCanvas,
   StatusPill,
   type AccentTone,
   barButton,
@@ -53,6 +59,7 @@ function usePerformance(session: DeviceSession) {
   const [trend, setTrend] = useState<Pick<PerformanceDashboardProps, "sample" | "cpu" | "memoryTrend">>({
     sample: null, cpu: [], memoryTrend: [],
   })
+  const [processes, setProcesses] = useState<ProcessSample[]>([])
   const [isRunning, setIsRunning] = useState(true)
   const [status, setStatus] = useState("")
   const [error, setError] = useState<string | null>(null)
@@ -76,6 +83,9 @@ function usePerformance(session: DeviceSession) {
     try {
       await withKeepAlive("sysmon", () => monitorSystem(session, {
         signal: controller.signal,
+        onProcesses: rows => {
+          if (!controller.signal.aborted) setProcesses(rows)
+        },
         onSample: (sample, history) => {
           if (controller.signal.aborted) return
           setTrend({
@@ -101,7 +111,7 @@ function usePerformance(session: DeviceSession) {
   }
 
   const stop = () => abortRef.current?.abort()
-  return { ...trend, isRunning, status, error, start, stop }
+  return { ...trend, processes, isRunning, status, error, start, stop }
 }
 
 function performanceError(error: unknown) {
@@ -112,15 +122,23 @@ function performanceError(error: unknown) {
 }
 
 export function PerformanceView({ session }: PerformanceViewProps) {
-  const { start, stop, ...dashboard } = usePerformance(session)
+  const { start, stop, processes, ...dashboard } = usePerformance(session)
   const { isRunning } = dashboard
+  const { searching, searchable, destination, section } = useProcessList(session, processes, "apps")
   return (
-    <PageCanvas
-      pageTitle={tr("实时性能")}
-      trailingAction={barButton(isRunning ? tr("停止") : tr("开始"), isRunning ? "stop.fill" : "play.fill", isRunning ? stop : start)}
+    <List {...pageSurface()} listStyle="insetGroup" navigationTitle={tr("实时性能")}
+      navigationBarTitleDisplayMode="inline" searchable={searchable} navigationDestination={destination}
+      toolbar={destination.isPresented ? { topBarTrailing: [] } : (
+        <Toolbar>
+          <ToolbarItem placement="topBarTrailing">
+            {barButton(isRunning ? tr("停止") : tr("开始"), isRunning ? "stop.fill" : "play.fill", isRunning ? stop : start)}
+          </ToolbarItem>
+        </Toolbar>
+      )}
     >
-      <PerformanceDashboard {...dashboard} />
-    </PageCanvas>
+      {!searching || dashboard.error || !processes.length ? <PerformanceDashboard {...dashboard} /> : null}
+      {section}
+    </List>
   )
 }
 
@@ -139,7 +157,7 @@ function sampleDetail({ sample, isRunning, error, status }: SampleStatusProps) {
   }
   const time = new Date(sample.at)
   const timestamp = Number.isFinite(sample.at) && Number.isFinite(time.getTime())
-    ? time.toLocaleTimeString((isEnglish() ? "en-US" : "zh-CN"), { hour12: false })
+    ? time.toLocaleTimeString(displayLocale(), { hour12: false })
     : "—"
   return isRunning && !error ? `${status || tr("每秒一次")} · ${timestamp}` : tr("最后采样 {0}", timestamp)
 }
@@ -231,7 +249,8 @@ function PerformanceDashboard({
 }: PerformanceDashboardProps) {
   const memory = sample?.memory
   return (
-    <VStack alignment="leading" spacing={12} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+    <VStack alignment="leading" spacing={12} frame={{ maxWidth: "infinity", alignment: "leading" }}
+      listRowInsets={0} listRowBackground={<Rectangle fill="clear" />} listRowSeparator="hidden">
       <SampleStatus sample={sample} isRunning={isRunning} status={status} error={error} />
       {error ? <SampleError message={error} /> : null}
       {sample ? (

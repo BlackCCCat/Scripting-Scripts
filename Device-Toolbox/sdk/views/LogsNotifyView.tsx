@@ -250,7 +250,7 @@ export function LogsNotifyView({ session }: LogsNotifyViewProps) {
       <SegmentedPills<PanelMode> forceSegments
         options={[
           { label: tr("系统日志"), value: "trace" },
-          { label: "Syslog", value: "syslog" },
+          { label: tr("文本日志"), value: "syslog" },
           { label: tr("崩溃"), value: "crash" },
           { label: tr("通知"), value: "notify" },
         ]}

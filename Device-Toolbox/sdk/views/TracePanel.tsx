@@ -1,14 +1,21 @@
 import { HStack, Picker, Spacer, Text, VStack, useEffect, useMemo, useRef, useState } from "scripting"
 import type { DeviceSession } from "rsd-sdk"
 import { describeError } from "../../core/debug"
-import { tr } from "../../core/i18n"
+import { displayLocale, tr } from "../../core/i18n"
 import { formatBytes } from "../../kit/services"
 import { collectArchive, hasTrace, streamTrace, type TraceRow } from "../remote/osTrace"
 import { BentoCard, CompactButton, DividerLine, InputFieldSlot, MUTED, PrimaryButton, SecondaryButton, SegmentedPills, StatusPill } from "./design"
 
 type Mode = "live" | "history"
 type Job = "read" | "archive" | "export"
-const levels = ["Error", "Fault", "Notice", "Info", "Debug", "User"]
+const levels = {
+  Error: "错误", Fault: "故障", Notice: "通告", Info: "信息", Debug: "调试", User: "用户",
+} as const
+
+function levelText(value: string) {
+  return Object.hasOwn(levels, value) ? tr(levels[value as keyof typeof levels]) : value
+}
+
 const cap = 500
 
 async function archive(session: DeviceSession, signal: AbortSignal, minutes: number, progress: (s: string) => void) {
@@ -36,11 +43,11 @@ function LogItem({ row }: { row: TraceRow }) {
   return (
     <VStack alignment="leading" spacing={5}>
       <HStack spacing={6}>
-        <StatusPill text={row.level} tone={row.level === "Fault" ? "red" : row.level === "Error" ? "orange" : "neutral"} />
+        <StatusPill text={levelText(row.level)} tone={row.level === "Fault" ? "red" : row.level === "Error" ? "orange" : "neutral"} />
         <Text font="footnote" fontWeight="semibold" lineLimit={1}>{row.process} · {row.pid}</Text>
         <Spacer />
         <Text font="caption2" monospacedDigit foregroundStyle={MUTED}>
-          {date.toLocaleTimeString("en-GB", { hour12: false }) + "." + String(date.getMilliseconds()).padStart(3, "0")}
+          {date.toLocaleTimeString(displayLocale(), { hour12: false }) + "." + String(date.getMilliseconds()).padStart(3, "0")}
         </Text>
       </HStack>
       {label || row.image ? <Text font="caption" foregroundStyle={MUTED} textSelection>{label || row.image}</Text> : null}
@@ -168,7 +175,7 @@ export function TracePanel({ session, onSyslog }: { session: DeviceSession; onSy
         <HStack>
           <Picker title={tr("日志级别")} pickerStyle="menu" value={level} onChanged={setLevel}>
             <Text tag="">{tr("全部级别")}</Text>
-            {levels.map(v => <Text key={v} tag={v}>{v}</Text>)}
+            {Object.keys(levels).map(v => <Text key={v} tag={v}>{levelText(v)}</Text>)}
           </Picker>
           <Spacer />
           <Text font="caption" monospacedDigit foregroundStyle={MUTED}>{tr("匹配 {0} / {1}", filtered.length, rows.length)}</Text>

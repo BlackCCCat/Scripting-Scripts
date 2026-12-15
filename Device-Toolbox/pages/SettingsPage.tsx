@@ -17,6 +17,7 @@ import { detectLoopback, type Installation } from "../kit/loopback";
 const INSTALL_URL = "https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Loopback";
 
 function LoopbackSection() {
+  useLanguage();
   const [state, setState] = useState<Installation | "checking" | "verifying">("checking");
   const [failed, setFailed] = useState(false);
   const [inspecting, setInspecting] = useState(false);
@@ -65,7 +66,7 @@ function LoopbackSection() {
         </Text>
       </HStack>
       {state === "missing" ? (
-        <Button title={tr("安装 Loopback")} systemImage="square.and.arrow.down" action={() => void install()} />
+        <Button title={tr("打开 Loopback 导入页")} systemImage="square.and.arrow.down" action={() => void install()} />
       ) : null}
       <Button
         title={state === "unknown" ? tr("验证 Loopback") : tr("重新检测")}
@@ -83,6 +84,7 @@ function LoopbackSection() {
 }
 
 function CacheLink() {
+  useLanguage();
   const [size, setSize] = useState("");
   return (
     <NamespaceReader>
@@ -170,11 +172,11 @@ export function SettingsPage() {
       <Section header={<Text>{tr("语言")}</Text>}>
         <Picker title={tr("界面语言")} pickerStyle="menu" value={choice}
           onChanged={(value: string) => {
-            chooseLanguage(value === "zh" || value === "en" ? value : "system");
-            setNote("");
+            setNote(chooseLanguage(value) ? "" : tr("无法保存语言设置，请重试。"));
           }}>
           <Text tag="system">{tr("跟随系统")}</Text>
-          <Text tag="zh">中文</Text>
+          <Text tag="zh">简体中文</Text>
+          <Text tag="zh-Hant">繁體中文</Text>
           <Text tag="en">English</Text>
         </Picker>
       </Section>

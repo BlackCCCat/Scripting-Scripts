@@ -6,6 +6,7 @@ import {
   Button,
   HStack,
   ProgressView,
+  Rectangle,
   Section,
   Spacer,
   Text,
@@ -72,8 +73,8 @@ export function TaskStateSection({ task }: { task: DeviceTask<unknown> }) {
   if (task.loading) {
     return (
       <Section>
-        <HStack spacing={10}>
-          <ProgressView />
+        <HStack spacing={10} listRowBackground={<Rectangle fill="clear" />} listRowSeparator="hidden">
+          <ProgressView progressViewStyle="circular" />
           <Text foregroundStyle="secondaryLabel">{task.status || tr("连接设备…")}</Text>
         </HStack>
       </Section>

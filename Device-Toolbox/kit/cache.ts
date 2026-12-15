@@ -7,7 +7,7 @@ import { tr } from "../core/i18n";
 // 清理这件事要做得干净：用户点「清除全部缓存」之后，应该连带把内存里那份也扔掉，
 // 否则界面还显示着旧数据，看着像没清掉。所以内存缓存也登记在这儿，由这里统一清。
 
-import { debugLog, describeError } from "../core/debug";
+import { debugMessage, describeError } from "../core/debug";
 import { clearStoreLinkCache } from "./appStore";
 import { formatBytes } from "./services";
 
@@ -32,10 +32,10 @@ export async function loadCachedIcons(bundleIds: string[]): Promise<Map<string, 
       if (await FileManager.exists(path)) found.set(bundleId, await FileManager.readAsBytes(path));
     } catch (error) {
       // 单个文件坏了不影响其余，当成没缓存重取就行
-      debugLog("cache", `图标缓存读不出 ${bundleId}`, describeError(error));
+      debugMessage("cache", "图标缓存读不出 {0} {1}", bundleId, describeError(error));
     }
   }
-  debugLog("cache", `图标缓存命中 ${found.size}/${bundleIds.length}`);
+  debugMessage("cache", "图标缓存命中 {0}/{1}", found.size, bundleIds.length);
   return found;
 }
 
@@ -47,16 +47,16 @@ export async function saveCachedIcons(icons: Map<string, Uint8Array>): Promise<v
     try {
       await FileManager.writeAsBytes(iconPath(bundleId), png);
     } catch (error) {
-      debugLog("cache", `图标缓存写不进 ${bundleId}`, describeError(error));
+      debugMessage("cache", "图标缓存写不进 {0} {1}", bundleId, describeError(error));
     }
   }
-  debugLog("cache", `图标缓存写入 ${icons.size} 个`);
+  debugMessage("cache", "图标缓存写入 {0} 个", icons.size);
 }
 
 // ── 取图标的统一流程 ──────────────────────────────────────────────────────
 
 /** 缓存的读写。默认走文件；自测里换成内存里的假货。 */
-export interface IconCacheIO {
+interface IconCacheIO {
   load(bundleIds: string[]): Promise<Map<string, Uint8Array>>;
   save(icons: Map<string, Uint8Array>): Promise<void>;
 }
@@ -64,13 +64,13 @@ export interface IconCacheIO {
 const fileIconCache: IconCacheIO = { load: loadCachedIcons, save: saveCachedIcons };
 
 /** 去设备上取缺的图标：进度和「每取够一批」都要回报，返回取到的全部。 */
-export type IconFetcher = (
+type IconFetcher = (
   missing: string[],
   onProgress: (done: number, total: number) => void,
   onBatch: (batch: Map<string, Uint8Array>) => void,
 ) => Promise<Map<string, Uint8Array>>;
 
-export interface IconLoadHooks {
+interface IconLoadHooks {
   /** 缓存里命中的，一次交出。 */
   onCached?: (icons: Map<string, Uint8Array>) => void;
   /** 从设备取到的，每取够一批交一次。 */
@@ -106,7 +106,7 @@ export async function loadIconsWithCache(
   const delivered = new Set<string>();
   const deliver = (batch: Map<string, Uint8Array>) => {
     for (const id of batch.keys()) delivered.add(id);
-    saves.push(cache.save(batch).catch((error) => debugLog("cache", "图标缓存写不进", describeError(error))));
+    saves.push(cache.save(batch).catch((error) => debugMessage("cache", "图标缓存写不进 {0}", describeError(error))));
     hooks.onFetched?.(batch);
   };
   try {
@@ -148,7 +148,7 @@ async function iconCacheInfo(): Promise<CacheEntry> {
     }
     return { name: tr("App 图标"), detail: tr("{0} 个", names.length), bytes: total };
   } catch (error) {
-    debugLog("cache", "算图标缓存大小失败", describeError(error));
+    debugMessage("cache", "算图标缓存大小失败 {0}", describeError(error));
     return { name: tr("App 图标"), detail: tr("算不出来"), bytes: null };
   }
 }
@@ -182,10 +182,10 @@ export function cacheSizeText(entries: CacheEntry[]): string {
 export async function clearAllCaches(): Promise<void> {
   const dir = iconDirectory();
   if (await FileManager.exists(dir)) {
-    await FileManager.remove(dir).catch((error) => debugLog("cache", "删图标缓存失败", describeError(error)));
+    await FileManager.remove(dir).catch((error) => debugMessage("cache", "删图标缓存失败 {0}", describeError(error)));
   }
   for (const key of STORAGE_CACHE_KEYS) Storage.remove(key);
   // 内存里那份也要扔，不然界面还显示着旧数据
   clearStoreLinkCache();
-  debugLog("cache", "缓存已清空");
+  debugMessage("cache", "缓存已清空");
 }

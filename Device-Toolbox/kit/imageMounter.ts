@@ -1,4 +1,4 @@
-import { debugLog, describeError } from "../core/debug";
+import { debugLog, debugMessage, describeError } from "../core/debug";
 import type { PlistClient } from "./lockdown";
 import { isPlistDict } from "./plist";
 import type { DeviceSession } from "./session";
@@ -78,7 +78,7 @@ export function readImageStatus(session: DeviceSession): Promise<ImageStatus> {
   return session.withRawPlistService(IMAGE_MOUNTER_SERVICE, async client => {
     const developerMode = await queryDeveloperMode(client);
     const mountedImages = await listImages(client);
-    debugLog("ddi", `镜像数 ${mountedImages?.length ?? "未知"}，开发者模式 ${developerMode ?? "未知"}`);
+    debugMessage("ddi", "镜像数 {0}，开发者模式 {1}", mountedImages?.length ?? "—", developerMode ?? "—");
     return { mountedImages, developerMode };
   });
 }

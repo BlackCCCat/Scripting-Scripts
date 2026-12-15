@@ -1,9 +1,8 @@
 import { tr } from "../core/i18n";
 // XML plist 读写，外加「XML 或二进制都认」的统一入口。
 //
-// 设备连接上的收发**不走这里**——那条路交给原生的 DeviceServices 了（见 kit/lockdown.ts）。
-// 这里剩下的是本地那几处：主屏布局备份与导出（kit/backup.ts、HomeScreenPage）写出 XML，
-// 描述文件里内嵌的那段 plist（kit/profiles.ts）读进来。二进制交给 core/bplist 处理。
+// Loopback 服务的原始字节流、主屏布局备份与描述文件共用此入口。
+// 二进制格式由 core/bplist 处理。
 //
 // 值类型沿用 core/bplist 的 PlistValue，两边可以混用。两处取舍：
 // - `<date>` 读成 Date，写出去也认 Date。全脚本的日期就这一种表示：备份里存的是
@@ -223,7 +222,6 @@ interface Token {
 
 class XmlTokens {
   private readonly pattern = /<(\/?)([A-Za-z][\w-]*)[^>]*?(\/?)>|([^<]+)|<[?!][^>]*>/g;
-  private peeked: Token | null = null;
 
   constructor(
     private readonly source: string,
@@ -232,11 +230,6 @@ class XmlTokens {
   ) {}
 
   next(): Token | null {
-    if (this.peeked) {
-      const token = this.peeked;
-      this.peeked = null;
-      return token;
-    }
     for (;;) {
       const match = this.pattern.exec(this.source);
       if (!match) return null;
@@ -248,11 +241,6 @@ class XmlTokens {
       }
       // `<?xml …?>` 和 `<!DOCTYPE …>` 直接跳过
     }
-  }
-
-  peek(): Token | null {
-    if (!this.peeked) this.peeked = this.next();
-    return this.peeked;
   }
 }
 
@@ -335,7 +323,7 @@ export function decodeXmlPlist(text: string, lifted: Uint8Array[] = []): PlistVa
 
 /** XML 和二进制都认。 */
 export function decodePlist(bytes: Uint8Array): PlistValue {
-  if (isBplist(bytes)) return decodeBplist(bytes).root;
+  if (isBplist(bytes)) return decodeBplist(bytes);
   const { text, lifted } = liftDataBlocks(bytes);
   return decodeXmlPlist(text, lifted);
 }

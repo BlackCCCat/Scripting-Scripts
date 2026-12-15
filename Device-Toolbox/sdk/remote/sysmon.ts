@@ -90,12 +90,20 @@ export function monitorProcesses(session: DeviceSession, options: Subscription<S
 
 export function monitorSystem(session: DeviceSession, options: Subscription<PerformanceSample> & {
   onStatus?: (message: string) => void
+  onProcesses?: (rows: SystemSample["processes"]) => void
 }) {
   options.onStatus?.(tr("等待第一帧采样…"))
   let delivered: PerformanceSample | undefined
+  let previousRows: SystemSample["processes"] | undefined
   return monitorProcesses(session, {
     signal: options.signal,
     onSample(_, history) {
+      // Process rows can arrive independently of the system CPU and memory frame.
+      const rows = history.latest?.processes
+      if (rows && rows !== previousRows) {
+        previousRows = rows
+        options.onProcesses?.(rows)
+      }
       const last = history.performance
       if (!last || last === delivered) return
       delivered = last

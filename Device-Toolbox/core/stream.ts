@@ -57,13 +57,6 @@ export class BufferedReader {
     }
     return this.take(count);
   }
-
-  /** 至少读到一个字节就返回，拿不到则返回 null。 */
-  async readSome(): Promise<Uint8Array | null> {
-    if (this.buffer.length > 0) return this.take(this.buffer.length);
-    if (!(await this.fill())) return null;
-    return this.take(this.buffer.length);
-  }
 }
 
 /** 按 MAX_CHUNK 切块写入。 */

@@ -38,15 +38,17 @@
       "email" : null
     }
   ],
-  "version" : "2.3.0",
+  "version" : "2.4.0",
   "localizedNames" : {
     "en" : "Device Toolbox",
-    "zh" : "设备工具箱"
+    "zh" : "设备工具箱",
+    "zh-Hant" : "裝置工具箱"
   },
-  "description" : "通过 Loopback 连接本机，在首页查看电池健康、存储用量、CPU 负载与进程占用趋势。进入电池页自动绘制充电曲线，可启用粗略定位维持后台刷新。按存储增长量对应用排名，筛选结构化系统日志，查看崩溃报告、硬件信息和开发者镜像状态。管理应用、文件、主屏布局和描述文件，检查签名。支持自定义常用工具和中英文切换。",
+  "description" : "通过 Loopback 连接本机，在首页查看电池健康、已用存储和实时性能。按 CPU 或内存占用排序，搜索进程并查看单个进程的实时曲线。轻点存储卡片即可管理应用、查看存储增长排行。支持自动记录充电曲线、筛选系统日志、查看崩溃报告、检查开发者镜像与签名，以及管理 AFC 文件、主屏布局和描述文件。可自定义常用工具，界面默认跟随系统，支持简体中文、繁体中文和英文。",
   "color" : "rgba(88, 86, 214, 1)",
   "localizedDescriptions" : {
-    "en" : "Connect through Loopback to see battery health, storage, CPU load and process trends on the dashboard. Open the battery page to start charting charging data, with optional background refresh using approximate location. Rank apps by storage growth between snapshots, filter structured system logs, and review crash reports, hardware details and developer image status. Manage apps, files, Home Screen layouts and profiles, check signatures, customize favorites, and switch between English and Chinese.",
-    "zh" : "通过 Loopback 连接本机，在首页查看电池健康、存储用量、CPU 负载与进程占用趋势。进入电池页自动绘制充电曲线，可启用粗略定位维持后台刷新。按存储增长量对应用排名，筛选结构化系统日志，查看崩溃报告、硬件信息和开发者镜像状态。管理应用、文件、主屏布局和描述文件，检查签名。支持自定义常用工具和中英文切换。"
+    "en" : "Connect through Loopback to monitor battery health, storage and live performance. Search processes, sort by CPU or memory usage and view live charts for each process. Tap the storage card to manage apps and see which ones are growing fastest. Chart charging automatically, filter system logs, review crash reports, check developer images and signatures, and manage AFC files, Home Screen layouts and profiles. Customize favorites and follow the system language or choose English, Simplified Chinese or Traditional Chinese.",
+    "zh" : "通过 Loopback 连接本机，在首页查看电池健康、已用存储和实时性能。按 CPU 或内存占用排序，搜索进程并查看单个进程的实时曲线。轻点存储卡片即可管理应用、查看存储增长排行。支持自动记录充电曲线、筛选系统日志、查看崩溃报告、检查开发者镜像与签名，以及管理 AFC 文件、主屏布局和描述文件。可自定义常用工具，界面默认跟随系统，支持简体中文、繁体中文和英文。",
+    "zh-Hant" : "透過 Loopback 連線至本機，在首頁查看電池健康度、已用儲存空間與即時效能。依 CPU 或記憶體用量排序，搜尋程序並查看單一程序的即時曲線。點一下儲存空間卡片即可管理 App、查看儲存空間成長排行。支援自動記錄充電曲線、篩選系統記錄、查看當機報告、檢查開發者映像檔與簽名，以及管理 AFC 檔案、主畫面佈局和描述檔。可自訂常用工具，介面預設跟隨系統，支援簡體中文、繁體中文和英文。"
   }
 }

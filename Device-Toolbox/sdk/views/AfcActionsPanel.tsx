@@ -3,6 +3,7 @@ import {
   Button,
   HStack,
   Image,
+  Menu,
   ProgressView,
   Spacer,
   Text,
@@ -31,6 +32,7 @@ import {
   DividerLine,
   INK,
   MUTED,
+  SecondaryButton,
   SegmentedPills,
   StatusPill,
   SunkenSlot,
@@ -224,37 +226,21 @@ export function AfcWorkspacePanel({
     }
   }
 
-  const handleEntryMenu = async (entry: AfcEntryItem) => {
-    if (entry.isDir) {
-      const choice = await Dialog.actionSheet({
-        title: entry.name,
-        message: entry.path,
-        actions: [
-          { label: tr("打开目录") },
-          { label: tr("重命名") },
-          { label: tr("删除目录（含子内容）"), destructive: true },
-        ],
-      })
-      if (choice === 0) onNavigateDir(entry.path)
-      else if (choice === 1) await handleRename(entry)
-      else if (choice === 2) await handleDelete(entry)
-      return
-    }
+  const blocked = isLoading || Boolean(busyLabel)
 
-    const choice = await Dialog.actionSheet({
-      title: entry.name,
-      message: `${entry.path} · ${formatServiceBytes(entry.size)}`,
-      actions: [
-        { label: tr("预览文本 / Hex") },
-        { label: tr("下载并导出到文件") },
-        { label: tr("重命名") },
-        { label: tr("删除文件"), destructive: true },
-      ],
-    })
-    if (choice === 0) await handlePreview(entry)
-    else if (choice === 1) await handleExport(entry)
-    else if (choice === 2) await handleRename(entry)
-    else if (choice === 3) await handleDelete(entry)
+  function entryActions(entry: AfcEntryItem) {
+    const actions = entry.isDir ? [
+      <Button key="open" title={tr("打开目录")} systemImage="folder" action={() => onNavigateDir(entry.path)} />,
+    ] : [
+      <Button key="preview" title={tr("预览文本 / Hex")} systemImage="eye" action={() => void handlePreview(entry)} />,
+      <Button key="export" title={tr("下载并导出到文件")} systemImage="square.and.arrow.down" action={() => void handleExport(entry)} />,
+    ]
+    return [
+      ...actions,
+      <Button key="rename" title={tr("重命名")} systemImage="pencil" action={() => void handleRename(entry)} />,
+      <Button key="delete" title={entry.isDir ? tr("删除目录（含子内容）") : tr("删除文件")}
+        systemImage="trash" role="destructive" action={() => void handleDelete(entry)} />,
+    ]
   }
 
   return (
@@ -278,18 +264,16 @@ export function AfcWorkspacePanel({
             {tr("共 {0} 项 · {1} 个文件夹 · {2} 个文件", entries.length, dirCount, fileCount)}</Text>
         ) : null}
         <HStack spacing={8} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-          <CompactButton
+          <SecondaryButton
             title={tr("新建文件夹")}
             systemImage="folder.badge.plus"
-            tone="blue"
-            isDisabled={Boolean(busyLabel)}
+            isDisabled={blocked}
             action={() => { void handleCreateDir() }}
           />
-          <CompactButton
+          <SecondaryButton
             title={tr("上传文件")}
             systemImage="square.and.arrow.up"
-            tone="blue"
-            isDisabled={Boolean(busyLabel)}
+            isDisabled={blocked}
             action={() => { void handleUploadFile() }}
           />
         </HStack>
@@ -324,53 +308,51 @@ export function AfcWorkspacePanel({
                   padding={{ vertical: 5 }}
                   frame={{ maxWidth: "infinity", alignment: "leading" }}
                 >
-                  <Button
-                    action={() => {
-                      hapticTap()
-                      if (entry.isDir) onNavigateDir(entry.path)
-                      else void handleEntryMenu(entry)
-                    }}
-                    buttonStyle="plain"
-                    {...(entry.isDir ? { accessibilityLabel: tr("文件夹，{0}", entry.name) } : {})}
-                  >
-                    <HStack
-                      spacing={10} frame={{ maxWidth: "infinity", minHeight: 44, alignment: "leading" }}
-                      contentShape="rect"
-                    >
-                      <Image
-                        systemName={entry.isDir ? "folder.fill" : "doc"}
-                        font={19} foregroundStyle={entry.isDir ? ACCENT : MUTED}
-                        frame={{ width: 26, height: 28 }}
-                      />
-                      <VStack alignment="leading" spacing={3} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-                        <Text
-                          font="subheadline" fontWeight="medium" foregroundStyle={INK}
-                          lineLimit={2} truncationMode="middle" multilineTextAlignment="leading"
-                        >
-                          {entry.name}
-                        </Text>
-                        {!entry.isDir ? (
-                          <Text font="caption" monospacedDigit foregroundStyle={MUTED}>
-                            {formatServiceBytes(entry.size)}
+                  <Menu
+                    buttonStyle="plain" menuIndicator="hidden" disabled={blocked}
+                    primaryAction={entry.isDir ? () => { hapticTap(); onNavigateDir(entry.path) } : undefined}
+                    accessibilityLabel={entry.isDir ? tr("文件夹，{0}", entry.name) : entry.name}
+                    label={
+                      <HStack
+                        spacing={10} frame={{ maxWidth: "infinity", minHeight: 44, alignment: "leading" }}
+                        contentShape="rect"
+                      >
+                        <Image
+                          systemName={entry.isDir ? "folder.fill" : "doc"}
+                          font={19} foregroundStyle={entry.isDir ? ACCENT : MUTED}
+                          frame={{ width: 26, height: 28 }}
+                        />
+                        <VStack alignment="leading" spacing={3} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                          <Text
+                            font="subheadline" fontWeight="medium" foregroundStyle={INK}
+                            lineLimit={2} truncationMode="middle" multilineTextAlignment="leading"
+                          >
+                            {entry.name}
                           </Text>
-                        ) : null}
-                      </VStack>
-                    </HStack>
-                  </Button>
+                          {!entry.isDir ? (
+                            <Text font="caption" monospacedDigit foregroundStyle={MUTED}>
+                              {formatServiceBytes(entry.size)}
+                            </Text>
+                          ) : null}
+                        </VStack>
+                      </HStack>
+                    }
+                  >
+                    {entryActions(entry)}
+                  </Menu>
 
-                  <Button
-                    action={() => {
-                      hapticTap()
-                      void handleEntryMenu(entry)
-                    }}
-                    buttonStyle="plain"
+                  <Menu
+                    label={
+                      <ZStack frame={{ width: 44, height: 44 }} contentShape="rect">
+                        <Image systemName="ellipsis.circle" font={18} foregroundStyle={ACCENT} />
+                      </ZStack>
+                    }
+                    buttonStyle="plain" menuIndicator="hidden" disabled={blocked}
                     accessibilityLabel={tr("{0} 的更多操作", entry.name)}
                     layoutPriority={1}
                   >
-                    <ZStack frame={{ width: 44, height: 44 }} contentShape="rect">
-                      <Image systemName="ellipsis.circle" font={18} foregroundStyle={ACCENT} />
-                    </ZStack>
-                  </Button>
+                    {entryActions(entry)}
+                  </Menu>
                 </HStack>
               </VStack>
             ))}

@@ -17,7 +17,7 @@ import {
   useState,
   type Color,
 } from "scripting";
-import { debugLog, describeError } from "../core/debug";
+import { debugMessage, describeError } from "../core/debug";
 import { readApps, type AppEntry } from "../kit/apps";
 import { deviceHub } from "../kit/hub";
 import { ymdhm } from "../kit/dates";
@@ -218,7 +218,7 @@ export function ProfilesPage() {
     const profiles = await readProfiles(session);
     // 应用列表只用来对「谁在用这个描述文件」，取不到不影响主功能
     const apps = await readApps(session).catch((error) => {
-      debugLog("misagent", "应用列表没取到，跳过对应 App", describeError(error));
+      debugMessage("misagent", "应用列表没取到，跳过对应 App {0}", describeError(error));
       return [] as AppEntry[];
     });
     return { profiles, apps };

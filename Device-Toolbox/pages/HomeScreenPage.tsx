@@ -23,7 +23,7 @@ import {
   useState,
   type VirtualNode,
 } from "scripting";
-import { debugLog, describeError } from "../core/debug";
+import { debugMessage, describeError } from "../core/debug";
 import { loadIconsWithCache } from "../kit/cache";
 import { deviceHub } from "../kit/hub";
 import { fileStamp } from "../kit/dates";
@@ -193,7 +193,7 @@ function toWallpaper(bytes: Uint8Array | null): Wallpaper | null {
   if (!data) return null;
   const started = Date.now();
   const image = toThumbnail(data, 420, 720);
-  debugLog("springboard", `壁纸 ${data.size} 字节，解码缩图 ${Date.now() - started} ms`);
+  debugMessage("springboard", "壁纸 {0} 字节，解码缩图 {1} ms", data.size, Date.now() - started);
   return { data, image };
 }
 
