@@ -1,5 +1,5 @@
 import { pageSurface, toolbarIcon } from "./appearance";
-import { tr, isEnglish } from "../core/i18n";
+import { tr } from "../core/i18n";
 // 电池健康：循环次数、设计 / 满充容量、温度、实时功率。系统设置里只给一个百分比。
 
 import {
@@ -17,35 +17,23 @@ import {
   Text,
   Toggle,
   VStack,
-  useEffect,
-  useRef,
   useState,
   type Color,
 } from "scripting";
 import {
   METRIC_INFO,
   availableMetrics,
-  appendSample,
   curveMarks,
   curveSummary,
   formatMetric,
   formatSpan,
   type CurveMetric,
-  type CurveSample,
 } from "../kit/batteryCurve";
-import { debugLog, describeError } from "../core/debug";
-import { deviceHub } from "../kit/hub";
-import { monitorBattery, readBattery, type BatteryReport } from "../kit/services";
+import type { BatteryReport } from "../kit/services";
 import { RawListPage } from "./RawListPage";
-import { RawRow, TaskStateSection, ValueRow, useDeviceTask } from "./common";
-import { shouldEndOnUnplug } from "../kit/batteryCard";
-import { releaseKeepAlive, retainKeepAlive } from "../utils/keepalive";
+import { RawRow, TaskStateSection, ValueRow } from "./common";
+import { useBatteryMonitor } from "./useBatteryMonitor";
 import { BatteryGauge, BatteryReadings } from "./BatteryGauge";
-import { BatteryLiveCard } from "./batteryLiveCard";
-
-/** 实时模式的刷新间隔。每次是一条 IORegistry 查询，连接一直复用。 */
-const LIVE_INTERVAL_MS = 2000;
-const CARD_ENABLED_KEY = "batteryLiveCard";
 
 const METRIC_COLOR: Record<CurveMetric, { line: Color; fill: Color }> = {
   power: { line: "#18BC8B", fill: "rgba(24,188,139,0.30)" },
@@ -111,92 +99,16 @@ function rows(report: BatteryReport): [string, string][] {
 }
 
 export function BatteryPage() {
-  const task = useDeviceTask((session) => readBattery(session));
-  const [liveReport, setLiveReport] = useState<BatteryReport | null>(null);
-  const [live, setLive] = useState(false);
-  const [liveError, setLiveError] = useState("");
-  const [updatedAt, setUpdatedAt] = useState("");
-  /** 充电曲线的点。停掉实时之后留着看，离开页面才清。 */
-  const [samples, setSamples] = useState<CurveSample[]>([]);
+  const {
+    task, report, samples, live, liveError, updatedAt, toggleLive, clearSamples, refresh,
+    background, backgroundEnabled, changeBackgroundEnabled, cardEnabled, changeCardEnabled, cardNote,
+  } = useBatteryMonitor();
   const [metric, setMetric] = useState<CurveMetric>("power");
-  /** 实时刷新时要不要开锁屏 / 灵动岛卡片。默认开，记住用户的选择。 */
-  const [cardEnabled, setCardEnabled] = useState(() => Storage.get<boolean>(CARD_ENABLED_KEY) !== false);
-  const [cardNote, setCardNote] = useState("");
-  /** 实时循环读这个 ref 决定要不要停——循环跨很多次渲染，读 state 只会拿到开始那一刻的值。 */
-  const liveRef = useRef(false);
-
-  // 离开页面时停掉实时循环，别让它在后台一直占着连接
-  useEffect(() => {
-    return () => {
-      liveRef.current = false;
-    };
-  }, []);
-
-  async function startLive() {
-    if (liveRef.current) return;
-    liveRef.current = true;
-    setLive(true);
-    setLiveError("");
-    setCardNote("");
-    const card = cardEnabled ? new BatteryLiveCard() : null;
-    // 锁屏卡片要靠后台保活续命：在前台就申请，一直持有到停。
-    // 不开卡片时只在页面里看，不申请，免得白耗电。
-    if (card) {
-      const kept = await retainKeepAlive("session").catch((error) => {
-        debugLog("keepalive", "电池实时保活申请失败", describeError(error));
-        return false;
-      });
-      if (!kept) setCardNote(tr("后台保活没申请到：切走或锁屏后，卡片可能几分钟就停在最后一个数。"));
-    }
-    let cardOpening: Promise<void> | null = null;
-    try {
-      const session = await deviceHub.get();
-      await monitorBattery(
-        session,
-        (report) => {
-          setLiveReport(report);
-          setSamples((list) => appendSample(list, report));
-          setUpdatedAt(new Date().toLocaleTimeString((isEnglish() ? "en-US" : "zh-CN"), { hour12: false }));
-          if (!card) return;
-          if (!cardOpening) {
-            cardOpening = card.start(report).then((problem) => {
-              if (problem) setCardNote(problem);
-            });
-            return;
-          }
-          void cardOpening.then(() => card.update(report));
-          if (card.startedPluggedIn !== null && shouldEndOnUnplug(card.startedPluggedIn, report)) {
-            liveRef.current = false;
-            setCardNote(tr("充电器已拔出，实时刷新和锁屏卡片已停止。"));
-          }
-        },
-        () => !liveRef.current,
-        LIVE_INTERVAL_MS,
-      );
-    } catch (error) {
-      setLiveError(tr("实时刷新中断：{0}", describeError(error)));
-    } finally {
-      liveRef.current = false;
-      setLive(false);
-      await cardOpening;
-      if (card) {
-        await card.end();
-        await releaseKeepAlive("session");
-      }
-    }
-  }
-
-  function changeCardEnabled(value: boolean) {
-    setCardEnabled(value);
-    Storage.set(CARD_ENABLED_KEY, value);
-  }
-
-  function toggleLive() {
-    if (liveRef.current) liveRef.current = false;
-    else void startLive();
-  }
-
-  const report = liveReport ?? task.data;
+  const backgroundNote = background === "active" ? tr("已启用粗略定位保活，工具箱不读取坐标。")
+    : background === "denied" ? tr("未授予定位权限，仍可在前台采样。")
+    : background === "unsupported" ? tr("当前环境不支持定位保活，仍可在前台采样。")
+    : background === "unavailable" ? tr("定位保活未启动，请检查系统定位权限。前台采样不受影响。")
+    : null;
   const health = report?.healthPercent ?? null;
   const metrics = availableMetrics(samples, report?.temperatureC ?? null);
   // 选着「温度」但设备不给温度时退回功率
@@ -210,10 +122,7 @@ export function BatteryPage() {
       navigationTitle={tr("电池健康")}
       navigationBarTitleDisplayMode="inline"
       listStyle="insetGroup"
-      refreshable={live ? undefined : async () => {
-        setLiveReport(null);
-        await task.reload();
-      }}
+      refreshable={live || task.loading ? undefined : refresh}
       toolbar={{
         topBarTrailing: (
           <Button
@@ -257,7 +166,7 @@ export function BatteryPage() {
             <Text foregroundStyle={liveError ? "systemRed" : "secondaryLabel"}>
               {liveError || (summary
                 ? tr("最低 {0} · 最高 {1}{2}", formatMetric(summary.min, shownMetric), formatMetric(summary.max, shownMetric), updatedAt ? ` · ${updatedAt}` : "")
-                : tr("点右上角播放按钮开始记录，每 2 秒采样一次，最多保留一小时。"))}
+                : tr("进入页面后每 2 秒采样一次，最多保留一小时。"))}
             </Text>
           }
         >
@@ -306,13 +215,22 @@ export function BatteryPage() {
       {report ? (
         <Section header={<Text>{tr("实时监测")}</Text>}>
           {samples.length > 0 && !live ? (
-            <Button title={tr("清空曲线")} systemImage="trash" role="destructive" action={() => setSamples([])} />
+            <Button title={tr("清空曲线")} systemImage="trash" role="destructive" action={clearSamples} />
+          ) : null}
+          <Toggle
+            title={tr("后台刷新（粗略定位）")}
+            value={backgroundEnabled}
+            onChanged={changeBackgroundEnabled}
+          />
+          {backgroundNote ? (
+            <Text font="footnote" foregroundStyle={background === "active" ? "secondaryLabel" : "systemOrange"}>
+              {backgroundNote}
+            </Text>
           ) : null}
           <Toggle
             title={tr("实时刷新时显示锁屏 / 灵动岛卡片")}
             value={cardEnabled}
             onChanged={changeCardEnabled}
-            disabled={live}
           />
           {cardNote ? (
             <Text font="footnote" foregroundStyle="systemOrange">

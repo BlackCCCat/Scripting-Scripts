@@ -371,18 +371,35 @@ async function ioRegistry(client: PlistClient, query: PlistDict): Promise<PlistD
   return isPlistDict(registry) && Object.keys(registry).length > 0 ? registry : null;
 }
 
-/**
- * pymobiledevice3 / idevice 的用法都是按类名查 IOPMPowerSource；查不到再按节点名退一步
- * （两个名字指的是同一棵树）。
- *
- * **这里有意不 try/catch**：原生 plist 层解不动这棵树的回包时会直接抛（真机实测），
- * 而那个异常正是 `session.withService` 换裸帧重来的信号——在这儿吞掉，退路就永远走不到了。
- * 查不到返回 null 和查出错抛异常是两件事，别混。
- */
-async function queryBatteryRegistry(client: PlistClient): Promise<PlistDict | null> {
-  const byClass = await ioRegistry(client, { EntryClass: "IOPMPowerSource" });
-  if (byClass) return byClass;
-  return ioRegistry(client, { EntryName: "AppleSmartBattery" });
+function batteryTemperature(registry: PlistDict): number | null {
+  const data = isPlistDict(registry.BatteryData) ? registry.BatteryData : {};
+  return firstNumber([registry, data], ["Temperature", "VirtualTemperature"], Number.isFinite);
+}
+
+// Keep a failed optional lookup from adding an extra round trip to every sample.
+// Only cache the retry time, never a previous temperature reading.
+function batteryReader(client: PlistClient, shouldStop?: () => boolean) {
+  let retryPackAt = 0;
+  return async () => {
+    let registry = await ioRegistry(client, { EntryClass: "IOPMPowerSource" });
+    if (!registry && !shouldStop?.()) registry = await ioRegistry(client, { EntryName: "AppleSmartBattery" });
+    if (!registry || shouldStop?.() || batteryTemperature(registry) !== null || Date.now() < retryPackAt) return registry;
+
+    // Some devices expose the current reading only on the pack's BatteryData.
+    try {
+      const pack = await ioRegistry(client, { EntryClass: "AppleSmartBatteryPack" });
+      const temperature = pack && batteryTemperature(pack);
+      if (temperature !== null) {
+        debugLog("battery", "温度来源 AppleSmartBatteryPack");
+        return { ...registry, Temperature: temperature };
+      }
+      debugLog("battery", "AppleSmartBatteryPack 未返回当前温度");
+    } catch (error) {
+      debugLog("battery", "补查 AppleSmartBatteryPack 失败", describeError(error));
+    }
+    retryPackAt = Date.now() + 30_000;
+    return registry;
+  };
 }
 
 /** 按键名优先级、在顶层和 BatteryData 里依次找，取第一个合格的数字。 */
@@ -442,12 +459,7 @@ export function parseBattery(registry: PlistDict): BatteryReport {
   const systemHealth = firstNumber(sources, ["MaximumCapacityPercent"]);
   const computedHealth = fullCharge !== null && design ? Math.round((fullCharge / design) * 1000) / 10 : null;
 
-  /*
-    新系统顶层可能没有 Temperature，退到 VirtualTemperature / BatteryData 里找。
-    也可能哪儿都没有：真机（2026-10-17）上按类名、按节点名 AppleSmartBattery、GasGauge 三路都查过，
-    只剩 DeadBatteryBootData 里两个恒为 0 的开机记录，不是当前温度。这时温度为 null，界面写「设备未提供」。
-  */
-  const temperature = firstNumber(sources, ["Temperature", "VirtualTemperature"]);
+  const temperature = batteryTemperature(registry);
   const voltage = firstNumber(sources, ["Voltage", "AppleRawBatteryVoltage"]);
   const amperage = asSigned64(registry.InstantAmperage ?? registry.Amperage);
 
@@ -518,7 +530,8 @@ function logBattery(tag: string, report: BatteryReport): void {
 
 export async function readBattery(session: DeviceSession): Promise<BatteryReport> {
   const registry = await session.withService(DIAGNOSTICS_SERVICE, async (client) => {
-    const found = await queryBatteryRegistry(client);
+    const read = batteryReader(client);
+    const found = await read();
     await client.send({ Request: "Goodbye" }).catch((error) => debugLog("battery", "Goodbye 没发出去", describeError(error)));
     return found;
   });
@@ -543,8 +556,10 @@ export async function monitorBattery(
   intervalMs = 2000,
 ): Promise<void> {
   await session.withService(DIAGNOSTICS_SERVICE, async (client) => {
+    const read = batteryReader(client, shouldStop);
     while (!shouldStop()) {
-      const registry = await queryBatteryRegistry(client);
+      const registry = await read();
+      if (shouldStop()) break;
       if (!registry) throw new Error(tr("设备没有返回电池数据"));
       const report = parseBattery(registry);
       logBattery(tr("实时"), report);
