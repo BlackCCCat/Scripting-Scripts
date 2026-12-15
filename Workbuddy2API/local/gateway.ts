@@ -1,5 +1,5 @@
 import { ChatUpstreamError, completeChat, streamChat, type ChatRequest } from "./chat"
-import { accountRotationEnabled, accounts, addressHost, fixedAccountUid, listenPort, modelCatalog, modelCatalogNeedsRefresh, modelIds, serviceEnabled, serviceIdleMinutes, serviceKeepAliveMode, setServiceEnabled, setServiceKeepAliveMode, type ServiceKeepAliveMode } from "./store"
+import { apiModels, accounts, addressHost, listenPort, modelCatalog, modelCatalogNeedsRefresh, serviceEnabled, serviceIdleMinutes, serviceKeepAliveMode, setServiceEnabled, setServiceKeepAliveMode, type ServiceKeepAliveMode } from "./store"
 import { refreshModelCatalog, timeOrderedId } from "./upstream"
 import { endServiceActivity, showServiceActivity } from "./serviceActivity"
 import { clearPendingStop, pendingStopId, requestStopOnNextRun, serviceActivityRef } from "./serviceControl"
@@ -227,9 +227,9 @@ async function handleApi(request: HttpInput, reply: HttpReply): Promise<void> {
         try { await ensureModelCatalog() }
         catch (error) { trace?.fail("models.refresh", error); if (!modelCatalog().length) throw error }
       }
-      const ids = modelIds(accountRotationEnabled() ? undefined : fixedAccountUid())
-      trace?.mark("models.ready", { count: ids.length })
-      return reply.json(200, { object: "list", data: ids.map(id => ({ id, object: "model", owned_by: id.startsWith("cn:") ? "Workbuddy" : "Workbuddy AI" })) })
+      const data = apiModels()
+      trace?.mark("models.ready", { count: data.length })
+      return reply.json(200, { object: "list", data })
     } catch (error) { trace?.fail("models.error", error); return reply.json(502, errorBody(502, error instanceof Error ? error.message : String(error))) }
   }
   if (request.path !== "/v1/chat/completions") return reply.json(404, errorBody(404, "路径不存在"))

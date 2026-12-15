@@ -1,6 +1,18 @@
 // Simplified Chinese source text → Traditional Chinese display text.
 // Numbered placeholders preserve runtime values such as nicknames and URLs.
 export const traditional: Readonly<Record<string, string>> = {
+  "API 显示倍率与免费状态": "API 顯示倍率與免費狀態",
+  "模型价格显示设置保存失败": "模型價格顯示設定儲存失敗",
+  "模型显示": "模型顯示",
+  "免费": "免費",
+  "限时免费": "限時免費",
+  "免费优先": "免費優先",
+  "倍率升序": "倍率由低至高",
+  "仅看免费": "僅看免費",
+  "暂无已确认的免费模型": "暫無已確認的免費模型",
+  "当前：{0}": "目前：{0}",
+  "原倍率：×{0}": "原倍率：×{0}",
+  "截止：{0}（北京时间）": "截止：{0}（北京時間）",
   "空闲停服并退出": "閒置停服並結束",
   "空闲停服设置保存失败": "閒置停服設定儲存失敗",
   "空闲停服时间无效": "閒置停服時間無效",

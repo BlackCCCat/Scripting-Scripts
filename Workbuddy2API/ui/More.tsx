@@ -1,10 +1,11 @@
+import { ModelsPage } from "./Models"
 import { Button, DisclosureGroup, HStack, Image, Label, Link, List, NavigationLink, Picker, ProgressView, Rectangle, Section, Text, TextField, Toggle, VStack, useEffect, useState } from "scripting"
 import { isLanguagePreference, languagePreference, localizedAlert, localizedConfirm, localizeMessage, setLanguagePreference, t } from "../local/localization"
 import { useLanguage } from "./useLanguage"
 import { Script } from "scripting"
-import { accountRotationEnabled, accounts, addressHost, credentialStorageCounts, credentialSyncEnabled, fixedAccountUid, hiddenModelIds, listenPort, modelCatalog, modelCatalogNeedsRefresh, serviceIdleMinutes, serviceIdleOptions, setAccountRotationEnabled, setAddressHost, setCredentialSyncEnabled, setFixedAccountUid, setListenPort, setModelHidden, setServiceIdleMinutes, type ModelEntry } from "../local/store"
+import { accountRotationEnabled, apiModelPricingEnabled, setApiModelPricingEnabled, accounts, addressHost, credentialStorageCounts, credentialSyncEnabled, fixedAccountUid, listenPort, serviceIdleMinutes, serviceIdleOptions, setAccountRotationEnabled, setAddressHost, setCredentialSyncEnabled, setFixedAccountUid, setListenPort, setServiceIdleMinutes } from "../local/store"
 import { clearDiagnosticRun, diagnosticDisplayLine, diagnosticFailure, diagnosticFieldsText, diagnosticLocalTime, diagnosticOutcomeName, diagnosticSnapshot, diagnosticStageName, diagnosticsEnabled, exportDiagnosticFile, readDiagnosticLog, setDiagnosticsEnabled, subscribeDiagnostics, type DiagnosticRequest } from "../local/diagnostics"
-import { claimGift, giftStatus, refreshBalance, refreshModelCatalog, vouchers, type GiftStatus, type Voucher } from "../local/upstream"
+import { claimGift, giftStatus, refreshBalance, vouchers, type GiftStatus, type Voucher } from "../local/upstream"
 import { changeGatewayKeepAliveMode, gatewayState, refreshServiceActivityLanguage, serviceAddress, serviceDefaultHost, setLanEnabled, startGateway, stopExternalGateway, stopGateway, subscribeGateway } from "../local/gateway"
 import { accent, alertError, Busy, Failure, heroSurface, Hint, PageBackdrop, pageMargins, StatusDot, SymbolTile } from "./Shared"
 
@@ -15,6 +16,7 @@ export function MorePage({ onAccountsChanged }: { onAccountsChanged: () => void 
   const [host, setHost] = useState(() => addressHost(""))
   const [portText, setPortText] = useState(() => String(listenPort()))
   const [idleMinutes, setIdleMinutes] = useState(serviceIdleMinutes)
+  const [showPricing, setShowPricing] = useState(apiModelPricingEnabled)
   const [rotation, setRotation] = useState(accountRotationEnabled)
   const [fixedUid, setFixedUid] = useState(fixedAccountUid)
   const [logging, setLogging] = useState(diagnosticsEnabled)
@@ -160,6 +162,11 @@ export function MorePage({ onAccountsChanged }: { onAccountsChanged: () => void 
         {serviceIdleOptions.map(minutes => <Text key={minutes} tag={minutes}>{minutes ? t`${minutes} 分钟` : t("不自动关闭")}</Text>)}
       </Picker>
       <Toggle title={t("局域网访问")} systemImage="wifi" value={state.lan} disabled={busy} tint={accent} onChanged={value => void changeLan(value)} />
+      <Toggle title={t("API 显示倍率与免费状态")} systemImage="tag" value={showPricing} tint={accent}
+        onChanged={value => {
+          try { setApiModelPricingEnabled(value); setShowPricing(value) }
+          catch (error) { void alertError(error) }
+        }} />
       <Toggle title={t("账号轮询")} systemImage="arrow.triangle.2.circlepath" value={rotation} disabled={!accountChoices.length}
         tint={accent} onChanged={value => void changeRotation(value)} />
       {!rotation && !!accountChoices.length && <Picker title={t("固定账号")} pickerStyle="navigationLink" value={fixedUid}
@@ -410,40 +417,5 @@ function VouchersPage() {
       <Button title={t("复制券码")} systemImage="doc.on.doc" action={() => { void Pasteboard.setString(item.voucher.code).catch(alertError) }} />
     </Section>)}
     <Section><Hint>{t("开学季活动已结束；这里只查询此前获得的第三方券码。")}</Hint></Section>
-  </List>
-}
-
-function ModelsPage() {
-  useLanguage()
-  const [entries, setEntries] = useState<ModelEntry[]>(() => modelCatalogNeedsRefresh() ? [] : modelCatalog())
-  const [hidden, setHidden] = useState<string[]>(hiddenModelIds)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState("")
-  async function refresh() {
-    if (busy) return
-    setBusy(true); setError("")
-    try { setEntries(await refreshModelCatalog()); setHidden(hiddenModelIds()) }
-    catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
-    finally { setBusy(false) }
-  }
-  useEffect(() => { if (modelCatalogNeedsRefresh()) void refresh() }, [])
-  function flip(id: string, visible: boolean) {
-    setModelHidden(id, !visible)
-    setHidden(hiddenModelIds())
-  }
-  const groups = [{ realm: "cn" as const, title: "Workbuddy" }, { realm: "global" as const, title: "Workbuddy AI" }]
-  return <List navigationTitle={t("模型列表")} toolbar={{ topBarTrailing: <Button title={t("刷新")} systemImage="arrow.clockwise" disabled={busy} action={() => void refresh()} /> }}>
-    {(busy || !!error) && <Section>{busy && <Busy text={t("正在从上游获取模型…")} />}{!!error && <Failure error={error} retry={() => void refresh()} />}</Section>}
-    {groups.map(group => {
-      const hasAccount = accounts().some(item => (item.site === "cn" ? "cn" : "global") === group.realm)
-      const groupEntries = hasAccount ? entries.filter(item => item.realm === group.realm) : []
-      const enabled = groupEntries.filter(item => !hidden.includes(`${group.realm}:${item.id}`)).length
-      return <Section key={group.realm} title={t`${group.title}（已启用 ${enabled} / ${groupEntries.length}）`}>
-        {!hasAccount && <Hint>{group.realm === "cn" ? t("添加国内账号后获取模型") : t("添加国际或旧国际账号后获取模型")}</Hint>}
-        {hasAccount && !busy && !groupEntries.length && <Hint>{t("暂无模型，点右上角刷新重试。")}</Hint>}
-        {groupEntries.map(entry => <Toggle key={`${entry.realm}:${entry.id}`} title={entry.id} value={!hidden.includes(`${entry.realm}:${entry.id}`)} onChanged={value => flip(`${entry.realm}:${entry.id}`, value)} />)}
-      </Section>
-    })}
-    <Section><Hint>{t("开关只影响 /v1/models 展示，不代表账号一定有该模型的使用权限。")}</Hint></Section>
   </List>
 }

@@ -1,3 +1,4 @@
+import { modelPrice, priceLabel, type Offer } from "./modelPricing"
 export type Site = "cn" | "intl" | "workbuddy"
 export type ServiceKeepAliveMode = "location" | "audio"
 
@@ -34,7 +35,7 @@ export type RequestRecord = {
   cacheMissTokens?: number
 }
 
-export type ModelEntry = { id: string; name: string; realm: "cn" | "global"; uids: string[] }
+export type ModelEntry = { id: string; name: string; realm: "cn" | "global"; uids: string[]; offers?: Record<string, Offer> }
 export type ModelLock = { uid: string; model: string; until: number; reason: string; estimated: boolean }
 
 const ACCOUNTS = "wb2api.local.accounts"
@@ -45,6 +46,7 @@ const SERVICE_KEEP_ALIVE = "wb2api.local.service-keep-alive"
 const SERVICE_IDLE = "wb2api.local.service-idle-minutes"
 const CATALOG = "wb2api.local.catalog"
 const CATALOG_ACCOUNTS = "wb2api.local.catalog-accounts"
+const API_MODEL_PRICING = "wb2api.local.api-model-pricing"
 const HIDDEN_MODELS = "wb2api.local.hidden-models"
 const HOST = "wb2api.local.host"
 const PORT = "wb2api.local.port"
@@ -471,8 +473,15 @@ export function modelCatalog(): ModelEntry[] {
   return (Storage.get<ModelEntry[]>(CATALOG) ?? []).filter(item => (item?.realm === "cn" || item?.realm === "global") && Array.isArray(item.uids))
 }
 
+type CatalogStamp = { accounts: string; at: number }
+
+function catalogIsCurrent() {
+  const stamp = Storage.get<CatalogStamp>(CATALOG_ACCOUNTS)
+  return stamp?.accounts === catalogAccounts() && Date.now() - stamp.at < 3_600_000
+}
+
 export function modelCatalogNeedsRefresh(): boolean {
-  return !!accounts().length && (!modelCatalog().length || Storage.get<string>(CATALOG_ACCOUNTS) !== catalogAccounts())
+  return !!accounts().length && (!catalogIsCurrent() || !Storage.get<ModelEntry[]>(CATALOG)?.length)
 }
 
 export function modelLocks(): ModelLock[] {
@@ -490,11 +499,11 @@ export function setModelLock(uid: string, model: string, until: number, reason: 
 export function saveModelCatalog(entries: ModelEntry[]) {
   const clean = [...new Map(entries
     .filter(item => typeof item?.id === "string" && /^[A-Za-z0-9._-]+$/.test(item.id) && (item.realm === "cn" || item.realm === "global") && Array.isArray(item.uids))
-    .map(item => [`${item.realm}:${item.id}`, { id: item.id, name: String(item.name || item.id), realm: item.realm, uids: [...new Set(item.uids)] }]))
+    .map(item => [`${item.realm}:${item.id}`, { ...item, uids: [...new Set(item.uids)] }]))
     .values()]
   if (!clean.length) throw new Error("上游未返回有效模型")
   if (!Storage.set(CATALOG, clean)) throw new Error("模型目录保存失败")
-  if (!Storage.set(CATALOG_ACCOUNTS, catalogAccounts())) throw new Error("模型目录来源保存失败")
+  if (!Storage.set(CATALOG_ACCOUNTS, { accounts: catalogAccounts(), at: Date.now() })) throw new Error("模型目录来源保存失败")
 }
 
 export function hiddenModelIds(): string[] {
@@ -511,11 +520,33 @@ export function setModelHidden(id: string, hidden: boolean) {
   if (!Storage.set(HIDDEN_MODELS, next)) throw new Error("模型开关保存失败")
 }
 
-export function modelIds(onlyUid?: string): string[] {
-  const catalog = modelCatalog()
+export function apiModelPricingEnabled() { return Storage.get<boolean>(API_MODEL_PRICING) !== false }
+
+export function setApiModelPricingEnabled(value: boolean) {
+  if (!Storage.set(API_MODEL_PRICING, value)) throw new Error("模型价格显示设置保存失败")
+}
+
+export function modelRows(entries: ModelEntry[], now = Date.now()) {
+  // 目录刷新失败时可以保留模型名，但不沿用过期或其他账号的报价。
+  const current = catalogIsCurrent()
+  const onlyUid = accountRotationEnabled() ? undefined : fixedAccountUid()
+  const active = new Set(accounts().filter(item => item.enabled !== false && (onlyUid === undefined || item.uid === onlyUid))
+    .map(item => `${item.uid}:${item.site === "cn" ? "cn" : "global"}`))
+  return entries.map(entry => {
+    const id = `${entry.realm}:${entry.id}`
+    const uids = entry.uids.filter(uid => active.has(`${uid}:${entry.realm}`))
+    return { entry, id, available: uids.length > 0, price: current ? modelPrice(entry.offers, uids, now) : undefined }
+  })
+}
+
+export function apiModels() {
   const hidden = new Set(hiddenModelIds())
-  const active = new Set(accounts().filter(item => item.enabled !== false && (onlyUid === undefined || item.uid === onlyUid)).map(item => `${item.uid}:${item.site === "cn" ? "cn" : "global"}`))
-  return catalog.filter(item => item.uids.some(uid => active.has(`${uid}:${item.realm}`))).map(item => `${item.realm}:${item.id}`).filter(id => !hidden.has(id))
+  const show = apiModelPricingEnabled()
+  return modelRows(modelCatalog()).filter(row => row.available && !hidden.has(row.id)).map(({ entry, id, price }) => ({
+    id, object: "model", owned_by: entry.realm === "cn" ? "Workbuddy" : "Workbuddy AI",
+    name: show && price ? `${entry.name} · ${priceLabel(price)}` : entry.name,
+    ...(show && price ? { rate: `x${price.rate}` } : {}),
+  }))
 }
 
 export function listenPort(): number { return Storage.get<number>(PORT) ?? 8787 }

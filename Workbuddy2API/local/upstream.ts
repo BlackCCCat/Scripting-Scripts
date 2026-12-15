@@ -1,3 +1,4 @@
+import { catalogOffer, catalogPromotions, type Offer } from "./modelPricing"
 import { accounts, credential, rememberCheckinStatus, saveCredential, saveModelCatalog, todayInChina, updateAccount, type Account, type Credential, type ModelEntry, type Site } from "./store"
 import { beijingDateTime, creditPackages, creditSchedule, type CreditSchedule, type CreditSnapshot } from "./creditDetails"
 
@@ -474,18 +475,27 @@ async function fetchCatalog(uid: string, path: string): Promise<any> {
 }
 
 // 目录 = /v3/config（全量）与 /console 企业端点（cli agent 过滤）的并集；两路独立容错。
-export async function fetchModels(uid: string): Promise<Array<Pick<ModelEntry, "id" | "name">>> {
-  const entries = new Map<string, Pick<ModelEntry, "id" | "name">>()
+type CatalogModel = { id: string; name: string; offer: Offer }
+
+export async function fetchModels(uid: string): Promise<CatalogModel[]> {
+  const entries = new Map<string, CatalogModel>()
+  let promos: ReturnType<typeof catalogPromotions> | undefined
   const collect = (raw: any) => {
     for (const item of Array.isArray(raw) ? raw : []) {
       if (typeof item?.id !== "string" || !item.id || item.disabled === true) continue
       if (nonChatModel(item.id, Number(item.maxOutputTokens) || 0, Array.isArray(item.tags) ? item.tags.map(String) : [])) continue
-      if (!entries.has(item.id)) entries.set(item.id, { id: item.id, name: String(item.name || item.id) })
+      if (!entries.has(item.id)) entries.set(item.id, {
+        id: item.id, name: String(item.name || item.id),
+        offer: catalogOffer(item.credits, item.tags, promos?.get(item.id)),
+      })
     }
   }
   const errors: string[] = []
-  try { collect((await fetchCatalog(uid, "/v3/config"))?.models) }
-  catch (error) { errors.push(text(error)) }
+  try {
+    const config = await fetchCatalog(uid, "/v3/config")
+    promos = catalogPromotions(config?.modelPromotions)
+    collect(config?.models)
+  } catch (error) { errors.push(text(error)) }
   try {
     const data = await fetchCatalog(uid, "/console/enterprises/personal/models")
     const cli = data?.agents?.find((agent: any) => agent?.name === "cli")?.models
@@ -506,7 +516,12 @@ export async function refreshModelCatalog(): Promise<ModelEntry[]> {
       const realm = account.site === "cn" ? "cn" : "global"
       for (const entry of await fetchModels(account.uid)) {
         const key = `${realm}:${entry.id}`
-        merged.set(key, { ...entry, realm, uids: [...(merged.get(key)?.uids ?? []), account.uid] })
+        const existing = merged.get(key)
+        merged.set(key, {
+          id: entry.id, name: existing?.name ?? entry.name, realm,
+          uids: [...(existing?.uids ?? []), account.uid],
+          offers: { ...existing?.offers, [account.uid]: entry.offer },
+        })
       }
     }
     catch (cause) { errors.push(`${account.nickname}：${text(cause)}`) }
