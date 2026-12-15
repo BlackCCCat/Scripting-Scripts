@@ -2,8 +2,8 @@
   "icon" : "wrench.and.screwdriver.fill",
   "author" : {
     "email" : null,
-    "homepage" : "https:\/\/github.com\/ios151",
-    "name" : "ios151"
+    "homepage" : "https:\/\/github.com\/BlackCCCat\/Scripting-Scripts",
+    "name" : "BlackCCCat"
   },
   "entry" : "index.tsx",
   "remoteResource" : {
@@ -13,7 +13,7 @@
   },
   "iconImage" : "",
   "permissions" : [
-    "localDevVPN"
+    ""
   ],
   "remoteDefinitionId" : null,
   "intentInputTypes" : [
