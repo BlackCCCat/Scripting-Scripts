@@ -1,9 +1,11 @@
+import { publishLocal, type LocalPublisher } from "./pairingPublisher";
+import { tx } from "./i18n";
 import { createServer, type Socket } from "node:net";
 import { concat, utf8, toBase64, fromBase64 } from "./bytes";
 import { hkdfSha512, chachaOpen, chachaSeal, ed25519Sign } from "./crypto_utils";
 import { createSRP, equalBytes } from "./srp";
 import { encode, decode, type OpackValue } from "./opack";
-import { PAIRING_DISPLAY_NAME, pairingTXT } from "./bonjour";
+import { pairingTXT } from "./bonjour";
 import { RpPairingSocket } from "./rppairing";
 import { wrapSocket } from "./tcp";
 import { withTimeout } from "./stream";
@@ -30,7 +32,7 @@ export function createPIN(): string {
 function nonce(step: number) { return concat(new Uint8Array(4), utf8(`PS-Msg0${step}`)); }
 
 /** Device is the rppairing host/initiator; this script answers as the accessory. */
-async function acceptPairing(socket: RpPairingSocket, host: PairingHostIdentity, pin: string): Promise<PairingRecord> {
+async function acceptPairing(socket: RpPairingSocket, host: PairingHostIdentity, pin: string, displayName: string, onStatus: (message: string) => void): Promise<PairingRecord> {
   let sessionKey: Uint8Array | undefined, cipher: Uint8Array | undefined, plain: Uint8Array | undefined;
   async function send(entries: TLV8Entry[]) {
     await socket.sendPlain({event: {_0: {pairingData: {_0: {data: toBase64(encodeTLV8(entries)), startNewSession: false, kind: "setupManualPairing"}}}}});
@@ -45,6 +47,7 @@ async function acceptPairing(socket: RpPairingSocket, host: PairingHostIdentity,
     return tlv;
   }
   try {
+    debugLog("pairsetup", "Waiting for handshake");
     const request = await socket.receive();
     const handshake = request?.request?._0?.handshake?._0;
     if (!handshake || handshake.hostOptions?.attemptPairVerify === true) throw new Error("仅支持设备发起的首次配对");
@@ -52,25 +55,32 @@ async function acceptPairing(socket: RpPairingSocket, host: PairingHostIdentity,
       wireProtocolVersion: 26, minimumSupportedWireProtocolVersion: 8,
       deviceOptions: {allowsPairSetup: true, allowsPinlessPairing: false, allowsIncomingTunnelConnections: false,
         allowsUpgradeOfLockdownPairings: false, allowsSharingSensitiveInfo: false},
-      peerDeviceInfo: {udid: "", deviceKVSIncludesSensitiveInfo: false, identifier: "", name: PAIRING_DISPLAY_NAME, model: "Mac17,7"},
+      peerDeviceInfo: {udid: "", deviceKVSIncludesSensitiveInfo: false, identifier: "", name: displayName, model: "Mac17,7"},
     }}}}});
+    debugLog("pairsetup", "Handshake replied, waiting for M1");
     await receive(1);
+    debugLog("pairsetup", "M1 received");
     const challenge = await createSRP(pin);
     await send([{type:T.State, data:new Uint8Array([2])}, {type:T.Salt, data:challenge.salt}, {type:T.PublicKey, data:challenge.publicKey}]);
+    debugLog("pairsetup", "M2 sent, waiting for M3");
+    onStatus(tx("请在系统设置中输入配对 PIN", "Enter the pairing PIN in Settings."));
     const m3 = await receive(3);
+    debugLog("pairsetup", "M3 received");
     const A = m3.get(T.PublicKey), proof = m3.get(T.Proof);
     if (!A || proof?.length !== 64) throw new Error("无效的 SRP 证明");
     const reply = await challenge.prove(A);
     sessionKey = reply.key;
     if (!equalBytes(proof, reply.clientProof)) {
       await send([{type:T.State, data:new Uint8Array([4])}, {type:T.ErrorResponse, data:new Uint8Array([2])}]);
-      throw new Error("配对 PIN 不匹配，请重试");
+      throw new Error(tx("配对 PIN 不匹配，请重试", "Incorrect pairing PIN. Try again."));
     }
     await send([{type:T.State, data:new Uint8Array([4])}, {type:T.Proof, data:reply.serverProof}]);
     cipher = await hkdfSha512(sessionKey, utf8("Pair-Setup-Encrypt-Salt"), utf8("Pair-Setup-Encrypt-Info"));
+    debugLog("pairsetup", "M4 sent, waiting for M5");
     const m5 = await receive(5), encrypted = m5.get(T.EncryptedData);
     if (!encrypted || encrypted.length < 16) throw new Error("缺少设备身份");
     plain = await chachaOpen(cipher, nonce(5), encrypted);
+    debugLog("pairsetup", "M5 received");
     const identity = decodeTLV8(plain), infoBytes = identity.get(T.Info);
     if (!infoBytes) throw new Error("缺少设备身份信息");
     const info = decode(infoBytes) as {[key: string]: OpackValue};
@@ -88,7 +98,7 @@ async function acceptPairing(socket: RpPairingSocket, host: PairingHostIdentity,
     const m6 = encodeTLV8([{type:T.Identifier, data:utf8(host.identifier)}, {type:T.PublicKey, data:host.publicKey},
       {type:T.Signature, data:signature}, {type:T.Info, data:encode({
         altIRK:host.hostAltIRK, btAddr:"11:22:33:44:55:66", mac:new Uint8Array([17,34,51,68,85,102]),
-        remotepairing_serial_number:"AAAAAAAAAAAA", accountID:host.identifier, remotepairing_udid:"", model:"Mac17,7", name:PAIRING_DISPLAY_NAME,
+        remotepairing_serial_number:"AAAAAAAAAAAA", accountID:host.identifier, remotepairing_udid:"", model:"Mac17,7", name:displayName,
       })}]);
     try { await send([{type:T.EncryptedData, data:await chachaSeal(cipher, nonce(6), m6)}, {type:T.State, data:new Uint8Array([6])}]); }
     finally { m6.fill(0); }
@@ -97,66 +107,83 @@ async function acceptPairing(socket: RpPairingSocket, host: PairingHostIdentity,
   } finally { sessionKey?.fill(0); cipher?.fill(0); plain?.fill(0); }
 }
 
-/** Caller displays PIN before starting, then keeps its background lease until completion. */
-export async function pairThisDevice(host: PairingHostIdentity, pin: string, onStatus?: (status: string) => void): Promise<PairingRecord> {
+interface PairingOptions {
+  runLocal: LocalPublisher;
+  signal: AbortSignal;
+  onReady: (expiresAt: number) => void;
+  onStatus: (message: string) => void;
+}
+export async function pairThisDevice(host: PairingHostIdentity, pin: string, {runLocal, signal, onReady, onStatus}: PairingOptions): Promise<PairingRecord> {
   if (!/^\d{6}$/.test(pin)) throw new Error("配对 PIN 无效");
-  const sockets = new Set<Socket>();
-  let publication: BonjourPublication | undefined, active = false, attempts = 0, ended = false;
+  // Keep a single advertised name throughout this handshake.
+  const txtRecord = pairingTXT(host.identifier, host.hostAltIRK);
+  let activeSocket: Socket | undefined;
+  let publication: Awaited<ReturnType<typeof publishLocal>> | undefined;
+  let attempts = 0, ended = false;
   let done!: (record: PairingRecord) => void, fail!: (error: Error) => void;
   const result = new Promise<PairingRecord>((resolve, reject) => { done = resolve; fail = reject; });
   // Publication/listen can fail before the result is awaited.
   void result.catch(() => undefined);
   const server = createServer({noDelay:true}, socket => {
-    if (ended || active || attempts >= 3) { socket.destroy(); return; }
-    active = true; attempts++; sockets.add(socket);
-    // 设备连上来了——说明广播被看见了，权限和网络那一段没问题。
+    if (ended || !publication || activeSocket) { socket.destroy(); return; }
+    activeSocket = socket;
+    attempts++;
     debugLog("pairsetup", `设备连入，第 ${attempts} 次尝试`);
-    onStatus?.("正在与设备安全配对…");
+    onStatus(tx("正在与设备安全配对…", "Pairing securely…"));
     const stream = wrapSocket(socket);
-    void withTimeout(acceptPairing(new RpPairingSocket(stream, "device"), host, pin), 90000, "配对握手超时").then(
-      record => { debugLog("pairsetup", "配对握手成功"); if (ended) record.privateKey.fill(0); else { ended = true; done(record); } },
-      error => {
-        debugLog("pairsetup", `第 ${attempts} 次配对握手失败`, describeError(error));
-        if (!ended) { if (attempts >= 3) { ended = true; fail(new Error("配对失败次数过多，请重新开始")); } else onStatus?.(error instanceof Error ? error.message : "配对失败，请重试"); }
+    const handshake = acceptPairing(new RpPairingSocket(stream, "device"), host, pin, txtRecord.name, onStatus);
+    void withTimeout(handshake, 90000, "配对握手超时").then(
+      record => {
+        debugLog("pairsetup", "配对握手成功");
+        if (ended) record.privateKey.fill(0);
+        else { ended = true; done(record); }
       },
-    ).finally(() => { socket.destroy(); sockets.delete(socket); active = false; });
+      error => {
+        if (ended) return;
+        debugLog("pairsetup", `第 ${attempts} 次配对握手失败`, describeError(error));
+        if (attempts >= 3) stopWith(new Error(tx("配对失败次数过多，请重新开始", "Too many attempts. Start pairing again.")));
+        else onStatus(tx("握手中断，请在设置中重新选择本机配对。", "Handshake interrupted. Select this device in Settings again."));
+      },
+    ).finally(() => { socket.destroy(); activeSocket = undefined; });
   });
   server.maxConnections = 1;
-  server.on("error", error => { ended = true; fail(error); });
+  function stopWith(error: Error) { ended = true; fail(error); }
+  const cancel = () => stopWith(new Error(tx("已取消配对", "Pairing cancelled")));
+  server.on("error", stopWith);
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
+    signal.throwIfAborted();
+    signal.addEventListener("abort", cancel);
     await withTimeout(new Promise<void>((resolve, reject) => {
       server.once("error", reject);
-      server.listen({port:0}, () => { server.removeListener("error", reject); resolve(); });
+      server.listen({host:"127.0.0.1", port:0}, () => {
+        server.removeListener("error", reject);
+        if (ended) server.close();
+        resolve();
+      });
     }), 10000, "启动配对监听超时");
     // address() 在 Unix socket 上会返回路径字符串，这里只可能是 TCP，收窄掉。
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("没有配对监听地址");
-    debugLog("pairsetup", `配对监听已起，端口 ${address.port}`);
-    /*
-      广播成可配对主机。设备那边「设置 → 隐私与安全性 → 开发者 → 配对」
-      列出的就是这条公告。
-
-      这三行日志是「设置里看不到我」唯一的线索来源。最常见的原因不是系统版本，
-      而是**本地网络权限**没给——iOS 14 起 Bonjour 广播要这个权限，被拒之后
-      publish 未必报错，只是谁也收不到，于是表现成「列表里什么都没有」。
-      记下端口和 identifier（PIN 和密钥一个字都不记）。
-    */
-    publication = await Bonjour.publish({name:host.identifier, type:"_remotepairing-pairable-host._tcp", port:address.port,
-      txtRecord:pairingTXT(host.identifier, host.hostAltIRK), includePeerToPeer:true});
-    debugLog("pairsetup", `已广播 _remotepairing-pairable-host._tcp，名称 ${host.identifier}`);
-    onStatus?.(`已就绪，请在设置中选择“与 ${PAIRING_DISPLAY_NAME} 配对”并输入 PIN`);
+    if (ended) return await result;
+    publication = await publishLocal(address.port, txtRecord, runLocal, stopWith, signal);
+    if (ended) return await result;
+    debugLog("pairsetup", "配对发布已就绪 · local");
+    const timeout = 180000;
+    onReady(Date.now() + timeout);
+    onStatus(tx(`请在设置中选择“与 ${txtRecord.name} 配对”并输入 PIN`,
+      `Select Pair with ${txtRecord.name} in Settings and enter the PIN.`));
     timer = setTimeout(() => {
-      // 广播了三分钟没有任何设备连进来。到这一步基本可以断定公告没被看见，
-      // 头号嫌疑是本地网络权限。
-      debugLog("pairsetup", "广播 180 秒无设备连入——设备侧多半根本没看到这条公告");
-      ended = true; fail(new Error("等待配对超时，请重新开始"));
-    }, 180000);
+      debugLog("pairsetup", `配对超时 · 尝试 ${attempts} 次`);
+      stopWith(new Error(tx("配对超时，请重新开始或导入已有记录", "Pairing timed out. Try again or import a record.")));
+    }, timeout);
     return await result;
   } finally {
-    ended = true; if (timer !== undefined) clearTimeout(timer);
-    publication?.stop(); for (const socket of sockets) socket.destroy();
-    if (server.listening || server.address()) server.close();
-    else { try { server.close(() => undefined); } catch {} }
+    signal.removeEventListener("abort", cancel);
+    ended = true;
+    if (timer !== undefined) clearTimeout(timer);
+    activeSocket?.destroy();
+    if (server.listening) server.close();
+    await publication?.stop();
   }
 }

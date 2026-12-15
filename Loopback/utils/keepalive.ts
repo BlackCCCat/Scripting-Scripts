@@ -1,5 +1,5 @@
 // Scripting grants one request per script. Pairing can share the tunnel's
-// resource, then return to temporary audio if the tunnel disconnects first.
+// resource, then return to its temporary mode if the tunnel disconnects first.
 import { Script } from "scripting";
 import { debugLog, describeError } from "../core/debug";
 
@@ -60,7 +60,8 @@ export function retainKeepAlive(owner: Owner, mode: KeepAliveMode = "audio"): Pr
     owners.delete(owner);
     // Pairing still needs to survive the switch to Settings if tunnel
     // location permission was denied.
-    if (owner === "tunnel" && owners.has("pairing")) await apply("audio");
+    const pairing = owners.get("pairing");
+    if (owner === "tunnel" && pairing) await apply(pairing);
     return false;
   });
 }

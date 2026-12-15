@@ -60,7 +60,18 @@ interface LogEntry {
   count: number;
 }
 
-const ring: LogEntry[] = [];
+type LogScope = "connection" | "pairing";
+const rings: Record<LogScope, LogEntry[]> = {connection: [], pairing: []};
+const pairingListeners = new Set<() => void>();
+
+export function observePairingLog(listener: () => void) {
+  pairingListeners.add(listener);
+  return () => { pairingListeners.delete(listener); };
+}
+
+function notifyPairingLog() {
+  for (const listener of pairingListeners) listener();
+}
 
 function formatArg(value: unknown): string {
   if (typeof value === "string") return value;
@@ -73,6 +84,11 @@ function formatArg(value: unknown): string {
 }
 
 export function debugLog(tag: string, ...args: unknown[]): void {
+  // Pair-verify ("pair") also runs when reconnecting with a saved record.
+  // Pair-setup, PIN presentation and the temporary pairing lease belong here.
+  const pairing = tag === "pairing" || tag === "pairsetup" || tag === "pin" ||
+    (tag === "keepalive" && args[0] === "pairing");
+  const ring = pairing ? rings.pairing : rings.connection;
   const line = `[${LOG_PREFIX}:${tag}] ${args.map(formatArg).join(" ")}`;
   // 只留时分秒毫秒，日期对排查没用，反而占宽度。
   const stamp = new Date().toISOString().slice(11, 23);
@@ -93,27 +109,29 @@ export function debugLog(tag: string, ...args: unknown[]): void {
   }
 
   if (debugEcho()) console.log(line);
+  if (pairing) notifyPairingLog();
 }
 
 /**
  * 整段日志文本。
  *
- * **默认脱敏**：这个函数的调用方全是「要把日志交出去」——导出成文件、复制进 issue。
+ * 页面展示和复制默认使用脱敏文本。配对和连接各自保留独立缓冲。
  * 原文只留在内存缓冲区和 scripting-cli 的终端里。规则见 `core/redact.ts`。
  */
-export function debugLogText(options?: { raw?: boolean }): string {
-  const text = ring
+export function debugLogText(options?: { raw?: boolean; scope?: LogScope }): string {
+  const text = rings[options?.scope ?? "connection"]
     .map((entry) => (entry.count > 1 ? `${entry.stamp} ${entry.line} ×${entry.count}` : `${entry.stamp} ${entry.line}`))
     .join("\n");
   return options?.raw ? text : redactLog(text);
 }
 
-export function debugLogCount(): number {
-  return ring.length;
+export function debugLogCount(scope: LogScope = "connection"): number {
+  return rings[scope].length;
 }
 
-export function clearDebugLog(): void {
-  ring.length = 0;
+export function clearDebugLog(scope: LogScope = "connection"): void {
+  rings[scope].length = 0;
+  if (scope === "pairing") notifyPairingLog();
 }
 
 /**

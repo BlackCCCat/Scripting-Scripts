@@ -1,5 +1,5 @@
 // 连接设置：隧道来源、对端地址。写共享域，改一处所有脚本都跟着改。
-// 页尾是调试日志：开关、复制、清空。
+// 页尾仅管理连接日志，配对日志在配对页单独管理。
 
 import { Button, List, Picker, Section, Text, TextField, Toggle, useState } from "scripting";
 import { clearDebugLog, debugEcho, debugLogCount, debugLogText, setDebugEcho } from "../core/debug";
@@ -108,11 +108,11 @@ export function SettingsPage({ onChanged }: { onChanged: () => void }) {
       <IdleSettingsSection />
 
       <Section
-        header={<Text>{tx("调试日志", "Debug Log")}</Text>}
+        header={<Text>{tx("连接日志", "Connection Log")}</Text>}
         footer={
           <Text foregroundStyle="tertiaryLabel">
             {note ||
-              tx("开关仅控制终端输出。复制日志时会隐藏密钥和地址。", "This switch controls terminal output. Copied logs hide keys and addresses.")}
+              tx("开关仅控制终端输出。配对日志可在配对页面查看。", "This switch controls terminal output. Pairing logs are on the Pair Device page.")}
           </Text>
         }
       >

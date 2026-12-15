@@ -1,4 +1,5 @@
 import { utf8, fromUtf8, toBase64, fromBase64 } from "./bytes";
+import { tx } from "./i18n";
 import { equalBytes } from "./srp";
 const MASK = (1n << 64n) - 1n;
 function rotate(n: bigint, shift: bigint): bigint { return ((n << shift) | (n >> (64n - shift))) & MASK; }
@@ -25,16 +26,18 @@ export function authTag(altIRK: Uint8Array, identifier: string): Uint8Array {
   return Uint8Array.from([5, 4, 3, 2, 1, 0].map(index => Number((result >> BigInt(index * 8)) & 255n)));
 }
 /**
- * iOS 的「设置 → 通用 → VPN 与设备管理」里显示的名字，配对弹窗上也是它。
+ * iOS 开发者设置和配对弹窗中显示的名字。
  *
  * 只是显示用：authTag 由 altIRK 和 identifier 算，和这个名字无关，所以改它
  * 不影响已有的配对记录。但**三处要一起改**——公告、握手时报给设备的 peerDeviceInfo，
  * 以及告诉用户去设置里找哪个名字的那句提示。名字对不上，用户就在设置里找不到了。
  */
-export const PAIRING_DISPLAY_NAME = "Scripting 回环";
+export function pairingDisplayName() {
+  return tx("Scripting回环", "Scripting Loopback");
+}
 
 export function pairingTXT(identifier: string, hostAltIRK: Uint8Array): Record<string, string> {
-  return {name: PAIRING_DISPLAY_NAME, identifier, authTag: toBase64(authTag(hostAltIRK, identifier)), model: "Mac17,7", flags: "1", ver: "26", minVer: "17"};
+  return {name: pairingDisplayName(), identifier, authTag: toBase64(authTag(hostAltIRK, identifier)), model: "Mac17,7", flags: "1", ver: "26", minVer: "17"};
 }
 
 /** 公告里的配对服务：端口，以及设备自己说得通的那几个地址。 */

@@ -1,0 +1,122 @@
+"""Short-lived DNS-SD announcement for the pairing listener on this phone only."""
+import ctypes
+import json
+import os
+import select
+import socket
+import struct
+import time
+import uuid
+
+LOOPBACK = "127.0.0.1"
+GROUP = "224.0.0.251"
+SERVICE = "_remotepairing-pairable-host._tcp.local"
+
+
+def local_hostname():
+    # NSProcessInfo supplies the system's current name, including rename suffixes.
+    objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+    pointer = ctypes.c_void_p
+    for lookup in (objc.objc_getClass, objc.sel_registerName):
+        lookup.argtypes = [ctypes.c_char_p]
+        lookup.restype = pointer
+
+    def send(receiver, name, result=pointer):
+        selector = objc.sel_registerName(name)
+        if not receiver or not selector:
+            raise RuntimeError("NSProcessInfo unavailable")
+        invoke = ctypes.CFUNCTYPE(result, pointer, pointer)(("objc_msgSend", objc))
+        return invoke(receiver, selector)
+
+    info = send(objc.objc_getClass(b"NSProcessInfo"), b"processInfo")
+    raw = send(send(info, b"hostName"), b"UTF8String", ctypes.c_char_p)
+    host = (raw or b"").decode().rstrip(".")
+    if not host.lower().endswith(".local") or host.count(".") != 1:
+        raise RuntimeError("No local Bonjour hostname")
+    return host
+
+
+def name(value):
+    labels = [label.encode() for label in value.split(".")]
+    if not all(0 < len(label) <= 63 for label in labels):
+        raise ValueError("Invalid DNS label")
+    return b"".join(bytes([len(label)]) + label for label in labels) + b"\0"
+
+
+def announcement(txt, port, host, ttl):
+    identity = str(uuid.UUID(txt["identifier"])).upper()
+    instance = name(identity + "." + SERVICE)
+    fields = [f"{key}={value}".encode() for key, value in txt.items()]
+    data = b"".join(bytes([len(field)]) + field for field in fields)
+    target = struct.pack("!HHH", 0, 0, port) + name(host)
+
+    def record(owner, kind, payload):
+        # PTR is shared. SRV and TXT belong exclusively to this random instance.
+        flags = 1 if kind == 12 else 0x8001
+        return owner + struct.pack("!HHIH", kind, flags, ttl, len(payload)) + payload
+
+    return (struct.pack("!6H", 0, 0x8400, 0, 3, 0, 0)
+            + record(name(SERVICE), 12, instance)
+            + record(instance, 33, target)
+            + record(instance, 16, data))
+
+
+def advertise(control, udp, host, args):
+    txt = json.loads(args["txt"])
+    port = int(args["port"])
+    packet = announcement(txt, port, host, 8)
+    goodbye = announcement(txt, port, host, 0)
+    question = name(SERVICE).lower() + b"\x00\x0c"
+    destination = (GROUP, 5353)
+    deadline = time.monotonic() + 190
+    try:
+        udp.sendto(packet, destination)
+        control.sendall(b"R")
+        last = time.monotonic()
+        while time.monotonic() < deadline:
+            ready, _, _ = select.select([control, udp], [], [], max(0, last + 2 - time.monotonic()))
+            if control in ready:
+                break  # Stop on EOF as well as explicit cancellation.
+            now = time.monotonic()
+            if now - last >= 2:
+                udp.sendto(packet, destination)
+                last = now
+            if udp in ready:
+                message, peer = udp.recvfrom(2048)
+                # Only respond to local PTR requests for our service. Leave
+                # hostname/address records entirely to the system resolver.
+                if (peer[0] == LOOPBACK and now - last >= 0.25 and len(message) >= 12
+                        and not message[2] & 0x80 and message[4:6] != b"\0\0"
+                        and message[12:].lower().startswith(question)):
+                    udp.sendto(packet, destination)
+                    last = now
+    finally:
+        try:
+            udp.sendto(goodbye, destination)
+        except OSError:
+            pass
+
+
+def main(args):
+    with socket.create_connection((LOOPBACK, int(args["control"])), timeout=5) as control:
+        control.sendall(args["token"].encode("ascii"))
+        if control.recv(1) != b"Y":
+            return
+        host = local_hostname()
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+            udp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            udp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+            # Darwin IP_BOUND_IF confines the shared mDNS socket to lo0.
+            udp.setsockopt(socket.IPPROTO_IP, getattr(socket, "IP_BOUND_IF", 25),
+                           socket.if_nametoindex("lo0"))
+            interface = socket.inet_aton(LOOPBACK)
+            udp.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, interface)
+            udp.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)
+            udp.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
+            udp.bind(("", 5353))
+            udp.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, socket.inet_aton(GROUP) + interface)
+            advertise(control, udp, host, args)
+
+
+if __name__ == "__main__":
+    main(json.loads(os.environ["SCRIPTING_QUERY_PARAMETERS"]))

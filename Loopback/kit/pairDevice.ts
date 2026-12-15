@@ -1,0 +1,73 @@
+import { Script } from "scripting"
+import { tx } from "../core/i18n"
+import { createHostIdentity, createPIN, pairThisDevice } from "../core/pair_setup"
+import { savePairing, type PairingRecord } from "../core/pairing"
+import { startPairingBackground } from "./pairingBackground"
+import { releaseKeepAlive } from "../utils/keepalive"
+import { deviceHub } from "./hub"
+import { showPinNotice } from "./pinNotice"
+import { loadConnectionSettings } from "./settings"
+import { prepareVPN } from "./vpn"
+
+export async function pairDevice(signal: AbortSignal,
+  showPin: (pin: string, kept: boolean) => void, report: (message: string) => void) {
+  signal.throwIfAborted()
+  if (deviceHub.connected) throw new Error(tx("请先断开隧道再配对", "Disconnect the tunnel before pairing."))
+  const settings = loadConnectionSettings()
+  const permissions: ("fileSystem" | "localDevVPN" | "pythonExecution")[] = ["fileSystem", "pythonExecution"]
+  if (settings.source === "builtIn") permissions.push("localDevVPN")
+  report(tx("正在检查配对权限…", "Checking pairing permissions…"))
+  const granted = await Script.requestAccess(permissions)
+  const missing = permissions.filter(key => !granted.includes(key))
+  if (missing.length) throw new Error(tx("请在脚本权限中允许 ", "Allow in script permissions · ") + missing.join(", "))
+  signal.throwIfAborted()
+  await prepareVPN(settings, report)
+  signal.throwIfAborted()
+  let background: Awaited<ReturnType<typeof startPairingBackground>> | undefined
+  let candidate: PairingRecord | undefined
+  try {
+    const code = createPIN()
+    background = await startPairingBackground()
+    const kept = background.active
+    signal.throwIfAborted()
+    report(tx("正在启动本机配对…", "Starting on-device pairing…"))
+    const host = await createHostIdentity()
+    let notice: ReturnType<typeof showPinNotice> | undefined
+    try {
+      candidate = await pairThisDevice(host, code, {
+        signal,
+        runLocal: queryParameters => {
+          const cwd = Script.directory + "/python"
+          return Python.runFile(cwd + "/pairing_local.py", {cwd, queryParameters})
+        },
+        onReady(expiresAt) {
+          notice = showPinNotice(code, expiresAt, signal)
+          showPin(code, kept)
+        },
+        onStatus: message => report(kept ? message : message + tx(" 后台保活不可用，切换应用时配对可能中断。",
+          " Background execution is unavailable. Switching apps may interrupt pairing.")),
+      })
+    } finally {
+      host.privateKey.fill(0)
+      if (notice) {
+        showPin("", false)
+        const dismiss = await notice
+        await dismiss()
+      }
+    }
+    signal.throwIfAborted()
+    report(tx("正在验证新配对记录…", "Verifying pairing…"))
+    await deviceHub.openWith(candidate, report)
+    try {
+      signal.throwIfAborted()
+      savePairing(candidate)
+    } catch (error) {
+      await deviceHub.disconnect()
+      throw error
+    }
+  } finally {
+    candidate?.privateKey.fill(0)
+    background?.stopObserving()
+    await releaseKeepAlive("pairing")
+  }
+}

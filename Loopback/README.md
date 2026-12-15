@@ -8,6 +8,10 @@ The script stores pairing credentials **only in its own Keychain**. It never ret
 
 Run Loopback manually from Scripting or launch it via `Script.run` to open its pairing UI. If a pairing already exists, the same page shows the current record and connection controls. The UI supports PIN pairing and importing/exporting pairing files.
 
+**Pair on This Device** is experimental. It requires Python in Scripting and uses only the standard library. Enable Developer Mode, disconnect any existing tunnel, and select Pair Device → Pair on This Device. When the six-digit PIN appears, go to Settings → Privacy & Security → Developer Mode and select Pair with Scripting Loopback. Some versions list this under Developer → Pairing. Enter your device passcode and the PIN when prompted.
+
+Pairing temporarily uses the selected keep-alive mode even when tunnel keep-alive is off. The default is coarse location without reading coordinates, with audio as a fallback. The PIN appears on the pairing page and Dynamic Island. If Live Activities are unavailable, Loopback tries a notification. Cancelling, leaving the page, completing the handshake or reaching the three-minute timeout stops publication and clears the PIN. The Keychain record changes only after the connection is verified. You can also import an existing record.
+
 Invocation and pairing behavior:
 
 - A ScriptSession cold start or a service-originated resume does not automatically open the UI.
