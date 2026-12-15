@@ -2,26 +2,12 @@ import { AppEvents, useEffect, useRef, useState } from "scripting";
 import { debugLog, describeError } from "../../core/debug";
 import { deviceHub } from "../../kit/hub";
 import type { DeviceSession } from "../../kit/session";
-import type { SystemSample } from "../../kit/sysmon";
 import { prepareSdk } from "../../sdk/runtime";
+import type { SampleHistory } from "../../sdk/remote/sampleHistory";
 import { observePerformance } from "../../sdk/remote/sysmon";
 
-const HISTORY_LIMIT = 24;
+const DASHBOARD_POINTS = 24;
 const empty = { cpu: [] as number[], peaks: [] as number[], name: "" };
-
-function append(values: number[], value: number | null | undefined) {
-  return value == null || !Number.isFinite(value) || value < 0 ? values : [...values, value].slice(-HISTORY_LIMIT);
-}
-
-// The device may send CPU and process rows in separate messages. Keep each
-// series independent and discard the full process table after each sample.
-function update(previous: typeof empty, sample: SystemSample) {
-  const top = sample.processes[0];
-  const cpu = append(previous.cpu, sample.cpuPercent);
-  const peaks = append(previous.peaks, top?.cpuPercent);
-  if (cpu === previous.cpu && peaks === previous.peaks) return previous;
-  return { cpu, peaks, name: peaks === previous.peaks ? previous.name : top.name };
-}
 
 export function usePerformance(owner: DeviceSession | null, selected: boolean, visible: boolean) {
   const latest = useRef(empty);
@@ -58,6 +44,7 @@ export function usePerformance(owner: DeviceSession | null, selected: boolean, v
     const { signal } = controller;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let failures = 0;
+    let lastSeries: SampleHistory | undefined;
     const current = () => !signal.aborted && owner === deviceHub.current;
 
     const subscribe = async () => {
@@ -65,10 +52,22 @@ export function usePerformance(owner: DeviceSession | null, selected: boolean, v
       try {
         await observePerformance(owner, {
           signal,
-          onSample(sample) {
-            if (!current()) return;
+          onSample(_, series) {
+            // Replaying a cached sample after a failure is not a successful new read.
+            if (!current() || series === lastSeries) return;
+            const previous = lastSeries;
+            lastSeries = series;
             failures = 0;
-            latest.current = update(latest.current, sample);
+            // A memory-only frame leaves both dashboard series unchanged.
+            const { cpu, peaks } = series;
+            const name = series.latest?.processes[0]?.name ?? "";
+            const last = latest.current;
+            if (cpu === previous?.cpu && peaks === previous?.peaks && name === last.name) return;
+            latest.current = {
+              cpu: cpu === previous?.cpu ? last.cpu : cpu.slice(-DASHBOARD_POINTS).map(point => point.value),
+              peaks: peaks === previous?.peaks ? last.peaks : peaks.slice(-DASHBOARD_POINTS).map(point => point.value),
+              name,
+            };
             if (showing.current) setHistory(latest.current);
           },
         });

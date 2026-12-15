@@ -147,7 +147,7 @@ export function useBatteryMonitor() {
 
   const last = samples[samples.length - 1];
   return {
-    report, samples, live, liveError, cardNote, background, cardEnabled, backgroundEnabled,
+    samples, live, liveError, cardNote, background, cardEnabled, backgroundEnabled,
     updatedAt: last ? new Date(last.at).toLocaleTimeString(isEnglish() ? "en-US" : "zh-CN", { hour12: false }) : "",
     task: { data: report, error, status, loading, reload: () => start(true) },
     refresh: () => start(false),

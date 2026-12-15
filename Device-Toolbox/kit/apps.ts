@@ -206,6 +206,10 @@ const LIST_CHUNK = 50;
  * 分两步：先只要 Bundle ID（每个 App 才两三个节点），再按 `LIST_CHUNK` 个一组取基本信息。
  */
 export async function readApps(session: DeviceSession, report: (status: string) => void = () => {}): Promise<AppEntry[]> {
+  return (await readAppInventory(session, report)).apps;
+}
+
+export async function readAppInventory(session: DeviceSession, report: (status: string) => void) {
   const result = await session.withService(INSTALLATION_PROXY_SERVICE, async (client) => {
     report(tr("读取应用列表…"));
     const started = Date.now();
@@ -230,11 +234,11 @@ export async function readApps(session: DeviceSession, report: (status: string) 
       if (ids.length > LIST_CHUNK) report(tr("读取应用信息 {0}/{1}…", Math.min(offset + LIST_CHUNK, ids.length), ids.length));
     }
     debugLog("apps", `Lookup 分 ${Math.ceil(ids.length / LIST_CHUNK)} 批取完，共 ${Date.now() - started} ms`);
-    return merged;
+    return { merged, complete: ids.every(id => isPlistDict(merged[id])) };
   });
-  const apps = parseApps(result);
+  const apps = parseApps(result.merged);
   debugLog("apps", `解析出 ${apps.length} 个 App`);
-  return apps;
+  return { apps, complete: result.complete };
 }
 
 /**

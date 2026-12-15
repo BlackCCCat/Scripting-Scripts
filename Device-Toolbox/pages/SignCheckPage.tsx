@@ -20,7 +20,7 @@ import {
   type Color,
 } from "scripting";
 import { readAppDetail, readApps, type AppEntry } from "../kit/apps";
-import { readImageStatus } from "../kit/imageMounter";
+import { readDeveloperMode } from "../kit/imageMounter";
 import { expiryState, readProfiles, type ProfileEntry } from "../kit/profiles";
 import { marketingName, readDeviceUdid, readDeviceValues } from "../kit/services";
 import type { PlistDict } from "../kit/plist";
@@ -130,7 +130,7 @@ export function SignCheckPage() {
     const profiles = await readProfiles(session).catch(() => [] as ProfileEntry[]);
     log(tr("读取设备环境…"));
     const udid = await readDeviceUdid(session).catch(() => null);
-    const image = await readImageStatus(session).catch(() => ({ mounted: null, signatureBytes: null, developerMode: null }));
+    const developerMode = await readDeveloperMode(session).catch(() => null);
     /*
       机型和系统版本走 lockdown 的 GetValue。
       原先走 MobileGestalt，iOS 27 起那条路被系统停了，这一行一直是「未知机型」。
@@ -150,7 +150,7 @@ export function SignCheckPage() {
       // App Store 和 TestFlight 的包由 Apple 重签，不吃设备上的描述文件，不用查
       apps: all.filter((app) => app.source !== "appStore" && app.source !== "testFlight"),
       profiles,
-      env: { udid, developerMode: image.developerMode, imageMounted: image.mounted !== null },
+      env: { udid, developerMode },
       deviceLine,
     };
   });

@@ -1,65 +1,84 @@
-// 开发者磁盘镜像（DDI）状态：挂没挂、开发者模式开没开。
-//
-// 请求格式照 idevice（mobile_image_mounter.rs）：
-//   LookupImage {ImageType} → ImageSignature（数组，空或没有就是没挂）
-//   QueryDeveloperModeStatus → DeveloperModeStatus（布尔）
-// 这里只读不写：上传、挂载、卸载镜像都不做。
-
 import { debugLog, describeError } from "../core/debug";
+import type { PlistClient } from "./lockdown";
 import { isPlistDict } from "./plist";
 import type { DeviceSession } from "./session";
 
-export const IMAGE_MOUNTER_SERVICE = "com.apple.mobile.mobile_image_mounter.shim.remote";
+const IMAGE_MOUNTER_SERVICE = "com.apple.mobile.mobile_image_mounter.shim.remote";
 
-/**
- * 两种镜像类型：老系统用 Developer（DeveloperDiskImage.dmg），
- * iOS 17 起换成个性化镜像 Personalized。两个都查一遍，哪个有就显示哪个。
- */
-const IMAGE_TYPES = ["Personalized", "Developer"] as const;
+interface MountedImage {
+  imageType: string;
+  mountPath: string | null;
+  signatureBytes: number | null;
+}
 
 export interface ImageStatus {
-  /** 已挂载的镜像类型；都没挂为 null。 */
-  mounted: string | null;
-  /** 签名长度，仅用来说明「确实拿到了一份签名」。 */
-  signatureBytes: number | null;
-  /** 开发者模式开没开；查不到为 null（老系统没有这个开关）。 */
+  // Only a successful, empty CopyDevices list means no images are mounted.
+  mountedImages: MountedImage[] | null;
   developerMode: boolean | null;
 }
 
-function signatureLength(response: unknown): number | null {
-  if (!isPlistDict(response as never)) return null;
-  const list = (response as Record<string, unknown>).ImageSignature;
-  if (!Array.isArray(list) || list.length === 0) return null;
-  const first = list[0];
-  return first instanceof Uint8Array ? first.length : 0;
+function signatureSize(value: unknown): number | null {
+  const bytes = Array.isArray(value) ? value[0] : value;
+  return bytes instanceof Uint8Array && bytes.length ? bytes.length : null;
 }
 
-export async function readImageStatus(session: DeviceSession): Promise<ImageStatus> {
-  return session.withService(IMAGE_MOUNTER_SERVICE, async (client) => {
-    let mounted: string | null = null;
-    let signatureBytes: number | null = null;
-    for (const type of IMAGE_TYPES) {
-      try {
-        const response = await client.request({ Command: "LookupImage", ImageType: type });
-        const length = signatureLength(response);
-        if (length !== null) {
-          mounted = type;
-          signatureBytes = length;
-          break;
-        }
-      } catch (error) {
-        // 这台系统不认这种镜像类型，换下一种
-        debugLog("ddi", `LookupImage ${type} 失败`, describeError(error));
+async function listImages(client: PlistClient): Promise<MountedImage[] | null> {
+  try {
+    const reply = await client.request({ Command: "CopyDevices" });
+    if (!reply.Error && Array.isArray(reply.EntryList)) {
+      const images: MountedImage[] = [];
+      for (const entry of reply.EntryList) {
+        if (!isPlistDict(entry)) continue;
+        const mountPath = typeof entry.MountPath === "string" ? entry.MountPath : null;
+        const type = [entry.PersonalizedImageType, entry.DiskImageType, entry.ImageType]
+          .find((value): value is string => typeof value === "string" && !!value);
+        const imageType = type ?? mountPath;
+        if (imageType) images.push({
+          imageType,
+          mountPath,
+          signatureBytes: signatureSize(entry.ImageSignature),
+        });
       }
+      if (images.length || reply.EntryList.length === 0) return images;
     }
-    let developerMode: boolean | null = null;
+  } catch (error) {
+    debugLog("ddi", "CopyDevices", describeError(error));
+  }
+
+  // Older mounters can confirm a specific image without returning the device list.
+  for (const imageType of ["DeveloperDiskImage", "Personalized", "Developer"]) {
     try {
-      const response = await client.request({ Command: "QueryDeveloperModeStatus" });
-      if (typeof response.DeveloperModeStatus === "boolean") developerMode = response.DeveloperModeStatus;
+      const reply = await client.request({ Command: "LookupImage", ImageType: imageType });
+      const signatureBytes = signatureSize(reply.ImageSignature);
+      if (!reply.Error && (reply.ImagePresent === true || (reply.ImagePresent !== false && signatureBytes))) {
+        return [{ imageType, mountPath: null, signatureBytes }];
+      }
     } catch (error) {
-      debugLog("ddi", "QueryDeveloperModeStatus 失败（老系统没有这个开关）", describeError(error));
+      debugLog("ddi", `LookupImage ${imageType}`, describeError(error));
     }
-    debugLog("ddi", `镜像 ${mounted ?? "未挂载"}，开发者模式 ${developerMode ?? "未知"}`);
-    return { mounted, signatureBytes, developerMode };
+  }
+  return null;
+}
+
+async function queryDeveloperMode(client: PlistClient): Promise<boolean | null> {
+  try {
+    const { DeveloperModeStatus } = await client.request({ Command: "QueryDeveloperModeStatus" });
+    return typeof DeveloperModeStatus === "boolean" ? DeveloperModeStatus : null;
+  } catch (error) {
+    debugLog("ddi", "QueryDeveloperModeStatus", describeError(error));
+    return null;
+  }
+}
+
+export function readDeveloperMode(session: DeviceSession): Promise<boolean | null> {
+  return session.withRawPlistService(IMAGE_MOUNTER_SERVICE, queryDeveloperMode);
+}
+
+export function readImageStatus(session: DeviceSession): Promise<ImageStatus> {
+  return session.withRawPlistService(IMAGE_MOUNTER_SERVICE, async client => {
+    const developerMode = await queryDeveloperMode(client);
+    const mountedImages = await listImages(client);
+    debugLog("ddi", `镜像数 ${mountedImages?.length ?? "未知"}，开发者模式 ${developerMode ?? "未知"}`);
+    return { mountedImages, developerMode };
   });
 }

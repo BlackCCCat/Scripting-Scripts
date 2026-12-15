@@ -21,6 +21,7 @@ export const USED: Record<string, string> = {
   get "com.apple.afc"() { return tr("「文件」App 里那块共享媒体目录") },
   get "com.apple.crashreportcopymobile"() { return tr("崩溃日志") },
   get "com.apple.crashreportmover"() { return tr("把崩溃日志挪到可取的位置") },
+  get "com.apple.os_trace_relay"() { return tr("系统日志（os_log）") },
   get "com.apple.syslog_relay"() { return tr("老式 syslog 文本日志") },
   get "com.apple.coredevice.appservice"() { return tr("CoreDevice：应用与进程") },
   get "com.apple.coredevice.deviceinfo"() { return tr("CoreDevice：设备信息") },
@@ -34,7 +35,6 @@ export const USED: Record<string, string> = {
 export const KNOWN: Record<string, string> = {
   get "com.apple.mobile.heartbeat"() { return tr("心跳。Xcode 连着时靠它维持会话") },
   get "com.apple.mobile.assertion_agent"() { return tr("防休眠断言，调试时让设备别睡") },
-  get "com.apple.os_trace_relay"() { return tr("系统日志（os_log）") },
   get "com.apple.pcapd"() { return tr("网络抓包") },
   get "com.apple.mobilebackup2"() { return tr("完整备份与恢复") },
   get "com.apple.mobilesync"() { return tr("通讯录日历那套同步") },

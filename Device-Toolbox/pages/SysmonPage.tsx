@@ -7,6 +7,7 @@ import {
   HStack,
   LineChart,
   List,
+  Picker,
   ProgressView,
   Section,
   Spacer,
@@ -18,14 +19,13 @@ import {
   type Color,
 } from "scripting";
 import { describeError } from "../core/debug";
+import { HISTORY_LIMIT, emptyHistory } from "../sdk/remote/sampleHistory";
 import { monitorProcesses } from "../sdk/remote/sysmon";
 import { isTunnelDropped } from "../kit/session";
 import { formatBytes } from "../kit/services";
-import { memoryBreakdown, type MemoryBreakdown, type SystemSample } from "../kit/sysmon";
+import { memoryBreakdown, type MemoryBreakdown } from "../kit/sysmon";
 import { withKeepAlive } from "../utils/keepalive";
 
-/** 曲线最多留这么多点。1 秒一个点，十分钟。 */
-const HISTORY_LIMIT = 600;
 const INTERVAL_MS = 1000;
 /** 进程表只显示前几名，全列出来几百个进程没法看。 */
 const TOP_PROCESSES = 12;
@@ -47,42 +47,36 @@ function memoryColor(memory: MemoryBreakdown): Color {
 
 export function SysmonPage({ session }: { session: DeviceSession }) {
   const [expanded, setExpanded] = useState(false);
-  const [latest, setLatest] = useState<SystemSample | null>(null);
-  const [cpuMarks, setCpuMarks] = useState<{ label: Date; value: number }[]>([]);
-  const [running, setRunning] = useState(false);
+  const [history, setHistory] = useState(emptyHistory);
+  const [metric, setMetric] = useState("peak");
+  const latest = history.latest;
+  const marks = metric === "peak" ? history.peaks : history.cpu;
+  const [running, setRunning] = useState(true);
   const [error, setError] = useState("");
   const active = useRef<AbortController | null>(null);
-  useEffect(() => () => {
-    active.current?.abort();
-    active.current = null;
-  }, []);
+
+  useEffect(() => {
+    void start();
+    return () => {
+      active.current?.abort();
+      active.current = null;
+    };
+  }, [session]);
 
   async function start() {
     if (active.current) return;
     const controller = new AbortController();
     active.current = controller;
-    setLatest(null);
-    setCpuMarks([]);
     setRunning(true);
     setError("");
     try {
       // 采样一跑就是几分钟，中途切走不保活就断
-      await withKeepAlive("sysmon", async () => {
-        await monitorProcesses(session, {
-          signal: controller.signal,
-          onSample: sample => {
-            if (controller.signal.aborted) return;
-            setLatest(previous => ({
-              ...sample,
-              cpuPercent: sample.cpuPercent ?? previous?.cpuPercent ?? null,
-              processes: sample.processes.length ? sample.processes : previous?.processes ?? [],
-              memory: sample.memory.size ? sample.memory : previous?.memory ?? sample.memory,
-            }));
-            const value = sample.cpuPercent;
-            if (value !== null) setCpuMarks(list => [...list, { label: new Date(sample.at), value }].slice(-HISTORY_LIMIT));
-          },
-        });
-      });
+      await withKeepAlive("sysmon", () => monitorProcesses(session, {
+        signal: controller.signal,
+        onSample: (_, series) => {
+          if (!controller.signal.aborted) setHistory(series);
+        },
+      }));
     } catch (failure) {
       if (controller.signal.aborted) return;
       setError(isTunnelDropped(failure) ? tr("连接断开了（锁屏、熄屏、切网络都会断）。点右上角重新开始。") : describeError(failure));
@@ -123,7 +117,7 @@ export function SysmonPage({ session }: { session: DeviceSession }) {
                   ? tr("采样中，每 {0} 秒一次，最多留 {1} 分钟", INTERVAL_MS / 1000, HISTORY_LIMIT / 60) +
                     // 设备只给页数、不给页大小，是按总量反推的，写出来免得数字对不上时查不到原因
                     (memory ? tr("。内存按 {0}K 页换算", memory.pageSize / 1024) : "")
-                  : tr("点右上角的播放按钮查看排行。数据只保留在内存中，离开后首页仍会更新。"))}
+                  : tr("已暂停，点右上角继续。首页采样不受影响。"))}
             </Text>
           }
         >
@@ -172,12 +166,19 @@ export function SysmonPage({ session }: { session: DeviceSession }) {
           ) : null}
         </Section>
 
-
-      {cpuMarks.length >= 2 ? (
-        <Section header={<Text>{tr("CPU 曲线")}</Text>}>
-          <Chart frame={{ height: 180 }} chartXAxis={{ gridLine: false, valueLabel: true }} chartYScale={{ from: 0, to: 100 }}>
-            <LineChart marks={cpuMarks.map((mark) => ({ ...mark, foregroundStyle: "systemGreen" }))} />
-          </Chart>
+      {history.cpu.length >= 2 || history.peaks.length >= 2 ? (
+        <Section header={<Text>{tr("CPU 曲线")}</Text>}
+          footer={metric === "peak" ? <Text>{tr("每次采样取 CPU 占用最高的进程，可能来自不同应用。多核占用可超过 100%。")}</Text> : undefined}>
+          <Picker title={tr("CPU 曲线")} pickerStyle="segmented" labelsHidden value={metric} onChanged={setMetric}>
+            <Text tag="peak">{tr("最高进程")}</Text>
+            <Text tag="device">{tr("整机 CPU")}</Text>
+          </Picker>
+          {marks.length >= 2 ? (
+            <Chart frame={{ height: 180 }} chartXAxis={{ gridLine: false, valueLabel: true }}
+              chartYScale={{ from: 0, to: Math.max(100, ...marks.map(mark => mark.value)) }}>
+              <LineChart marks={marks.map(mark => ({ ...mark, foregroundStyle: metric === "peak" ? "systemIndigo" : "systemGreen" }))} />
+            </Chart>
+          ) : <Text foregroundStyle="secondaryLabel">{tr("等待采样")}</Text>}
         </Section>
       ) : null}
 

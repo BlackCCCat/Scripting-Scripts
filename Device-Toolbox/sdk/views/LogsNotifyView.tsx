@@ -1,3 +1,4 @@
+import { TracePanel } from "./TracePanel"
 import { actionStyle } from "../../pages/appearance"
 import { EVENT_KINDS } from "../../kit/notifications"
 import { tr } from "../../core/i18n";
@@ -48,7 +49,7 @@ interface LogsNotifyViewProps {
   session: DeviceSession
 }
 
-type PanelMode = "syslog" | "crash" | "notify"
+type PanelMode = "trace" | "syslog" | "crash" | "notify"
 
 interface ReceivedNotifyRow {
   id: number
@@ -122,8 +123,10 @@ export function LogsNotifyView({ session }: LogsNotifyViewProps) {
         setError(describeError(err))
       }
     } finally {
-      if (syslogAbortRef.current === controller) syslogAbortRef.current = null
-      if (mountedRef.current) setSyslogRunning(false)
+      if (syslogAbortRef.current === controller) {
+        syslogAbortRef.current = null
+        if (mountedRef.current) setSyslogRunning(false)
+      }
     }
   }
 
@@ -244,15 +247,17 @@ export function LogsNotifyView({ session }: LogsNotifyViewProps) {
       pageTitle={tr("日志与通知")}
 
     >
-      <SegmentedPills<PanelMode>
+      <SegmentedPills<PanelMode> forceSegments
         options={[
+          { label: tr("系统日志"), value: "trace" },
           { label: "Syslog", value: "syslog" },
-          { label: tr("崩溃日志"), value: "crash" },
-          { label: tr("系统通知"), value: "notify" },
+          { label: tr("崩溃"), value: "crash" },
+          { label: tr("通知"), value: "notify" },
         ]}
         value={panel}
         onChanged={next => {
           setError(null)
+          if (next === "trace") stopSyslog()
           setPanel(next)
         }}
       />
@@ -262,6 +267,11 @@ export function LogsNotifyView({ session }: LogsNotifyViewProps) {
           <Text font="footnote" foregroundStyle={toneColor("red")} textSelection>{error}</Text>
         </BentoCard>
       ) : null}
+
+      {panel === "trace" ? <TracePanel session={session} onSyslog={() => {
+        setPanel("syslog")
+        void startSyslog()
+      }} /> : null}
 
       {panel === "syslog" ? (
         <>

@@ -38,15 +38,15 @@
       "email" : null
     }
   ],
-  "version" : "2.2.0",
+  "version" : "2.3.0",
   "localizedNames" : {
     "en" : "Device Toolbox",
     "zh" : "设备工具箱"
   },
-  "description" : "通过 Loopback 连接本机，在首页查看电池健康、存储用量、实时 CPU 负载和进程占用。管理应用、文件、主屏布局和描述文件，检查签名、查看硬件信息与崩溃报告。支持自定义常用工具和中英文切换。",
+  "description" : "通过 Loopback 连接本机，在首页查看电池健康、存储用量、CPU 负载与进程占用趋势。进入电池页自动绘制充电曲线，可启用粗略定位维持后台刷新。按存储增长量对应用排名，筛选结构化系统日志，查看崩溃报告、硬件信息和开发者镜像状态。管理应用、文件、主屏布局和描述文件，检查签名。支持自定义常用工具和中英文切换。",
   "color" : "rgba(88, 86, 214, 1)",
   "localizedDescriptions" : {
-    "en" : "Connect through Loopback to track battery health, storage, CPU load and process activity on the dashboard. Manage apps, files, Home Screen layouts and profiles. Check signatures, review hardware details and crash reports, and customize your favorite tools. Available in English and Chinese.",
-    "zh" : "通过 Loopback 连接本机，在首页查看电池健康、存储用量、实时 CPU 负载和进程占用。管理应用、文件、主屏布局和描述文件，检查签名、查看硬件信息与崩溃报告。支持自定义常用工具和中英文切换。"
+    "en" : "Connect through Loopback to see battery health, storage, CPU load and process trends on the dashboard. Open the battery page to start charting charging data, with optional background refresh using approximate location. Rank apps by storage growth between snapshots, filter structured system logs, and review crash reports, hardware details and developer image status. Manage apps, files, Home Screen layouts and profiles, check signatures, customize favorites, and switch between English and Chinese.",
+    "zh" : "通过 Loopback 连接本机，在首页查看电池健康、存储用量、CPU 负载与进程占用趋势。进入电池页自动绘制充电曲线，可启用粗略定位维持后台刷新。按存储增长量对应用排名，筛选结构化系统日志，查看崩溃报告、硬件信息和开发者镜像状态。管理应用、文件、主屏布局和描述文件，检查签名。支持自定义常用工具和中英文切换。"
   }
 }

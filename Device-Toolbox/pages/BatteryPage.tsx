@@ -100,9 +100,10 @@ function rows(report: BatteryReport): [string, string][] {
 
 export function BatteryPage() {
   const {
-    task, report, samples, live, liveError, updatedAt, toggleLive, clearSamples, refresh,
+    task, samples, live, liveError, updatedAt, toggleLive, clearSamples, refresh,
     background, backgroundEnabled, changeBackgroundEnabled, cardEnabled, changeCardEnabled, cardNote,
   } = useBatteryMonitor();
+  const report = task.data;
   const [metric, setMetric] = useState<CurveMetric>("power");
   const backgroundNote = background === "active" ? tr("已启用粗略定位保活，工具箱不读取坐标。")
     : background === "denied" ? tr("未授予定位权限，仍可在前台采样。")

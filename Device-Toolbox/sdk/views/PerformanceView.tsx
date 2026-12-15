@@ -1,4 +1,5 @@
 import { tr, isEnglish } from "../../core/i18n";
+import { TREND_LENGTH } from "../remote/sampleHistory"
 import { withKeepAlive } from "../../utils/keepalive"
 import {
   Chart,
@@ -40,62 +41,67 @@ interface PerformanceViewProps {
 }
 
 interface PerformanceDashboardProps {
-  samples: readonly PerformanceSample[]
+  sample: PerformanceSample | null
+  cpu: number[]
+  memoryTrend: number[]
   isRunning: boolean
   status: string
   error: string | null
 }
 
-const TREND_LENGTH = 30
-
 function usePerformance(session: DeviceSession) {
-  const [samples, setSamples] = useState<PerformanceSample[]>([])
-  const [isRunning, setIsRunning] = useState(false)
+  const [trend, setTrend] = useState<Pick<PerformanceDashboardProps, "sample" | "cpu" | "memoryTrend">>({
+    sample: null, cpu: [], memoryTrend: [],
+  })
+  const [isRunning, setIsRunning] = useState(true)
   const [status, setStatus] = useState("")
   const [error, setError] = useState<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
-  const mountedRef = useRef(true)
 
-  useEffect(() => () => {
-    mountedRef.current = false
-    abortRef.current?.abort()
-  }, [])
+  useEffect(() => {
+    void start()
+    return () => {
+      abortRef.current?.abort()
+      abortRef.current = null
+    }
+  }, [session])
 
   async function start() {
-    if (!mountedRef.current || abortRef.current) return
+    if (abortRef.current) return
     const controller = new AbortController()
     abortRef.current = controller
-    setSamples([])
     setError(null)
     setIsRunning(true)
     setStatus(tr("正在连接性能服务…"))
     try {
       await withKeepAlive("sysmon", () => monitorSystem(session, {
         signal: controller.signal,
-        onSample: next => {
-          if (controller.signal.aborted || !mountedRef.current) return
-          setSamples(previous => [...previous.slice(1 - TREND_LENGTH), next])
+        onSample: (sample, history) => {
+          if (controller.signal.aborted) return
+          setTrend({
+            sample,
+            cpu: history.cpu.slice(-TREND_LENGTH).map(point => point.value),
+            memoryTrend: history.memory.map(memoryPercent).filter((n): n is number => n !== null && Number.isFinite(n) && n >= 0),
+          })
           setStatus("")
         },
         onStatus: message => {
-          if (!controller.signal.aborted && mountedRef.current) setStatus(message)
+          if (!controller.signal.aborted) setStatus(message)
         },
       }))
     } catch (sampleError) {
-      if (!controller.signal.aborted && mountedRef.current) setError(performanceError(sampleError))
+      if (!controller.signal.aborted) setError(performanceError(sampleError))
     } finally {
       if (abortRef.current === controller) {
         abortRef.current = null
-        if (mountedRef.current) {
-          setIsRunning(false)
-          setStatus("")
-        }
+        setIsRunning(false)
+        setStatus("")
       }
     }
   }
 
   const stop = () => abortRef.current?.abort()
-  return { samples, isRunning, status, error, start, stop }
+  return { ...trend, isRunning, status, error, start, stop }
 }
 
 function performanceError(error: unknown) {
@@ -118,20 +124,18 @@ export function PerformanceView({ session }: PerformanceViewProps) {
   )
 }
 
-interface SampleStatusProps extends Omit<PerformanceDashboardProps, "samples"> {
-  sample: PerformanceSample | null
-}
+type SampleStatusProps = Omit<PerformanceDashboardProps, "cpu" | "memoryTrend">
 
 function sampleStatus({ sample, isRunning, error }: SampleStatusProps) {
   if (error) return sample ? tr("采样中断") : tr("启动失败")
   if (isRunning) return sample ? tr("采样中") : tr("准备中")
-  return sample ? tr("已暂停") : tr("未采样")
+  return tr("已暂停")
 }
 
 function sampleDetail({ sample, isRunning, error, status }: SampleStatusProps) {
   if (!sample) {
     if (error) return tr("点右上角的播放按钮重试")
-    return isRunning ? status || tr("等待首次采样…") : tr("点右上角的播放按钮开始采样")
+    return isRunning ? status || tr("等待首次采样…") : tr("点右上角的播放按钮继续采样")
   }
   const time = new Date(sample.at)
   const timestamp = Number.isFinite(sample.at) && Number.isFinite(time.getTime())
@@ -168,19 +172,6 @@ function SampleError({ message }: { message: string }) {
 
 type Metric = "cpu" | "memory"
 
-function getTrend(samples: readonly PerformanceSample[], metric: Metric) {
-  const values: number[] = []
-  const scope = samples[samples.length - 1]?.cpuScope
-  for (let index = samples.length - 1; index >= 0 && values.length < TREND_LENGTH; index--) {
-    const sample = samples[index]
-    if (metric === "cpu" && sample.cpuScope !== scope) break
-    const value = metric === "cpu" ? sample.cpuPercent : memoryPercent(sample.memory)
-    if (value == null || !Number.isFinite(value) || value < 0) break
-    values.push(value)
-  }
-  return values.reverse()
-}
-
 function TrendChart({ values, tone }: { values: number[]; tone: AccentTone }) {
   if (!values.length) return null
   if (values.length === 1) return <GaugeBar percent={values[0]} tone={tone} />
@@ -204,13 +195,11 @@ function TrendChart({ values, tone }: { values: number[]; tone: AccentTone }) {
   )
 }
 
-function LoadCard({ metric, samples }: { metric: Metric; samples: readonly PerformanceSample[] }) {
+function LoadCard({ metric, sample, values }: { metric: Metric; sample: PerformanceSample; values: number[] }) {
   const isCpu = metric === "cpu"
-  const sample = samples[samples.length - 1]
-  const values = getTrend(samples, metric)
   const percent = values[values.length - 1] ?? null
   const tone = isCpu ? loadTone(percent, 80, 90, "blue") : loadTone(percent, 85, 95, "teal")
-  const detail = isCpu ? cpuSubtitle(sample, percent) : memorySubtitle(sample?.memory)
+  const detail = isCpu ? cpuSubtitle(sample, percent) : memorySubtitle(sample.memory)
 
   return (
     <BentoCard contentPadding={18} spacing={12}>
@@ -228,11 +217,9 @@ function LoadCard({ metric, samples }: { metric: Metric; samples: readonly Perfo
           {percent === null ? "—" : `${percent.toFixed(isCpu ? 1 : 0)}%`}
         </Text>
         <Spacer />
-        {sample ? (
-          <Text font="footnote" foregroundStyle={MUTED} monospacedDigit multilineTextAlignment="trailing">
-            {detail}
-          </Text>
-        ) : null}
+        <Text font="footnote" foregroundStyle={MUTED} monospacedDigit multilineTextAlignment="trailing">
+          {detail}
+        </Text>
       </HStack>
       <TrendChart values={values} tone={tone} />
     </BentoCard>
@@ -240,9 +227,8 @@ function LoadCard({ metric, samples }: { metric: Metric; samples: readonly Perfo
 }
 
 function PerformanceDashboard({
-  samples, isRunning, status, error,
+  sample, cpu, memoryTrend, isRunning, status, error,
 }: PerformanceDashboardProps) {
-  const sample = samples[samples.length - 1] ?? null
   const memory = sample?.memory
   return (
     <VStack alignment="leading" spacing={12} frame={{ maxWidth: "infinity", alignment: "leading" }}>
@@ -250,8 +236,8 @@ function PerformanceDashboard({
       {error ? <SampleError message={error} /> : null}
       {sample ? (
         <>
-          <LoadCard metric="cpu" samples={samples} />
-          <LoadCard metric="memory" samples={samples} />
+          <LoadCard metric="cpu" sample={sample} values={cpu} />
+          <LoadCard metric="memory" sample={sample} values={memoryTrend} />
         </>
       ) : (
         <HStack spacing={12} frame={{ maxWidth: "infinity" }}>
@@ -269,7 +255,7 @@ function PerformanceDashboard({
       ) : null}
       {!sample && !error ? (
         <Text font="footnote" foregroundStyle={MUTED} padding={{ horizontal: 3 }}>
-          {tr("每秒采样一次，离开此页后首页仍会更新。请先开启开发者模式并挂载开发者磁盘镜像，设备重启后需重新挂载。")}</Text>
+          {tr("每秒采样一次，离开此页后首页仍会更新。")}</Text>
       ) : null}
     </VStack>
   )

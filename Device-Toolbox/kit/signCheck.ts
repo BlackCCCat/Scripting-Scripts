@@ -4,7 +4,7 @@ import { tr } from "../core/i18n";
 // 面向「这个自签的包为什么装不上 / 打不开」。数据都来自已有的几处：
 //   - App 的证书、Team、App ID、entitlements  → kit/apps.ts（readAppDetail 拿整份）
 //   - 设备上装的描述文件                      → kit/profiles.ts（misagent CopyAll）
-//   - 本机 UDID、开发者模式、镜像状态         → kit/services.ts、kit/imageMounter.ts
+//   - 本机 UDID、开发者模式                 → kit/services.ts、kit/imageMounter.ts
 //
 // 这里只做判断，不碰设备，方便离线测。每条结论都写清「依据是什么」，
 // 拿不准的一律记 unknown，不猜——报告是拿去排查的，猜错比不说更费事。
@@ -36,7 +36,6 @@ export interface DeviceEnv {
   /** 本机 UDID，全小写。拿不到为 null。 */
   udid: string | null;
   developerMode: boolean | null;
-  imageMounted: boolean | null;
 }
 
 /** 从 readAppDetail 的整份字典里取出诊断要用的部分。 */

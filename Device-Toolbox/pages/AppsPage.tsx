@@ -1,3 +1,5 @@
+import { AppGrowthPage } from "./AppGrowthPage";
+import { clearHistory, loadHistory, recordSizes } from "../kit/appGrowth";
 import { AppIcon, toImages } from "./AppIcon";
 import { pageSurface, toolbarIcon } from "./appearance";
 import { tr } from "../core/i18n";
@@ -37,7 +39,7 @@ import {
   loadSizeCache,
   readAppSizes,
   saveSizeCache,
-  readApps,
+  readAppInventory,
   sortApps,
   totalSize,
   uninstallApp,
@@ -291,6 +293,7 @@ export function AppsPage() {
   const [sizeStatus, setSizeStatus] = useState("");
   const [iconStatus, setIconStatus] = useState("");
   const sizesBusy = useRef(false);
+  const [history, setHistory] = useState(loadHistory);
   /** App 图标。有的 App 名字是英文，和主屏上看到的不一样，光看名字认不出来。 */
   const [icons, setIcons] = useState<Map<string, UIImage>>(new Map());
   const iconsBusy = useRef(false);
@@ -338,17 +341,18 @@ export function AppsPage() {
     setSizes(new Map());
     Storage.remove("appSizes");
     void loadIcons(ids, true);
-    void loadSizes(ids, true);
+    void loadSizes(task.data ?? [], "cached");
   }
 
   /**
    * 占用空间：先摆上次缓存的数，后台重新算，回来一组替换一组，算完存缓存。
    * 算不出来列表照样能用。
    */
-  async function loadSizes(bundleIds: string[], refresh = false) {
+  async function loadSizes(apps: AppEntry[], inventory: "complete" | "partial" | "cached") {
+    const bundleIds = apps.map(app => app.bundleId);
     if (sizesBusy.current) return;
     sizesBusy.current = true;
-    const cache = refresh ? null : loadSizeCache();
+    const cache = inventory === "cached" ? null : loadSizeCache();
     if (cache) setSizes(cache.sizes);
     const label = cache ? tr("显示的是{0}的统计，正在刷新", formatAge(Date.now() - cache.savedAt)) : tr("正在计算占用空间");
     setSizeStatus(`${label}…`);
@@ -363,7 +367,17 @@ export function AppsPage() {
         }),
       );
       saveSizeCache(fresh);
+      setSizes(fresh);
       setSizeStatus("");
+      // Reloading sizes alone reuses an old inventory, so it cannot create a snapshot.
+      if (inventory === "cached") return;
+      if (inventory === "partial" || !fresh.size) {
+        setSizeStatus(tr("本次清单不完整，已跳过存储快照。"));
+        return;
+      }
+      const saved = recordSizes(apps, fresh);
+      if (saved) setHistory(saved);
+      else setSizeStatus(tr("未能保存存储快照。"));
     } catch (error) {
       setSizeStatus(tr("占用空间没算完：{0}{1}", describeError(error), cache ? tr("。没刷新到的显示上次的统计") : ""));
     } finally {
@@ -372,7 +386,7 @@ export function AppsPage() {
   }
 
   const task = useDeviceTask(async (session, log) => {
-    const apps = await readApps(session, log);
+    const { apps, complete } = await readAppInventory(session, log);
     // 列表先出来，图标和大小都在后台补
     const ids = apps.map((app) => app.bundleId);
     // 安装时间在主屏布局里，顺带读一次；读不到不影响别的
@@ -380,7 +394,7 @@ export function AppsPage() {
       .then((layout) => setInstalledAt(installTimes(layout.raw)))
       .catch((error) => debugLog("apps", "安装时间没取到", describeError(error)));
     setTimeout(() => void loadIcons(ids), 0);
-    setTimeout(() => void loadSizes(ids), 0);
+    setTimeout(() => void loadSizes(apps, complete ? "complete" : "partial"), 0);
     return apps;
   });
   const [query, setQuery] = useState("");
@@ -729,6 +743,17 @@ export function AppsPage() {
             </Text>
           }
         >
+          {!selecting ? (
+            <NavigationLink destination={<AppGrowthPage history={history} icons={icons} status={sizeStatus}
+              onClear={() => { clearHistory(); setHistory([]); }} />}>
+              <HStack spacing={10}>
+                <Image systemName="chart.line.uptrend.xyaxis" foregroundStyle="systemBlue" />
+                <Text>{tr("存储增长排行")}</Text>
+                <Spacer />
+                <Text font="caption" foregroundStyle="secondaryLabel">{tr("{0} 份快照", history.length)}</Text>
+              </HStack>
+            </NavigationLink>
+          ) : null}
           <HStack>
             <Text>{filter === "all" ? tr("全部 App") : SOURCE_LABEL[filter]}</Text>
             <Spacer />

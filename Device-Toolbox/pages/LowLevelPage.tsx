@@ -38,19 +38,16 @@ function Row({
   );
 }
 
-function ImageSection({ status }: { status: ImageStatus }) {
+function ImageSection({ status }: { status: ImageStatus & { instruments: boolean } }) {
+  const images = status.mountedImages;
   return (
     <Section
       header={<Text>{tr("开发者磁盘镜像")}</Text>}
-      footer={
-        <Text foregroundStyle="tertiaryLabel">
-          {tr("没挂载的话「实时性能」那一页用不了——它走 Instruments 通道，服务表里得先有 dtservicehub。 可在「全部工具 → 开发者镜像」检查和挂载镜像。")}</Text>
-      }
+      footer={<Text foregroundStyle="tertiaryLabel">{tr("镜像状态来自设备挂载清单。实时性能和进程占用通过 Instruments 服务采集。")}</Text>}
     >
-      <ValueRow
-        label={tr("镜像")}
-        value={status.mounted === null ? tr("未挂载") : tr("已挂载（签名 {0} 字节）", status.signatureBytes ?? 0)}
-      />
+      <ValueRow label={tr("镜像")} value={images === null ? tr("未知") : images.length
+        ? tr("已挂载 {0} 个", images.length) : tr("未挂载")} />
+      <ValueRow label="Instruments" value={status.instruments ? tr("服务已列出") : tr("服务未列出")} />
       <ValueRow
         label={tr("开发者模式")}
         value={status.developerMode === null ? tr("读不到") : status.developerMode ? tr("已打开") : tr("没打开")}
@@ -60,7 +57,10 @@ function ImageSection({ status }: { status: ImageStatus }) {
 }
 
 export function LowLevelPage() {
-  const task = useDeviceTask((session) => readImageStatus(session));
+  const task = useDeviceTask(async session => ({
+    ...await readImageStatus(session),
+    instruments: session.hasService("com.apple.instruments.dtservicehub"),
+  }));
 
   return (
     <List {...pageSurface()} navigationTitle={tr("硬件与服务")} navigationBarTitleDisplayMode="inline" listStyle="insetGroup" refreshable={task.reload}>

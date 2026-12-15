@@ -3,6 +3,7 @@ import { tr } from "../../core/i18n"
 import type { DeviceSession as Owner } from "../../kit/session"
 import { monitorSystem as collect, type SystemSample } from "../../kit/sysmon"
 import { api } from "../runtime"
+import { accumulate, emptyHistory, type SampleHistory } from "./sampleHistory"
 import { sdkSession, sessionOwner } from "../session"
 
 export type PerformanceSample = SysmonSample
@@ -13,11 +14,11 @@ export function memoryPercent(memory: MemoryBreakdown | null): number | null {
 
 interface Subscription<T> {
   signal: AbortSignal
-  onSample: (sample: T) => void
+  onSample: (sample: T, history: SampleHistory) => void
 }
 
 interface Listener {
-  receive: (sample: SystemSample) => void
+  receive: Subscription<SystemSample>["onSample"]
   finish: (error?: unknown) => void
 }
 
@@ -30,6 +31,8 @@ interface Feed {
 // A page may close its SDK handle while another one is still listening.
 // Only the feed owns the sampling stream, scoped to this Loopback connection.
 const feeds = new WeakMap<Owner, Feed>()
+// The same session can briefly lose all subscribers while going to the background.
+const histories = new WeakMap<Owner, SampleHistory>()
 
 function startFeed(owner: Owner): Feed {
   const session = sdkSession(owner)
@@ -42,7 +45,10 @@ function startFeed(owner: Owner): Feed {
   const done = collect(session, {
     signal: controller.signal,
     onSample(sample) {
-      for (const listener of listeners) listener.receive(sample)
+      if (controller.signal.aborted) return
+      const history = accumulate(histories.get(owner) ?? emptyHistory(), sample)
+      histories.set(owner, history)
+      for (const listener of listeners) listener.receive(sample, history)
     },
   }).finally(() => session.close()).then(() => finish(), finish)
   const feed = { controller, listeners, done }
@@ -56,8 +62,8 @@ export async function observePerformance(owner: Owner, { signal, onSample }: Sub
   return new Promise<void>((resolve, reject) => {
     const cancel = () => listener.finish()
     const listener: Listener = {
-      receive(sample) {
-        try { onSample(sample) } catch (error) { listener.finish(error) }
+      receive(sample, history) {
+        try { onSample(sample, history) } catch (error) { listener.finish(error) }
       },
       finish(error) {
         signal.removeEventListener("abort", cancel)
@@ -73,6 +79,8 @@ export async function observePerformance(owner: Owner, { signal, onSample }: Sub
     }
     feed.listeners.add(listener)
     signal.addEventListener("abort", cancel)
+    const history = histories.get(owner)
+    if (history?.latest) listener.receive(history.latest, history)
   })
 }
 
@@ -83,19 +91,15 @@ export function monitorProcesses(session: DeviceSession, options: Subscription<S
 export function monitorSystem(session: DeviceSession, options: Subscription<PerformanceSample> & {
   onStatus?: (message: string) => void
 }) {
-  let previous: PerformanceSample | undefined
   options.onStatus?.(tr("等待第一帧采样…"))
+  let delivered: PerformanceSample | undefined
   return monitorProcesses(session, {
     signal: options.signal,
-    onSample({ performance: delta }) {
-      if (!delta) return
-      previous = {
-        at: delta.at,
-        cpuPercent: delta.cpuPercent ?? previous?.cpuPercent ?? null,
-        cpuScope: delta.cpuPercent === null ? previous?.cpuScope ?? "device" : delta.cpuScope,
-        memory: delta.memory ?? previous?.memory ?? null,
-      }
-      options.onSample(previous)
+    onSample(_, history) {
+      const last = history.performance
+      if (!last || last === delivered) return
+      delivered = last
+      options.onSample(last, history)
     },
   })
 }

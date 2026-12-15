@@ -2,7 +2,6 @@ import { tr } from "../../core/i18n";
 import {
   HStack,
   ProgressView,
-  Spacer,
   Text,
   VStack,
   useEffect,
@@ -85,6 +84,15 @@ export function DeveloperView({ session }: DeveloperViewProps) {
   const [uploadPercent, setUploadPercent] = useState<number | null>(null)
   const [ddiNote, setDdiNote] = useState<string | null>(null)
 
+  async function selectFile(setFile: (file: PickedLocalBytes) => void) {
+    try {
+      const file = await pickBytesFile()
+      if (file) setFile(file)
+    } catch (error) {
+      setError(describeError(error))
+    }
+  }
+
   const load = async () => {
     setIsLoading(true)
     setError(null)
@@ -92,6 +100,7 @@ export function DeveloperView({ session }: DeveloperViewProps) {
       const snap = await readDeveloperState(session)
       setState(snap)
     } catch (err) {
+      setState(null)
       setError(describeError(err))
     } finally {
       setIsLoading(false)
@@ -198,22 +207,22 @@ export function DeveloperView({ session }: DeveloperViewProps) {
           />
           <MetricTile
             label={tr("已挂载镜像")}
-            value={String(state.mountedImages.length)}
+            value={state.mountedImages === null ? tr("未知") : String(state.mountedImages.length)}
             subtitle={state.debugService ? tr("已发现调试服务") : tr("未发现调试服务")}
-            tone={state.mountedImages.length > 0 ? "indigo" : "neutral"}
+            tone={state.mountedImages?.length ? "indigo" : "neutral"}
             systemName="externaldrive.fill"
           />
         </HStack>
       ) : null}
 
-          {state && state.mountedImages.length > 0 ? (
+          {state?.mountedImages?.length ? (
             <>
               <SectionHeader title={tr("已挂载镜像")} trailing={tr("{0} 个", state.mountedImages.length)} />
               {state.mountedImages.map((img, idx) => (
                 <BentoCard key={`${img.imageType}:${idx}`} tone="indigo" contentPadding={14} spacing={8}>
-                  <KeyValueRow label={tr("类型")} value={img.personalizedType ?? img.imageType} monospaced showDivider />
+                  <KeyValueRow label={tr("类型")} value={img.imageType} monospaced showDivider />
                   <KeyValueRow label={tr("挂载点")} value={img.mountPath ?? "—"} monospaced showDivider />
-                  <KeyValueRow label={tr("签名长度")} value={`${img.signature.length} B`} monospaced />
+                  <KeyValueRow label={tr("签名长度")} value={img.signatureBytes === null ? "—" : `${img.signatureBytes} B`} monospaced />
                 </BentoCard>
               ))}
             </>
@@ -266,47 +275,25 @@ export function DeveloperView({ session }: DeveloperViewProps) {
                 title={pickedImage ? tr("镜像: {0}", pickedImage.name) : tr("选镜像 (.dmg)")}
                 systemImage="doc.fill"
                 tone={pickedImage ? "green" : "indigo"}
-                action={() => {
-                  void pickBytesFile()
-                    .then(res => { if (res) setPickedImage(res) })
-                    .catch(e => setError(describeError(e)))
-                }}
+                action={() => void selectFile(setPickedImage)}
               />
               <CompactButton
                 title={pickedSig ? tr("签名: {0}", pickedSig.name) : tr("选签名/Manifest")}
                 systemImage="signature"
                 tone={pickedSig ? "green" : "indigo"}
-                action={() => {
-                  void pickBytesFile()
-                    .then(res => { if (res) setPickedSig(res) })
-                    .catch(e => setError(describeError(e)))
-                }}
+                action={() => void selectFile(setPickedSig)}
               />
             </HStack>
-            <HStack spacing={8} frame={{ maxWidth: "infinity" }}>
-              <CompactButton
-                title={pickedTrustCache ? `TrustCache: ${pickedTrustCache.name}` : tr("可选 TrustCache")}
-                systemImage="shield.lefthalf.filled"
-                tone={pickedTrustCache ? "green" : "neutral"}
-                action={() => {
-                  void pickBytesFile()
-                    .then(res => { if (res) setPickedTrustCache(res) })
-                    .catch(e => setError(describeError(e)))
-                }}
-              />
-              {pickedImage || pickedSig || pickedTrustCache ? (
-                <CompactButton
-                  title={tr("重置已选文件")}
-                  tone="neutral"
-                  action={() => {
-                    setPickedImage(null)
-                    setPickedSig(null)
-                    setPickedTrustCache(null)
-                  }}
-                />
-              ) : null}
-              <Spacer />
-            </HStack>
+            <SecondaryButton
+              title={pickedTrustCache ? tr("重新选择 TrustCache") : tr("可选 TrustCache")}
+              systemImage={pickedTrustCache ? "checkmark.shield.fill" : "shield.lefthalf.filled"}
+              tone={pickedTrustCache ? "green" : "indigo"}
+              isDisabled={ddiBusy}
+              action={() => void selectFile(setPickedTrustCache)}
+            />
+            {pickedTrustCache ? (
+              <Text font="caption" foregroundStyle="secondaryLabel" lineLimit={2}>{pickedTrustCache.name}</Text>
+            ) : null}
 
             {pickedImage && pickedSig ? (
               <Text font="caption2" foregroundStyle="secondaryLabel">
@@ -333,7 +320,18 @@ export function DeveloperView({ session }: DeveloperViewProps) {
               isDisabled={ddiBusy || !pickedImage || !pickedSig}
               action={() => { void handleUploadAndMount() }}
             />
-
+            {pickedImage || pickedSig || pickedTrustCache ? (
+              <CompactButton
+                title={tr("重置已选文件")}
+                tone="neutral"
+                isDisabled={ddiBusy}
+                action={() => {
+                  setPickedImage(null)
+                  setPickedSig(null)
+                  setPickedTrustCache(null)
+                }}
+              />
+            ) : null}
           </BentoCard>
           <BentoCard contentPadding={16} spacing={12}>
             <InputFieldSlot
