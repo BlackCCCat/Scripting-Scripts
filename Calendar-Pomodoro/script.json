@@ -1,50 +1,50 @@
 {
-  "runInApp" : false,
-  "permissions" : null,
-  "name" : "Calendar Pomodoro",
-  "author" : {
-    "name" : "BlackCCCat",
-    "email" : null,
-    "homepage" : "https:\/\/github.com\/BlackCCCat"
+  "description" : "",
+  "localizedNames" : {
+    "fr" : "",
+    "es" : "",
+    "ru" : "",
+    "en" : "",
+    "ja" : "",
+    "pt" : "",
+    "de" : "",
+    "it" : "",
+    "zh" : ""
   },
+  "permissions" : null,
+  "remoteDefinitionId" : null,
+  "name" : "Calendar Pomodoro",
+  "version" : "3.0.6",
   "intentInputTypes" : [
 
   ],
-  "remoteDefinitionId" : null,
-  "description" : "",
   "entry" : "index.tsx",
-  "color" : "rgba(252, 124, 93,1)",
   "icon" : "calendar.badge.clock",
+  "remoteResource" : {
+    "autoUpdateInterval" : 86400,
+    "hash" : "612535ca247f47a31e8d083b334029fd",
+    "url" : "https:\/\/github.com\/BlackCCCat\/Scripting-Scripts\/tree\/main\/Calendar-Pomodoro"
+  },
+  "runInApp" : false,
+  "color" : "rgba(252, 124, 93,1)",
+  "localizedDescriptions" : {
+    "pt" : "",
+    "de" : "",
+    "en" : "",
+    "it" : "",
+    "ja" : "",
+    "zh" : "",
+    "es" : "",
+    "ru" : "",
+    "fr" : ""
+  },
   "contributors" : [
 
   ],
-  "version" : "3.0.6",
-  "remoteResource" : {
-    "url" : "https:\/\/github.com\/BlackCCCat\/Scripting-Scripts\/tree\/main\/Calendar-Pomodoro",
-    "hash" : "a463fda175ed8720d713a12a2cac4281",
-    "autoUpdateInterval" : 86400
-  },
-  "localizedDescriptions" : {
-    "ru" : "",
-    "es" : "",
-    "pt" : "",
-    "en" : "",
-    "fr" : "",
-    "zh" : "",
-    "it" : "",
-    "ja" : "",
-    "de" : ""
-  },
   "iconImage" : "https:\/\/raw.githubusercontent.com\/BlackCCCat\/Scripting-Scripts\/refs\/heads\/main\/src\/CalendarTomatoLogger.PNG",
-  "localizedNames" : {
-    "it" : "",
-    "es" : "",
-    "de" : "",
-    "ja" : "",
-    "fr" : "",
-    "zh" : "",
-    "en" : "",
-    "pt" : "",
-    "ru" : ""
+  "author" : {
+    "email" : null,
+    "name" : "BlackCCCat",
+    "homepage" : "https:\/\/github.com\/BlackCCCat"
   }
 }
