@@ -17,12 +17,14 @@ export default function ChangelogSheet({ children }: { children: VirtualNode }) 
         onChanged: show,
         content: (
           <NavigationStack
-            presentationDragIndicator="visible"
-            presentationDetents={Device.isMac ? undefined : ['medium']}
+            presentationBackground={Device.isMac ? undefined : 'clear'}
             navigationContainerBackground="clear"
           >
             <ScrollView
-              ignoresSafeArea={Device.isMac ? undefined : { edges: 'bottom' }}
+              presentationDetents={Device.isMac ? undefined : ['medium', 'large']}
+              presentationDragIndicator="visible"
+              presentationBackground={Device.isMac ? undefined : 'clear'}
+              toolbarBackgroundVisibility={Device.isMac ? undefined : 'hidden'}
               scrollContentBackground="hidden"
               navigationTitle="更新日志"
               navigationBarTitleDisplayMode={Device.isMac ? undefined : 'inline'}
@@ -32,7 +34,7 @@ export default function ChangelogSheet({ children }: { children: VirtualNode }) 
               frame={Device.isMac ? { width: 440, height: 420 } : undefined}
               onAppear={markRead}
             >
-              <Markdown content={text} theme="basic" padding={Device.isMac ? 20 : { horizontal: 20, top: 20, bottom: 0 }} />
+              <Markdown content={text} theme="basic" background="clear" scrollable={Device.isMac} padding={Device.isMac ? 20 : { horizontal: 18, top: 16, bottom: 8 }} />
             </ScrollView>
           </NavigationStack>
         ),

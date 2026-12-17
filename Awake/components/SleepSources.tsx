@@ -45,9 +45,11 @@ export default function SleepSources({host,sources}:{host:string;sources:SleepSo
   const shown=sources.filter(s=>icons[s.pid]).slice(0,5)
   return <VStack spacing={0} background={Device.isMac?surface:undefined} clipShape={round}
     sheet={Device.isMac?undefined:{isPresented:open,onChanged:show,content:
-      <NavigationStack presentationDetents={['medium']} presentationDragIndicator="visible"
-        presentationBackground="clear" glassEffect={{type:'rect',cornerRadius:32}}>
-        <ScrollView navigationTitle="其他防休眠进程" navigationBarTitleDisplayMode="inline"
+      <NavigationStack presentationBackground="clear" navigationContainerBackground="clear">
+        <ScrollView presentationDetents={[sources.length < 4 ? Math.min(340, 100 + sources.reduce((h,s)=>h+56+Math.max(0,s.requests.length-1)*18,0)) : 'medium', 'large']}
+          presentationDragIndicator="visible" presentationBackground="clear"
+          toolbarBackgroundVisibility="hidden" scrollContentBackground="hidden"
+          navigationTitle="其他防休眠进程" navigationBarTitleDisplayMode="inline"
           toolbar={{confirmationAction:<Button title="完成" action={()=>show(false)}/>}}>{rows}</ScrollView>
       </NavigationStack>}}>
     <Button buttonStyle="plain" disabled={!sources.length} action={()=>show(!open)}>
