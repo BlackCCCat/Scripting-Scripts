@@ -7,7 +7,16 @@ import { accountRotationEnabled, apiModelPricingEnabled, setApiModelPricingEnabl
 import { clearDiagnosticRun, diagnosticDisplayLine, diagnosticFailure, diagnosticFieldsText, diagnosticLocalTime, diagnosticOutcomeName, diagnosticSnapshot, diagnosticStageName, diagnosticsEnabled, exportDiagnosticFile, readDiagnosticLog, setDiagnosticsEnabled, subscribeDiagnostics, type DiagnosticRequest } from "../local/diagnostics"
 import { claimGift, giftStatus, refreshBalance, vouchers, type GiftStatus, type Voucher } from "../local/upstream"
 import { changeGatewayKeepAliveMode, gatewayState, refreshServiceActivityLanguage, serviceAddress, serviceDefaultHost, setLanEnabled, startGateway, stopExternalGateway, stopGateway, subscribeGateway } from "../local/gateway"
-import { accent, alertError, Busy, Failure, heroSurface, Hint, PageBackdrop, pageMargins, StatusDot, SymbolTile } from "./Shared"
+import { accent, alertError, Busy, Failure, heroSurface, Hint, insetSurface, PageBackdrop, pageMargins, StatusDot, SymbolTile } from "./Shared"
+
+function ExecutionBadge({ mode }: { mode: NonNullable<ReturnType<typeof gatewayState>["execution"]> }) {
+  const label = mode === "ScriptFallback" ? t("Script · 已回退") : mode === "unknown" ? t("环境未知") : mode
+  const color: typeof accent | "secondaryLabel" = mode === "Node.start" ? { light: "#137047", dark: "#78DEA7" }
+    : mode === "ScriptFallback" ? { light: "#984700", dark: "#FFBD72" } : "secondaryLabel"
+  return <Text font="caption" fontWeight="semibold" foregroundStyle={color}
+    padding={{ horizontal: 8, vertical: 3 }} background={{ shape: "capsule", style: insetSurface }}
+    accessibilityLabel={t("HTTP 执行环境") + " " + label}>{label}</Text>
+}
 
 export function MorePage({ onAccountsChanged }: { onAccountsChanged: () => void }) {
   useLanguage()
@@ -138,7 +147,10 @@ export function MorePage({ onAccountsChanged }: { onAccountsChanged: () => void 
         <HStack spacing={10}>
           <Image systemName="server.rack" foregroundStyle={accent} />
           <VStack alignment="leading" spacing={3}>
-            <Text>HTTP API</Text>
+            <HStack spacing={7}>
+              <Text>HTTP API</Text>
+              {!!state.execution && <ExecutionBadge mode={state.execution} />}
+            </HStack>
             <HStack spacing={5}>
               <StatusDot color={state.running || state.external ? "systemGreen" : "systemGray"} />
               <Hint>{busy ? t("正在处理…") : state.running ? t("运行中") : state.external ? t("后台实例运行中") : t("已停止")}</Hint>

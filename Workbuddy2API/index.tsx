@@ -31,12 +31,12 @@ let exiting = false
 // 必须同步注册：冷启动窗口只有 10 秒，且注册后脚本不靠界面也能继续存活。
 const serviceHandlerId = (() => {
   try {
-    return ScriptSession.serve(async (message, _request) => {
+    return ScriptSession.serve(async (message): Promise<ScriptSession.Value> => {
       if (exiting) throw new Error("脚本正在退出")
-      const command = message && typeof message === "object" && !Array.isArray(message)
-        ? (message as { command?: unknown }).command : undefined
+      if (!message || typeof message !== "object" || Array.isArray(message)) throw new Error("无效的脚本服务请求")
+      const command = message.command
       if (command === "status") return { ...gatewayState(), address: serviceAddress(), runId: currentServiceRunId() }
-      if (command === "ensureReady") return await ensureGatewayReady()
+      if (command === "ensureReady") return ensureGatewayReady()
       throw new Error(`未知命令：${String(command ?? "")}`)
     })
   } catch (error) {
@@ -132,7 +132,7 @@ async function presentUI(): Promise<void> {
 
 // 用户点开脚本时：还没有界面就先打开页面，已经最小化则走原有的恢复流程。
 async function onResume(): Promise<void> {
-  if (exiting || idleWatcher.check()) return
+  if (await idleWatcher.check() || exiting) return
   if (!uiPresented) { await presentUI(); return }
   if (await checkPendingStop()) return
   await restoreGateway()
@@ -146,9 +146,8 @@ async function run() {
     if (!serviceHandlerId) { idleWatcher.dispose(); Script.exit(); return }
     // 后台实例也要响应实时活动上的停止请求（可能来自前台实例的停止入口）。
     watchServiceActivity()
-    // 无界面也能静默完成钥匙串迁移，避免冷启动后读不到凭据。
+    // 无界面实例只迁移凭据，监听由首个 ensureReady 请求启动。
     try { migrateCredentialKeys() } catch (error) { console.error("钥匙串迁移失败", error) }
-    try { await ensureGatewayReady() } catch (error) { console.error("冷启动 HTTP 服务失败", error) }
     return
   }
   await presentUI()

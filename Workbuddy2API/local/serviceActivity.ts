@@ -69,25 +69,43 @@ export async function showServiceActivity(state: ServiceActivityState): Promise<
   return true
 }
 
+async function waitForRemoval(id: string): Promise<boolean> {
+  // end() 完成时卡片可能仍在锁屏上，只有 dismissed 表示已移除。
+  if (typeof LiveActivity.waitForDismissal !== "function") return true
+  const result = await LiveActivity.waitForDismissal(id, { timeoutMs: 2000 })
+  return result === "dismissed" || await LiveActivity.getActivityState(id) === "dismissed"
+}
+
+async function dismissActivity(id: string, state: ServiceActivityState): Promise<boolean> {
+  const status = await LiveActivity.getActivityState(id)
+  if (status === "dismissed") return true
+  const existing = activity?.activityId === id ? activity : await LiveActivity.from<ServiceActivityState>(id, SERVICE_ACTIVITY_NAME)
+  if (status === "ended" && typeof LiveActivity.waitForDismissal === "function") return waitForRemoval(id)
+  if (!existing && status === null && !(await LiveActivity.getAllActivitiesIds()).includes(id)) {
+    // 之前运行留下的引用可能已无法在当前进程观察。
+    return !state.runId || await waitForRemoval(id)
+  }
+  if (!existing || !await existing.end(state, { dismissTimeInterval: 0 })) return false
+  if (activity === existing) activity = null
+  return waitForRemoval(id)
+}
+
 export async function endServiceActivity(finalState: ServiceActivityState): Promise<boolean> {
   dismissed = false
-  const id = Storage.get<string>(ACTIVITY_ID) ?? serviceActivityRef()?.activityId ?? activity?.activityId
+  const id = activity?.activityId ?? Storage.get<string>(ACTIVITY_ID) ?? serviceActivityRef()?.activityId
   if (!id) return true
-  const existing = await LiveActivity.from<ServiceActivityState>(id, SERVICE_ACTIVITY_NAME)
-  if (existing) {
-    const status = await existing.getActivityState()
-    if (status !== "dismissed" &&
-      !((status === "ended" || status === null) && !(await LiveActivity.getAllActivitiesIds()).includes(id))) {
-      if (!await existing.end(finalState, { dismissTimeInterval: 0 })) return false
-    }
-  } else {
-    const status = await LiveActivity.getActivityState(id)
-    if (status !== "dismissed" &&
-      (status === "active" || status === "stale" || (await LiveActivity.getAllActivitiesIds()).includes(id))) return false
+  let removed = false
+  try { removed = await dismissActivity(id, finalState) }
+  catch (error) { console.warn("结束 HTTP 实时活动失败", error) }
+  if (!removed) {
+    // 仅在支持 scope 且仍属于本轮服务时补救，避免清掉其他脚本或新实例的活动。
+    const ref = serviceActivityRef()
+    if (typeof LiveActivity.waitForDismissal !== "function" || !finalState.runId ||
+        ref?.activityId !== id || ref.state.runId !== finalState.runId) return false
+    await LiveActivity.endAllActivities({ scope: "currentScript", dismissTimeInterval: 0 })
+    if (!await waitForRemoval(id)) return false
   }
-  activity = null
-  Storage.remove(ACTIVITY_ID)
-  clearServiceActivityRef(id)
+  forgetEndedServiceActivity(id)
   return true
 }
 

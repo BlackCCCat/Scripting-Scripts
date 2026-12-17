@@ -15,10 +15,6 @@ const CALL_TIMEOUT = 20000
 type EnsureReadyReply = {
   ready: boolean
   port: number
-  address: string
-  running: boolean
-  external: boolean
-  started: boolean
   detail?: string
 }
 
@@ -35,20 +31,15 @@ async function ensureReady(context: AgentProviderMiddlewareContext): Promise<Ens
   // 只合并并发检查，避免停服后继续使用旧的就绪结果。
   if (inflight) return inflight
   const action = (async () => {
-    let reply: EnsureReadyReply
     try {
-      reply = await context.callScriptSession<EnsureReadyReply>(
-        SCRIPT_NAME,
-        { command: "ensureReady", purpose: context.purpose, operation: context.operation },
-        { timeout: CALL_TIMEOUT },
-      )
+      const message = { command: "ensureReady", purpose: context.purpose, operation: context.operation }
+      return await context.callScriptSession<EnsureReadyReply>(SCRIPT_NAME, message, { timeout: CALL_TIMEOUT })
     } catch (error) {
       throw new Error(
         `无法调用 ${SCRIPT_NAME} 的脚本服务（${describe(error)}）。` +
         `请确认已安装 ${SCRIPT_NAME} 项目，并在 Provider 的 Request Middleware 里把它加入 Added Middleware。`,
       )
     }
-    return reply
   })()
   inflight = action
   try { return await action } finally { inflight = null }

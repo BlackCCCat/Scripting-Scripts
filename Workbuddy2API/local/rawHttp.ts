@@ -1,5 +1,5 @@
 import { createServer, type Server, type Socket } from "node:net"
-import { newDiagnosticTrace, reportServerIssue, type DiagnosticTrace } from "./diagnostics"
+import type { DiagnosticTrace } from "./diagnostics"
 
 const MAX_BODY = 8 * 1024 * 1024
 const MAX_HEADERS = 16 * 1024
@@ -213,9 +213,14 @@ export class RawHttpServer {
   private readonly server: Server
   private lastRequestAt = 0
 
-  constructor(private readonly handler: (input: HttpInput, reply: HttpReply) => Promise<void>) {
+  constructor(
+    private readonly handler: (input: HttpInput, reply: HttpReply) => Promise<void>,
+    private readonly traceFactory: () => DiagnosticTrace | null = () => null,
+    private readonly reportIssue: (stage: string, error: unknown) => void = console.error,
+    private readonly activityChanged?: (idleSince: number | null) => void,
+  ) {
     this.server = createServer({ noDelay: true, allowHalfOpen: true }, socket => this.accept(socket))
-    this.server.on("error", error => reportServerIssue("server.error", error))
+    this.server.on("error", error => this.reportIssue("server.error", error))
   }
 
   get running() { return this.server.listening }
@@ -240,7 +245,7 @@ export class RawHttpServer {
 
   async stop() {
     const closed = this.server.listening ? new Promise<void>(resolve => this.server.close(() => resolve())) : Promise.resolve()
-    for (const peer of this.peers) quietly(() => peer.destroy(), error => reportServerIssue("server.stop", error))
+    for (const peer of this.peers) quietly(() => peer.destroy(), error => this.reportIssue("server.stop", error))
     this.peers.clear()
     await Promise.race([closed, new Promise<void>(resolve => setTimeout(resolve, 3_000))])
   }
@@ -249,14 +254,16 @@ export class RawHttpServer {
     this.peers.add(socket)
     let countsAsActivity = false
     const finishRequest = () => {
-      if (this.pendingRequests.delete(socket) && countsAsActivity) this.noteRequestActivity()
+      if (!this.pendingRequests.delete(socket)) return
+      if (countsAsActivity) this.noteRequestActivity()
+      if (!this.pendingRequests.size) this.activityChanged?.(this.lastRequestAt)
     }
     socket.on("close", () => {
       this.peers.delete(socket)
       finishRequest()
     })
     socket.on("error", () => {})
-    const reply = new HttpReply(socket, newDiagnosticTrace())
+    const reply = new HttpReply(socket, this.traceFactory())
     const idle = (ms: number) => quietly(() => socket.setTimeout(ms, () => { reply.trace?.mark("socket.idle_timeout"); reply.destroy() }), error => reply.trace?.fail("socket.timeout", error))
     idle(REQUEST_IDLE_TIMEOUT)
     let pendingHead: Buffer | null = null
@@ -272,6 +279,7 @@ export class RawHttpServer {
         if (!receiving && incoming.length) {
           receiving = true
           this.pendingRequests.add(socket)
+          if (this.pendingRequests.size === 1) this.activityChanged?.(null)
         }
         let payload = incoming
         if (!readBody) {

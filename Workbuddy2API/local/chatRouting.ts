@@ -1,4 +1,4 @@
-import { timeOrderedId } from "./upstream"
+import { timeOrderedId } from "./requestId"
 
 type ChatInput = { messages: unknown[]; [key: string]: unknown }
 export type ChatSession = { routeKey: string; cacheSource: string }

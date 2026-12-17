@@ -1,15 +1,15 @@
-import { ChatUpstreamError, completeChat, streamChat, type ChatRequest } from "./chat"
-import { apiModels, accounts, addressHost, listenPort, modelCatalog, modelCatalogNeedsRefresh, serviceEnabled, serviceIdleMinutes, serviceKeepAliveMode, setServiceEnabled, setServiceKeepAliveMode, type ServiceKeepAliveMode } from "./store"
-import { refreshModelCatalog, timeOrderedId } from "./upstream"
+import { addressHost, listenPort, serviceEnabled, serviceIdleMinutes, serviceKeepAliveMode, setServiceEnabled, setServiceKeepAliveMode, type ServiceKeepAliveMode } from "./store"
+import { timeOrderedId } from "./requestId"
 import { endServiceActivity, showServiceActivity } from "./serviceActivity"
 import { clearPendingStop, pendingStopId, requestStopOnNextRun, serviceActivityRef } from "./serviceControl"
-import { HttpReply, RawHttpServer, type HttpInput } from "./rawHttp"
+import type { HttpExecution } from "./httpRuntime"
+import { startHttpServer, type HttpServerHandle } from "./httpServer"
 import { beginDiagnosticRun, endDiagnosticRun } from "./diagnostics"
 import { startServiceKeepAlive, stopServiceKeepAlive } from "./serviceKeepAlive"
 import { currentLanguage } from "./localization"
 
 const LAN = "wb2api.local.lan"
-let server: RawHttpServer | null = null
+let server: HttpServerHandle | null = null
 let runId: string | null = null
 let starting: Promise<void> | null = null
 let stopping: Promise<void> | null = null
@@ -19,21 +19,9 @@ let activityActive = false
 let backgroundIssue = ""
 let activityIssue = ""
 let lastError = ""
-let externalRun = false
+let externalExecution: HttpExecution | "unknown" | null = null
 const listeners = new Set<() => void>()
 const notify = () => { for (const listener of listeners) listener() }
-// 端口上是否由别的实例（例如中间件冷启动的后台实例）在提供服务。
-function setExternalRun(value: boolean) {
-  if (externalRun === value) return
-  externalRun = value
-  notify()
-}
-let catalogRefresh: Promise<unknown> | null = null
-function ensureModelCatalog(): Promise<unknown> {
-  if (!catalogRefresh) catalogRefresh = refreshModelCatalog().finally(() => { catalogRefresh = null })
-  return catalogRefresh
-}
-
 export function subscribeGateway(listener: () => void): () => void {
   listeners.add(listener)
   return () => { listeners.delete(listener) }
@@ -41,11 +29,16 @@ export function subscribeGateway(listener: () => void): () => void {
 
 export function watchGatewayIdle(onIdle: () => void) {
   let timer: ReturnType<typeof setInterval> | undefined
-  function check(): boolean {
-    const idleSince = server?.running ? server.idleSince : null
-    if (idleSince == null || starting || stopping || refreshingBackground) return false
+  function due(listener: HttpServerHandle): boolean {
+    if (server !== listener || !listener.running || starting || stopping || refreshingBackground) return false
+    const since = listener.idleSince
     const minutes = serviceIdleMinutes()
-    if (minutes === 0 || Date.now() - idleSince < minutes * 60_000) return false
+    return since != null && minutes > 0 && Date.now() - since >= minutes * 60_000
+  }
+  async function check(): Promise<boolean> {
+    const listener = server
+    if (!listener || !due(listener)) return false
+    if (!await listener.confirmIdle() || !due(listener)) return false
     onIdle()
     return true
   }
@@ -87,7 +80,13 @@ export function serviceAddress(): string {
 }
 
 export function gatewayState() {
-  return { running: server?.running === true, external: externalRun, port: server?.port ?? listenPort(), lan: lanEnabled(), keepAliveMode: serviceKeepAliveMode(), activityActive, backgroundIssue, activityIssue, lastError }
+  return {
+    running: server?.running === true,
+    external: externalExecution !== null,
+    execution: server?.running ? server.execution : externalExecution,
+    port: server?.port ?? listenPort(), lan: lanEnabled(), keepAliveMode: serviceKeepAliveMode(),
+    activityActive, backgroundIssue, activityIssue, lastError,
+  }
 }
 
 export type GatewayReadiness = {
@@ -100,7 +99,7 @@ export type GatewayReadiness = {
   detail?: string
 }
 
-const HEALTH_PROBE_TIMEOUT = 2
+const HEALTH_SERVICE = "WorkBuddy2API"
 
 function readinessAddress(port: number): string {
   let host = "127.0.0.1"
@@ -108,13 +107,22 @@ function readinessAddress(port: number): string {
   return `http://${host}:${port}`
 }
 
+// 复用另一实例时由实际监听端报告执行环境，旧版未报告时保留未知状态。
 async function gatewayAnswersHealthCheck(port: number): Promise<boolean> {
+  let execution: typeof externalExecution = null
   try {
-    const response = await fetch(`http://127.0.0.1:${port}/healthz`, { method: "GET", timeout: HEALTH_PROBE_TIMEOUT })
-    // 无论状态码先读完响应体，避免留下未消费的响应流。
-    const text = await response.text()
-    return response.ok && text.includes('"service":"WorkBuddy2API"')
-  } catch { return false }
+    const response = await fetch(`http://127.0.0.1:${port}/healthz`, { method: "GET", timeout: 2 })
+    const status = await response.json()
+    if (response.ok && status?.ok === true && status.service === HEALTH_SERVICE && status.port === port) {
+      const mode = status.execution
+      execution = mode === "Node.start" || mode === "Script" || mode === "ScriptFallback" ? mode : "unknown"
+    }
+  } catch { /* 端口未监听 */ }
+  if (!server?.running && port === listenPort() && externalExecution !== execution) {
+    externalExecution = execution
+    notify()
+  }
+  return execution !== null
 }
 
 let ensuringReadiness: Promise<GatewayReadiness> | null = null
@@ -135,28 +143,23 @@ async function runEnsureGatewayReady(): Promise<GatewayReadiness> {
   const initialPort = server?.port ?? listenPort()
   if (server?.running) {
     server.noteRequestActivity()
-    setExternalRun(false)
     return { ready: true, port: initialPort, address: readinessAddress(initialPort), running: true, external: false, started: false }
   }
   // 端口上已经有别的实例在跑时不再抢占，直接复用。
   if (await gatewayAnswersHealthCheck(initialPort)) {
-    setExternalRun(true)
     return { ready: true, port: initialPort, address: readinessAddress(initialPort), running: false, external: true, started: false }
   }
   let failure = ""
-  try { await startGateway() }
+  try { await startGateway(true) }
   catch (error) { failure = error instanceof Error ? error.message : String(error) }
   const port = server?.port ?? initialPort
   if (server?.running) {
     server.noteRequestActivity()
-    setExternalRun(false)
     return { ready: true, port, address: readinessAddress(port), running: true, external: false, started: true }
   }
   if (await gatewayAnswersHealthCheck(port)) {
-    setExternalRun(true)
     return { ready: true, port, address: readinessAddress(port), running: false, external: true, started: false }
   }
-  setExternalRun(false)
   return { ready: false, port, address: readinessAddress(port), running: false, external: false, started: false, detail: failure || lastError || "服务启动后未通过健康检查" }
 }
 
@@ -210,77 +213,28 @@ async function updateServiceActivity(): Promise<void> {
   notify()
 }
 
-const errorBody = (status: number, message: string) => ({ error: { message, type: status === 401 ? "authentication_error" : status >= 500 ? "api_error" : "invalid_request_error" } })
-
-async function handleApi(request: HttpInput, reply: HttpReply): Promise<void> {
-  const trace = reply.trace
-  if (request.path === "/healthz") {
-    if (request.method !== "GET") return reply.json(405, errorBody(405, "仅支持 GET"))
-    trace?.mark("health.check")
-    return reply.json(200, { ok: true, service: "WorkBuddy2API", port: server?.port ?? listenPort(), runId: runId ?? "" })
-  }
-  if (request.path === "/v1/models") {
-    if (request.method !== "GET") return reply.json(405, errorBody(405, "仅支持 GET"))
-    try {
-      trace?.mark("models.lookup")
-      if (accounts().some(item => item.enabled !== false) && modelCatalogNeedsRefresh()) {
-        try { await ensureModelCatalog() }
-        catch (error) { trace?.fail("models.refresh", error); if (!modelCatalog().length) throw error }
-      }
-      const data = apiModels()
-      trace?.mark("models.ready", { count: data.length })
-      return reply.json(200, { object: "list", data })
-    } catch (error) { trace?.fail("models.error", error); return reply.json(502, errorBody(502, error instanceof Error ? error.message : String(error))) }
-  }
-  if (request.path !== "/v1/chat/completions") return reply.json(404, errorBody(404, "路径不存在"))
-  if (request.method !== "POST") return reply.json(405, errorBody(405, "仅支持 POST"))
-  let payload: ChatRequest
-  try { payload = JSON.parse(request.body) as ChatRequest }
-  catch (error) { trace?.fail("chat.invalid_json", error); return reply.json(400, errorBody(400, "请求体不是有效 JSON")) }
-  trace?.setChat(typeof payload?.model === "string" ? payload.model : "", payload?.stream === true)
-  try {
-    if (payload.stream === true) {
-      await reply.startEvents()
-      let heartbeatCount = 0
-      const heartbeat = setInterval(() => {
-        if (!reply.signal.aborted) void reply.comment()
-          .then(() => trace?.mark("downstream.heartbeat", { count: ++heartbeatCount }))
-          .catch(error => { if (!(error instanceof Error) || error.message !== "事件流已结束") trace?.fail("downstream.heartbeat", error) })
-      }, 15_000)
-      try { await streamChat(payload, events => reply.events(events), reply.signal, trace) }
-      finally { clearInterval(heartbeat) }
-      await reply.endEvents()
-    } else await reply.json(200, await completeChat(payload, trace, reply.signal))
-  } catch (error) {
-    trace?.fail("gateway.error", error)
-    if (reply.signal.aborted) return
-    const message = error instanceof Error ? error.message : String(error)
-    if (reply.headersSent) {
-      await reply.event(errorBody(502, message))
-      await reply.endEvents("error")
-    } else {
-      const status = message.includes("没有可用账号") ? 503 : error instanceof ChatUpstreamError ? 502 : 400
-      await reply.json(status, errorBody(status, message))
-    }
-  }
-}
-
-export async function startGateway(): Promise<void> {
+export async function startGateway(fromAgent = false): Promise<void> {
   if (stopping) await stopping
   if (starting) return starting
   if (server?.running) return
   const pending = pendingStopId()
   if (pending) clearPendingStop(pending)
-  const action = openGateway()
+  const action = openGateway(fromAgent)
   starting = action
   try { await action } finally { starting = null }
 }
 
-async function openGateway(): Promise<void> {
-  const next = new RawHttpServer(handleApi)
+async function openGateway(fromAgent: boolean): Promise<void> {
+  const id = timeOrderedId()
+  let next: HttpServerHandle
   const port = listenPort()
-  try { await next.start(port, lanEnabled()) }
-  catch (error) {
+  try {
+    next = await startHttpServer(port, lanEnabled(), id, reason => {
+      if (runId !== id || stopping) return
+      lastError = reason
+      void stopGateway().catch(error => console.error("HTTP 服务清理失败", error))
+    })
+  } catch (error) {
     lastError = `端口 ${port}：${error instanceof Error ? error.message : String(error)}`
     notify()
     throw new Error(`HTTP 服务启动失败：${lastError}`)
@@ -288,11 +242,18 @@ async function openGateway(): Promise<void> {
   try { setServiceEnabled(true) }
   catch (error) { await next.stop(); throw error }
   server = next
-  runId = timeOrderedId()
-  externalRun = false
+  runId = id
+  externalExecution = null
   lastError = ""
   notify()
-  await beginDiagnosticRun(port, lanEnabled())
+  const logReady = beginDiagnosticRun(port, lanEnabled(), next.execution)
+  if (fromAgent) {
+    // 端口已就绪，首条对话无需等待日志落盘、保活授权或实时活动。停服仍会等待保活初始化。
+    void logReady.catch(error => console.error("HTTP 日志初始化失败", error))
+    void refreshBackgroundService().catch(error => console.error("后台保活初始化失败", error))
+    return
+  }
+  await logReady
   await refreshBackgroundService()
 }
 
@@ -316,16 +277,18 @@ async function closeGateway(): Promise<void> {
   finally {
     server = null
     backgroundIssue = ""
+    // 无界面实例仍需执行时间来等待 ActivityKit 移除卡片。最后再释放保活。
+    try {
+      activityIssue = await endActivityIfNotForeign(finalState) ? "" : "实时活动未能结束，重新打开脚本时会重试"
+    } catch (error) { activityIssue = error instanceof Error ? error.message : String(error) }
+    activityActive = false
+    try { await endDiagnosticRun() }
+    catch (error) { console.error("HTTP 日志收尾失败", error) }
     if (owned) {
       try { await stopServiceKeepAlive() }
       catch (error) { backgroundIssue = error instanceof Error ? error.message : String(error) }
     }
     keptAlive = false
-    await endDiagnosticRun()
-    try {
-      activityIssue = await endActivityIfNotForeign(finalState) ? "" : "实时活动未能结束，重新打开脚本时会重试"
-    } catch (error) { activityIssue = error instanceof Error ? error.message : String(error) }
-    activityActive = false
     runId = null
     notify()
     if (activityIssue) throw new Error(activityIssue)
@@ -361,8 +324,7 @@ export async function restoreGateway(): Promise<void> {
       return
     }
     // 服务开关已关，但端口上可能还有后台实例在跑（中间件强制拉起过）：不替它收摊。
-    if (await gatewayAnswersHealthCheck(listenPort())) { setExternalRun(true); return }
-    setExternalRun(false)
+    if (await gatewayAnswersHealthCheck(listenPort())) return
     try { activityIssue = await endServiceActivity(serviceActivityState(false)) ? "" : "实时活动未能结束" }
     catch (error) { activityIssue = error instanceof Error ? error.message : String(error) }
     notify()
@@ -373,7 +335,6 @@ export async function restoreGateway(): Promise<void> {
     else await startGateway()
   } catch (error) {
     const external = await gatewayAnswersHealthCheck(listenPort())
-    setExternalRun(external)
     lastError = external ? "" : error instanceof Error ? error.message : String(error)
     try { if (!external) await endServiceActivity(serviceActivityState(false)) } catch { }
     notify()
@@ -394,6 +355,7 @@ export async function stopExternalGateway(): Promise<boolean> {
   try { ended = await endServiceActivity({ ...ref.state, keptAlive: false }) }
   catch (error) { lastError = error instanceof Error ? error.message : String(error); notify(); return false }
   if (!ended) { notify(); return false }
-  setExternalRun(false)
+  externalExecution = null
+  notify()
   return true
 }

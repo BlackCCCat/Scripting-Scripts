@@ -1,3 +1,5 @@
+import { safeError } from "./httpError"
+import type { HttpExecution } from "./httpRuntime"
 import { currentLanguage, localizeMessage, translatorFor, type Language } from "./localization"
 
 export type DiagnosticFields = Record<string, string | number | boolean>
@@ -16,6 +18,7 @@ export type DiagnosticRequest = {
 }
 export type DiagnosticRun = {
   startedAt: number
+  execution?: HttpExecution
   endedAt?: number
   port: number
   lan: boolean
@@ -64,7 +67,8 @@ export const diagnosticStageNames: Record<string, string> = {
 }
 
 const fieldNames: Record<string, string> = {
-  mainThread: "主线程执行", thermal: "系统热状态", writes: "套接字写入次数",
+  launchSource: "脚本启动来源", scriptEnvironment: "脚本环境",
+  stage: "阶段", execution: "HTTP 执行环境", mainThread: "主线程执行", thermal: "系统热状态", writes: "套接字写入次数",
   status: "HTTP 状态", bodyBytes: "响应体字节", bytesWritten: "已发客户端字节", bytesRead: "已收上游字节",
   bytes: "字节", requestBytes: "上游请求字节", count: "数量", events: "生成事件", attempt: "第几次尝试",
   account: "脱敏账号", site: "账号区域", uidSuffix: "UID 尾号", bound: "命中会话绑定", rotation: "账号轮询", thinking: "开启推理",
@@ -149,7 +153,10 @@ function formatEntry(entry: Record<string, unknown>): string {
   const id = typeof entry.id === "string" ? entry.id : "服务"
   const fields = entry.fields as DiagnosticFields | undefined
   switch (entry.kind) {
-    case "run.started": return logLine(at, id, "HTTP 服务启动", { port: Number(entry.port), lan: entry.lan === true, enabled: entry.enabled === true })
+    case "run.started": return logLine(at, id, "HTTP 服务启动", {
+      port: Number(entry.port), lan: entry.lan === true, enabled: entry.enabled === true,
+      ...(typeof entry.execution === "string" ? { execution: entry.execution } : {}),
+    })
     case "run.ended": return logLine(at, id, "HTTP 服务关闭")
     case "server.error": return logLine(at, id, diagnosticStageName(String(entry.stage ?? "server.error"), "zh-Hans"), entry.fields as DiagnosticFields | undefined)
     case "run.cleared": return logLine(at, id, "日志已手动清理", { port: Number(entry.port), lan: entry.lan === true })
@@ -245,14 +252,14 @@ export function diagnosticSnapshot(): DiagnosticRun | null {
   return run ? { ...run, requests: run.requests.map(request => ({ ...request, events: [...request.events] })) } : null
 }
 
-export async function beginDiagnosticRun(port: number, lan: boolean) {
+export async function beginDiagnosticRun(port: number, lan: boolean, execution: HttpExecution) {
   active = true
   sequence = 0
   if (flushTimer) { clearTimeout(flushTimer); flushTimer = null }
   pendingLines = []
-  current = { startedAt: Date.now(), port, lan, requests: [], droppedRequests: 0 }
+  current = { startedAt: Date.now(), port, lan, execution, requests: [], droppedRequests: 0 }
   fileReady = false
-  const header = formatEntry({ kind: "run.started", at: current.startedAt, port, lan, enabled: diagnosticsEnabled() })
+  const header = formatEntry({ kind: "run.started", at: current.startedAt, port, lan, execution, enabled: diagnosticsEnabled() })
   fileQueue = FileManager.writeAsString(logPath(), header)
     .then(async () => { fileReady = true; if (await FileManager.exists(legacyPath())) await FileManager.remove(legacyPath()) })
     .catch(() => { if (current) current.saveFailed = true })
@@ -321,41 +328,9 @@ export async function readDiagnosticLog(): Promise<string> {
   throw new Error("日志文件不可用，请检查存储空间")
 }
 
-function safeError(error: unknown): DiagnosticFields {
-  const value = error && typeof error === "object" ? error as Record<string, unknown> : {}
-  const rawName = error instanceof Error ? error.name : "UnknownError"
-  const name = /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(rawName) ? rawName : "Error"
-  const rawCode = typeof value.code === "number" && Number.isInteger(value.code) ? String(value.code) : value.code
-  const code = typeof rawCode === "string" && /^(?:[A-Z][A-Z0-9_]{1,39}|-?\d{1,6})$/.test(rawCode) ? rawCode : ""
-  const status = typeof value.status === "number" && Number.isInteger(value.status) ? value.status : 0
-  const detail = typeof value.detail === "string" ? value.detail : ""
-  const upstreamCode = detail.match(/"code"\s*:\s*"?(\d{1,6})"?/)?.[1] ?? ""
-  const message = error instanceof Error ? error.message : ""
-  const safeMessage = /网络连接已中断|网络连接已丢失|network connection was lost|connection reset|socket hang up/i.test(message) ? "网络连接中断"
-    : /timeout|timed out|超时/i.test(message) ? "请求超时"
-    : /客户端连接已关闭|aborted|cancelled|canceled/i.test(message) ? "客户端主动断开或取消"
-    : message.includes("没有可用账号") ? "没有符合模型、区域、启用及额度条件的账号"
-    : message.includes("固定账号已停用") ? "所选固定账号已停用"
-    : message.includes("固定账号额度已用尽") ? "所选固定账号额度已用尽"
-    : message.includes("固定账号的该模型正在限流") ? "所选固定账号的模型正在限流"
-    : message.includes("上游模型限流") ? "上游模型限流"
-    : message.includes("需要 model 和非空 messages 数组") ? "请求缺少模型或消息"
-    : /上游响应不完整|上游事件流格式错误|上游响应超过 12 MB|上游响应解码失败/.exec(message)?.[0]
-  const upstreamReason = /6004|14003|6000/.test(upstreamCode) ? "模型限流或繁忙"
-    : upstreamCode === "14018" ? "账号额度不足" : undefined
-  return { name, ...(code ? { code } : {}), ...(status ? { status } : {}),
-    ...(upstreamCode ? { upstreamCode } : {}), message: safeMessage ?? upstreamReason ?? (status >= 400 ? `上游返回 HTTP ${status}，原文已省略` : "原始错误已省略，查看相邻阶段与计数") }
-}
+export type DiagnosticTrace = Pick<LocalTrace, keyof LocalTrace>
 
-export function reportServerIssue(stage: string, error: unknown) {
-  try { console.error(stage, error) } catch { }
-  if (!active || !current) return
-  appendFile({ kind: "server.error", id: "服务", at: Date.now(), stage, fields: safeError(error) })
-  save()
-  void flushFile()
-}
-
-export class DiagnosticTrace {
+class LocalTrace {
   constructor(readonly id: string) {}
 
   private request(): DiagnosticRequest | null {
@@ -385,9 +360,10 @@ export class DiagnosticTrace {
     if (!request) return
     // 分别采样接收回调、首次流式输出和请求结束，不为此启动轮询。
     if (stage === "http.body" || stage === "upstream.first_event" || stage === "http.finish") {
+      const execution = current?.execution
       fields = { ...fields }
-      const mainThread = typeof Thread === "undefined" ? undefined : Thread.isMainThread
-      if (typeof mainThread === "boolean") fields.mainThread = mainThread
+      if (execution) fields.execution = execution
+      if (execution === "ScriptFallback" && typeof Thread !== "undefined") fields.mainThread = Thread.isMainThread
       if (typeof Device !== "undefined") fields.thermal = Device.thermalState ?? "unknown"
     }
     if (request.events.length >= MAX_EVENTS) {
@@ -422,5 +398,5 @@ export function newDiagnosticTrace(): DiagnosticTrace | null {
     current.droppedRequests++
   }
   scheduleSave()
-  return new DiagnosticTrace(id)
+  return new LocalTrace(id)
 }
