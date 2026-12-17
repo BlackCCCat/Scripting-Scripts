@@ -1,13 +1,15 @@
-import { GeometryReader, HStack, Image, Spacer, Text, VStack, ZStack, useColorScheme, useEffect, useMemo, useRef, useState } from "scripting"
+import { GeometryReader, HStack, Image, RoundedRectangle, Spacer, Text, VStack, ZStack, useColorScheme, useEffect, useMemo, useRef, useState, type VirtualNode } from "scripting"
 import type { ClipItem, LinkPreview } from "../types"
 import { clipTitle, formatDateTime, summarizeContent } from "../utils/common"
 import { imageListPreviewPath } from "../storage/image_store"
+import { macCardDecoration, MacImagePreview } from "./MacImagePreview"
 import { displayFavoriteFieldsContent, displayFavoriteItemTitle, favoriteDelimiterForItem, isFieldFavorite, privateRulesForItem, type PrivateFieldRule } from "../utils/favorite_fields"
 import { linkPreviewFresh, observeLinkPreview, runWhenLinkPreviewIdle } from "../services/link_preview"
 import { previewableWebUrl } from "../utils/link_preview"
 import type { NavigationZoomNamespace } from "../utils/navigation_zoom"
 
 const IMAGE_PREVIEW_HEIGHT = 180
+const MAC_ICON_SIZE = 34
 const failedLinkIcons = new Set<string>()
 
 function iconName(item: ClipItem): string {
@@ -22,6 +24,37 @@ function kindLabel(item: ClipItem): string {
   if (item.kind === "image") return "图片"
   if (item.kind === "url") return "链接"
   return "文本"
+}
+
+function MacClipCard(props: { content: VirtualNode; glass: boolean; hasImage: boolean; onTap?: () => void }) {
+  const [hovered, setHovered] = useState(false)
+  const shape = { type: "rect", cornerRadius: 14 } as const
+  const outline = props.glass && !hovered ? undefined : (
+    <RoundedRectangle
+      cornerRadius={shape.cornerRadius}
+      stroke={{ shapeStyle: hovered ? "accentColor" : "separator", strokeStyle: { lineWidth: 1 } }}
+      opacity={hovered ? 0.7 : 0.35}
+      allowsHitTesting={false}
+    />
+  )
+  return (
+    <HStack
+      alignment="top"
+      spacing={12}
+      padding={{ horizontal: 16, vertical: 14 }}
+      frame={{ maxWidth: "infinity", alignment: "leading" }}
+      background={props.glass ? undefined : {
+        style: { light: "systemBackground", dark: "secondarySystemBackground" },
+        shape,
+      }}
+      {...macCardDecoration(shape, props.glass, props.hasImage, outline)}
+      contentShape="rect"
+      onHover={setHovered}
+      onTapGesture={props.onTap}
+    >
+      {props.content}
+    </HStack>
+  )
 }
 
 function ClipRowContent(props: {
@@ -47,6 +80,8 @@ function ClipRowContent(props: {
   const fieldDelimiter = favoriteDelimiterForItem(item, props.favoriteFieldDelimiter)
   const privateRules = privateRulesForItem(item, props.privateKeywords)
   const pinned = props.favoriteView ? item.favoritePinned : item.pinned
+  const iconTint = item.favoriteFormat === "fields" ? "systemTeal"
+    : item.kind === "url" ? "systemBlue" : item.kind === "image" ? "systemPurple" : "systemIndigo"
   const displayedAt = props.displayTimestamp ?? item.updatedAt
   const timestampText = useMemo(() => formatDateTime(displayedAt), [displayedAt])
   const displayContent = isFieldFavorite(item)
@@ -80,7 +115,15 @@ function ClipRowContent(props: {
           }}
           resizable
           scaleToFit
-          frame={{ width: 28, height: 28, alignment: "center" as any }}
+          frame={{ width: Device.isMac ? MAC_ICON_SIZE : 28, height: Device.isMac ? MAC_ICON_SIZE : 28, alignment: "center" as any }}
+        />
+      ) : Device.isMac ? (
+        <Image
+          systemName={iconName(item)}
+          font={17}
+          foregroundStyle={iconTint}
+          frame={{ width: MAC_ICON_SIZE, height: MAC_ICON_SIZE }}
+          background={<RoundedRectangle cornerRadius={9} fill={iconTint} opacity={0.12} />}
         />
       ) : (
         <Image
@@ -117,7 +160,9 @@ function ClipRowContent(props: {
           {item.favorite ? <Image systemName="star.fill" foregroundStyle="systemYellow" /> : null}
           {pinned ? <Image systemName="pin.fill" foregroundStyle="systemOrange" /> : null}
         </HStack>
-        {props.previewPath ? (
+        {props.previewPath && Device.isMac ? (
+          <MacImagePreview path={props.previewPath} maxHeight={320} />
+        ) : props.previewPath ? (
           <ZStack
             frame={{ maxWidth: "infinity", height: IMAGE_PREVIEW_HEIGHT }}
             clipShape={{ type: "rect", cornerRadius: 10 } as any}
@@ -160,8 +205,9 @@ function ClipRowContent(props: {
           </Text>
         )}
         <HStack spacing={8} frame={{ maxWidth: "infinity", alignment: "leading" as any }}>
-          <Text font="caption" foregroundStyle="tertiaryLabel">{kindLabel(item)}</Text>
-          <Text font="caption" foregroundStyle="tertiaryLabel">
+          <Text font="caption" foregroundStyle={Device.isMac ? iconTint : "tertiaryLabel"}>{kindLabel(item)}</Text>
+          {Device.isMac ? <Spacer /> : null}
+          <Text font="caption" foregroundStyle={Device.isMac ? "secondaryLabel" : "tertiaryLabel"}>
             {timestampText}
           </Text>
         </HStack>
@@ -210,6 +256,7 @@ export function NonGlassClipRow(props: {
 
 export function ClipRow(props: {
   item: ClipItem
+  macGlassEffect?: boolean
   zoomSource?: { id: string; namespace: NavigationZoomNamespace }
   privateKeywords: PrivateFieldRule[]
   favoriteFieldDelimiter: string
@@ -221,6 +268,8 @@ export function ClipRow(props: {
   const item = props.item
   const lineLimit = Math.max(1, props.contentLineLimit)
   const previewPath = item.kind === "image" ? imageListPreviewPath(item.imagePath) : undefined
+  const content = <ClipRowContent key={item.contentHash} item={item} lineLimit={lineLimit} previewPath={previewPath} displayTimestamp={props.displayTimestamp} favoriteView={props.favoriteView} privateKeywords={props.privateKeywords} favoriteFieldDelimiter={props.favoriteFieldDelimiter} />
+  if (Device.isMac) return <MacClipCard content={content} glass={!!props.macGlassEffect} hasImage={!!previewPath} onTap={props.onTap} />
   return (
     <HStack
       spacing={12}
@@ -232,7 +281,7 @@ export function ClipRow(props: {
       clipShape={props.zoomSource ? { type: "rect", cornerRadius: 18 } : undefined}
       matchedTransitionSource={props.zoomSource}
     >
-      <ClipRowContent key={item.contentHash} item={item} lineLimit={lineLimit} previewPath={previewPath} displayTimestamp={props.displayTimestamp} favoriteView={props.favoriteView} privateKeywords={props.privateKeywords} favoriteFieldDelimiter={props.favoriteFieldDelimiter} />
+      {content}
     </HStack>
   )
 }

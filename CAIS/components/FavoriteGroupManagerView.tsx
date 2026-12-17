@@ -35,7 +35,12 @@ export function FavoriteGroupManagerView(props: {
   onReorderGroups: (groups: FavoriteGroup[]) => Promise<void>
 }) {
   const dismiss = Navigation.useDismiss()
-  const editMode = useObservable(() => EditModeAPI.inactive())
+  const editMode = useObservable(() =>
+    typeof EditModeAPI?.inactive === "function" && typeof EditModeAPI?.active === "function"
+      ? EditModeAPI.inactive()
+      : null,
+  )
+  const nativeSorting = editMode.value != null
   const groups = useObservable(props.initialGroups)
   const updatingGroups = useRef(false)
   const [counts, setCounts] = useState(props.initialCounts)
@@ -76,6 +81,16 @@ export function FavoriteGroupManagerView(props: {
 
   function toggleEditMode() {
     editMode.setValue(editMode.value.isEditing ? EditModeAPI.inactive() : EditModeAPI.active())
+  }
+
+  function moveGroup(id: string, offset: -1 | 1) {
+    const next = [...groups.value]
+    const index = next.findIndex((group) => group.id === id)
+    const target = index + offset
+    if (index < 0 || target < 0 || target >= next.length) return
+    next.splice(target, 0, next.splice(index, 1)[0])
+    // Use the same observer as a native drag.
+    groups.setValue(next)
   }
 
   async function save(draft: FavoriteGroupDraft) {
@@ -122,7 +137,7 @@ export function FavoriteGroupManagerView(props: {
       navigationBarTitleDisplayMode="inline"
       tabBarVisibility={props.embedded ? "visible" : undefined}
       formStyle="grouped"
-      environments={{ editMode }}
+      environments={nativeSorting ? { editMode } : undefined}
       toolbar={{
         topBarLeading: props.embedded
           ? undefined
@@ -139,12 +154,12 @@ export function FavoriteGroupManagerView(props: {
               } : undefined}
               action={add}
             />
-            <Button
+            {nativeSorting ? <Button
               title=""
               systemImage={editMode.value.isEditing ? "checkmark" : "arrow.up.arrow.down"}
               accessibilityLabel={editMode.value.isEditing ? "完成排序" : "排序分组"}
               action={toggleEditMode}
-            />
+            /> : null}
           </HStack>
         ),
       }}
@@ -172,13 +187,13 @@ export function FavoriteGroupManagerView(props: {
     >
       <Section
         header={<Text>收藏分组</Text>}
-        footer={<Text>点击分组可修改规则；进入编辑模式后可拖动排序，左滑可以编辑或删除。</Text>}
+        footer={Device.isMac ? undefined : <Text>点击分组可修改规则；进入编辑模式后可拖动排序，左滑可以编辑或删除。</Text>}
       >
         {groups.value.length ? (
           <ForEach
             data={groups}
-            editActions="move"
-            builder={(group) => {
+            editActions={nativeSorting ? "move" : null}
+            builder={(group, index) => {
               return (
                 <HStack
                   key={group.id}
@@ -190,8 +205,8 @@ export function FavoriteGroupManagerView(props: {
                   frame={{ maxWidth: "infinity", alignment: "center" as any }}
                   background="rgba(0,0,0,0.001)"
                   contentShape={{ kind: "interaction", shape: { type: "rect" } } as any}
-                  onTapGesture={() => edit(group)}
-                  trailingSwipeActions={{
+                  onTapGesture={Device.isMac ? undefined : () => edit(group)}
+                  trailingSwipeActions={Device.isMac ? undefined : {
                     allowsFullSwipe: false,
                     actions: [
                       <Button
@@ -209,7 +224,12 @@ export function FavoriteGroupManagerView(props: {
                     ],
                   }}
                 >
-                  <VStack spacing={4} frame={{ maxWidth: "infinity", alignment: "leading" as any }}>
+                  <VStack
+                    spacing={4}
+                    frame={{ maxWidth: "infinity", alignment: "leading" as any }}
+                    contentShape={Device.isMac ? "rect" : undefined}
+                    onTapGesture={Device.isMac && !editMode.value?.isEditing ? () => edit(group) : undefined}
+                  >
                     <Text frame={{ maxWidth: "infinity", alignment: "leading" as any }}>{group.title}</Text>
                     <Text
                       font="caption"
@@ -223,7 +243,18 @@ export function FavoriteGroupManagerView(props: {
                   </VStack>
                   <Spacer />
                   <Text foregroundStyle="secondaryLabel" monospacedDigit>{counts[`favorite-group:${group.id}`] ?? 0}</Text>
-                  <Image systemName="chevron.right" foregroundStyle="tertiaryLabel" />
+                  {Device.isMac ? (
+                    <HStack spacing={10} buttonStyle="borderless">
+                      {!nativeSorting ? (
+                        <>
+                          <Button title="" systemImage="arrow.up" accessibilityLabel="上移" disabled={index === 0} action={() => moveGroup(group.id, -1)} />
+                          <Button title="" systemImage="arrow.down" accessibilityLabel="下移" disabled={index === groups.value.length - 1} action={() => moveGroup(group.id, 1)} />
+                        </>
+                      ) : null}
+                      <Button title="" systemImage="square.and.pencil" accessibilityLabel="编辑" action={() => edit(group)} />
+                      <Button title="" systemImage="trash" accessibilityLabel="删除" role="destructive" action={() => void remove(group)} />
+                    </HStack>
+                  ) : <Image systemName="chevron.right" foregroundStyle="tertiaryLabel" />}
                 </HStack>
               )
             }}

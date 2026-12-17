@@ -10,10 +10,12 @@ import {
   GeometryReader,
   HStack,
   Image,
+  LazyVStack,
   Menu,
   MagnifyGesture,
   NavigationStack,
   Picker,
+  ScrollView,
   Section,
   Script,
   Spacer,
@@ -38,6 +40,7 @@ import {
 import type { CaisSettings, ClipboardClearRange, ClipGroup, ClipItem, ClipKind, ClipKindCountsByScope, ClipListScope, FavoriteFormat, FavoriteGroup, KeyboardCustomAction, KeyboardMenuBuiltinAction, MonitorStatus } from "../types"
 import type { NavigationZoomNamespace, NavigationZoomTransition } from "../utils/navigation_zoom"
 import { captureCurrentClipboard, startClipboardMonitor, stopClipboardMonitor } from "../services/clipboard_capture"
+import { startMacClipboardMonitor } from "../services/mac_clipboard"
 import { currentChangeCount, writeClipToPasteboard, writeImageToPasteboard, writeTextToPasteboard } from "../services/pasteboard_adapter"
 import {
   addClipFromPayload,
@@ -66,8 +69,9 @@ import {
 import { initializeDatabase, readClipDatabaseRevision, readDatabaseDataVersion } from "../storage/database"
 import { readClipDataVersion, subscribeClipDataChanges } from "../storage/change_signal"
 import { setLinkPreviewScrolling } from "../services/link_preview"
-import { defaultSettings, loadSettings, saveSettings } from "../storage/settings_store"
+import { defaultSettings, loadSettings } from "../storage/settings_store"
 import { applyICloudSyncSettings } from "../storage/icloud_sync"
+import { favoriteSettings, favoritesDiffer, saveWithFavoriteEdits, startFavoriteSettingsSync } from "../storage/favorite_settings_sync"
 import { formatDateTime, isLikelyURL, makeId, withHaptic } from "../utils/common"
 import { renderRuntimeTemplate } from "../utils/template"
 import { readAppFullscreen, writeAppFullscreen } from "../utils/window_state"
@@ -156,6 +160,27 @@ function visibleFavoriteGroups(groups: ClipGroup[]): ClipGroup[] {
   return groups.filter((group) => group.items.length > 0)
 }
 
+function MacGroupHeader(props: { title: string; count?: number }) {
+  return (
+    <HStack
+      spacing={8}
+      padding={{ top: 8, horizontal: 3 }}
+      frame={{ maxWidth: "infinity", alignment: "leading" }}
+    >
+      <Text font="headline" lineLimit={1}>{props.title}</Text>
+      {props.count != null ? (
+        <Text
+          font="caption"
+          monospacedDigit
+          foregroundStyle="secondaryLabel"
+          padding={{ horizontal: 7, vertical: 2 }}
+          background={{ style: "tertiarySystemFill", shape: { type: "rect", cornerRadius: 6 } }}
+        >{props.count}</Text>
+      ) : null}
+    </HStack>
+  )
+}
+
 function orderFavoriteGroupsForDisplay(groups: ClipGroup[], ids: string[] | null): ClipGroup[] {
   if (!ids) return groups
   const positions = new Map(ids.map((id, index) => [`favorite-group:${id}`, index]))
@@ -177,6 +202,36 @@ function InteractiveClipRow(props: {
   content: VirtualNode
 }) {
   const deleteDialogPresenter = useRef<() => void>()
+  if (Device.isMac) {
+    return (
+      <HStack
+        frame={{ maxWidth: "infinity", alignment: "leading" }}
+        contextMenu={{
+          menuItems: (
+            <Group>
+              {props.contextMenuItems}
+              <Divider />
+              {props.leadingActions}
+              <Divider />
+              <Button
+                title="删除"
+                systemImage="trash"
+                disabled={!props.allowDelete}
+                role="destructive"
+                action={async () => {
+                  if (props.allowDelete && await Dialog.confirm({ message: "是否删除？", cancelLabel: "取消", confirmLabel: "删除" })) {
+                    await props.onConfirmDelete(props.item)
+                  }
+                }}
+              />
+            </Group>
+          ),
+        }}
+      >
+        {props.content}
+      </HStack>
+    )
+  }
   const trailingActions = [
     props.primaryTrailingAction,
     <Button
@@ -292,9 +347,9 @@ function EmptyState(props: {
         frame={{ maxWidth: "infinity", alignment: "center" as any }}
         padding={{ top: 40, bottom: 40, leading: 16, trailing: 16 }}
         spacing={12}
-        background={{ style: cardFill, shape: { type: "rect", cornerRadius: 18 } }}
-        glassEffect={{ type: "rect", cornerRadius: 18 } as any}
-        shadow={{
+        background={Device.isMac ? undefined : { style: cardFill, shape: { type: "rect", cornerRadius: 18 } }}
+        glassEffect={Device.isMac ? undefined : { type: "rect", cornerRadius: 18 } as any}
+        shadow={Device.isMac ? undefined : {
           color: colorScheme === "dark" ? "rgba(0,0,0,0.20)" : "rgba(0,0,0,0.07)",
           radius: 10,
           y: 4,
@@ -369,7 +424,7 @@ function ClipContentEditorView(props: {
         <Editor
           controller={controller}
           scriptName="CAIS"
-          showAccessoryView
+          showAccessoryView={!Device.isMac}
           searchEnabled
           ignoresSafeArea={props.embedded ? undefined : { regions: "container", edges: "bottom" }}
         />
@@ -412,6 +467,9 @@ function AppTokenResultView(props: {
         frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
         padding={16}
         toolbar={{
+          cancellationAction: Device.isMac && !props.embedded
+            ? <Button title="取消" role="cancel" action={() => dismiss()} />
+            : undefined,
           topBarLeading: <Button title="清空" systemImage="arrow.counterclockwise.circle" disabled={!selectedText} action={() => setSelectedIds([])} />,
           topBarTrailing: <Button title="复制" systemImage="doc.on.doc" disabled={!selectedText} action={submit} />,
         }}
@@ -577,8 +635,9 @@ function ImageViewerView(props: {
 }
 
 export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZoomNamespace } = {}) {
-  const mode = props.mode ?? "app"
-  const homeScreenMode = mode === "home"
+  const homeScreenMode = props.mode === "home"
+  // Native Tab requires macOS 15. Older desktop windows share the Home picker.
+  const usePagePicker = homeScreenMode || (Device.isMac && Number.parseInt(Device.systemVersion, 10) < 15)
   const releaseNotesSheet = useReleaseNotesSheet({
     title: "CAIS 更新说明",
     detents: ["medium", "large"],
@@ -592,7 +651,7 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
   const toastPresented = useObservable(false)
   const favoriteGroupDisplayOrder = useRef<string[] | null>(null)
   const [settings, setSettings] = useState<CaisSettings>(() => loadSettings())
-  const [showLaunchSplash, setShowLaunchSplash] = useState(() => settings.launchAnimationEnabled)
+  const [showLaunchSplash, setShowLaunchSplash] = useState(() => !Device.isMac && settings.launchAnimationEnabled)
   const favoriteGroups = useObservable<ClipGroup[]>([])
   const [clipboardGroups, setClipboardGroups] = useState<ClipGroup[]>([])
   const [clipKindCounts, setClipKindCounts] = useState<ClipKindCountsByScope>(EMPTY_CLIP_KIND_COUNTS)
@@ -605,6 +664,7 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
   const [homeRoutePresented, setHomeRoutePresented] = useState(false)
   const [query, setQuery] = useState("")
   const settingsRef = useRef(settings)
+  const favoriteSync = useRef<ReturnType<typeof startFavoriteSettingsSync>>()
   const queryRef = useRef(query)
   const clipKindFiltersRef = useRef(clipKindFilters)
   const favoriteFormatFilterRef = useRef(favoriteFormatFilter)
@@ -628,7 +688,7 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
   const lastObservedPasteboardChangeCount = useRef<number | null>(null)
   const blankEditorOpening = useRef(false)
   const toastHideTimer = useRef<any>(null)
-  const [appFullscreen, setAppFullscreen] = useState(() => readAppFullscreen(false))
+  const [appFullscreen, setAppFullscreen] = useState(() => !Device.isMac && readAppFullscreen(false))
   const [loading, setLoading] = useState(false)
   const [toastMessage, setToastMessage] = useState("")
   const [lanShareStatus, setLanShareStatus] = useState<LanShareRuntimeStatus>(() => getLanShareRuntimeStatus(settings))
@@ -639,7 +699,8 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
     capturedCount: 0,
   })
   const cardFill = colorScheme === "dark" ? "secondarySystemBackground" : "systemBackground"
-  const embeddedHomeNavigation = homeScreenMode && settings.homeScreenEmbeddedNavigation
+  const embeddedHomeNavigation = usePagePicker && (Device.isMac || settings.homeScreenEmbeddedNavigation)
+  const macGlassEffect = Device.isMac ? settings.appClipRowGlassEffect && Number.parseInt(Device.systemVersion, 10) >= 26 : undefined
   const homeZoomNamespace = embeddedHomeNavigation && settings.homeScreenNavigationAnimation
     ? props.zoomNamespace
     : undefined
@@ -701,7 +762,7 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
   const clipboardListContent = useMemo(
     () => renderGroupedClipList(
       clipboardGroups,
-      query.trim() ? "没有匹配的剪贴板内容。" : "点击右上角采集按钮，或开启 PiP 监听。",
+      query.trim() ? "没有匹配的剪贴板内容。" : Device.isMac ? "复制文本或图片后，记录会出现在这里。" : "点击右上角采集按钮，或开启 PiP 监听。",
       { allowDelete: (item) => !item.favorite && !item.manualFavorite },
     ),
     [clipboardGroups, initialDataReady, initialDataError, query, settings, privateKeywords, homeZoomNamespace],
@@ -721,6 +782,13 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
 
   useEffect(() => {
     writeActiveTab(activeTab.value)
+    if (Device.isMac && usePagePicker) {
+      const tab = activeTab.value
+      if (!visitedHomeTabs.includes(tab)) setVisitedHomeTabs((tabs) => [...tabs, tab])
+      if (tab !== TAB_FAVORITES && homeRouteRef.current?.kind === "favoriteGroupManager") {
+        homeRoutePresentationChanged(false)
+      }
+    }
   }, [activeTab.value])
 
   useEffect(() => {
@@ -735,6 +803,13 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
   useEffect(() => () => setLinkPreviewScrolling(linkPreviewScrollOwner, false), [])
 
   useEffect(() => {
+    if (Device.isMac) {
+      void boot()
+      return () => {
+        appRefreshGeneration.current++
+        clearToastHideTimer()
+      }
+    }
     const previousResumeHandler = (globalThis as any)[CAIS_APP_RESUME_HANDLER]
     ;(globalThis as any)[CAIS_APP_RESUME_HANDLER] = handleScriptResume
     void boot()
@@ -759,6 +834,7 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
   }, [])
 
   useEffect(() => {
+    if (Device.isMac) return
     let lastSeenCommandAt = 0
     const timer = (globalThis as any).setInterval?.(() => {
       const state = readPipControlState()
@@ -905,6 +981,7 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
 
     schedulePassiveRefresh.current = scheduleRefresh
     const unsubscribe = subscribeClipDataChanges(refreshForVersion)
+    if (Device.isMac) checkDatabaseVersion()
     const timer = (globalThis as any).setInterval?.(() => {
       checkDatabaseVersion()
       connectSocket()
@@ -918,6 +995,41 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
     }
   }, [])
 
+  function applyStoredSettings(latest: CaisSettings) {
+    const current = settingsRef.current
+    const changedFavorites = current.iCloudSync && latest.iCloudSync && favoritesDiffer(current, latest)
+    const changedMacOptions = Device.isMac && (latest.macBackgroundCapture !== current.macBackgroundCapture ||
+      latest.appClipRowGlassEffect !== current.appClipRowGlassEffect)
+    if (!changedFavorites && !changedMacOptions &&
+      latest.lanSharingEnabled === current.lanSharingEnabled && latest.lanSharingPort === current.lanSharingPort) return
+    const merged = {
+      ...current,
+      ...(changedFavorites ? favoriteSettings(latest) : {}),
+      ...(changedMacOptions ? {
+        macBackgroundCapture: latest.macBackgroundCapture,
+        appClipRowGlassEffect: latest.appClipRowGlassEffect,
+      } : {}),
+      lanSharingEnabled: latest.lanSharingEnabled,
+      lanSharingPort: latest.lanSharingPort,
+    }
+    settingsRef.current = merged
+    setSettings(merged)
+  }
+
+  useEffect(() => {
+    if (!settings.iCloudSync) return
+    const sync = startFavoriteSettingsSync(applyStoredSettings)
+    favoriteSync.current = sync
+    const removeHomeListener = homeScreenMode ? Script.onHomeTabEvent?.((event) => {
+      if (event === "selected") sync.request()
+    }) : undefined
+    return () => {
+      removeHomeListener?.()
+      sync.stop()
+      favoriteSync.current = undefined
+    }
+  }, [settings.iCloudSync])
+
   useEffect(() => {
     let stopped = false
     let reconciling = false
@@ -928,19 +1040,7 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
       reconciling = true
       try {
         const latest = loadSettings()
-        const current = settingsRef.current
-        if (
-          latest.lanSharingEnabled !== current.lanSharingEnabled ||
-          latest.lanSharingPort !== current.lanSharingPort
-        ) {
-          const merged = {
-            ...current,
-            lanSharingEnabled: latest.lanSharingEnabled,
-            lanSharingPort: latest.lanSharingPort,
-          }
-          settingsRef.current = merged
-          if (!stopped) setSettings(merged)
-        }
+        applyStoredSettings(latest)
         const verifyRunning = verifyLanServer
         verifyLanServer = false
         const status = await reconcileLanShareServer(latest, verifyRunning)
@@ -952,6 +1052,7 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
 
     const onScenePhase = (phase: "active" | "inactive" | "background") => {
       if (phase !== "active") return
+      favoriteSync.current?.request()
       verifyLanServer = true
       void reconcile()
     }
@@ -967,6 +1068,7 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
   }, [])
 
   useEffect(() => {
+    if (Device.isMac) return startMacClipboardMonitor({ home: homeScreenMode })
     let stopped = false
     let checking = false
     let timer: any = null
@@ -1014,16 +1116,16 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
   async function boot() {
     setLoading(true)
     try {
-      if (homeScreenMode) {
+      if (Device.isMac || homeScreenMode) {
         await refresh(settingsRef.current)
-        if (await captureClipboardIfChanged(settingsRef.current, true)) {
+        if (!Device.isMac && await captureClipboardIfChanged(settingsRef.current, true)) {
           await refresh(settingsRef.current)
         }
       } else {
         await initializeDatabase()
         await captureClipboardAndRefresh(settingsRef.current, true)
       }
-      if (Script.queryParameters?.pip === "1") {
+      if (!Device.isMac && Script.queryParameters?.pip === "1") {
         await activatePipFromApp()
       }
     } catch (error) {
@@ -1151,9 +1253,12 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
       if (nextSettings.maxItems < previous.maxItems) {
         await pruneClipsToLimit(nextSettings.maxItems, deleteChangeSource)
       }
-      const next = saveSettings(nextSettings)
+      const next = saveWithFavoriteEdits(previous, nextSettings)
       settingsRef.current = next
       setSettings(next)
+      if (next.iCloudSync && favoritesDiffer(previous, next)) {
+        favoriteSync.current?.request(previous.favoriteFieldDelimiter !== next.favoriteFieldDelimiter ? 400 : 0)
+      }
       if (
         previous.lanSharingEnabled !== next.lanSharingEnabled ||
         previous.lanSharingPort !== next.lanSharingPort
@@ -1392,35 +1497,47 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
 
   async function openFavoriteFields(item: ClipItem) {
     const content = await getFullClipContent(item.id)
-    const parsed = parseFavoriteFields(content, favoriteDelimiterForItem(item, settings.favoriteFieldDelimiter))
+    const delimiter = favoriteDelimiterForItem(item, settings.favoriteFieldDelimiter)
+    const parsed = parseFavoriteFields(content, delimiter)
     if (parsed.errors.length) {
       await Dialog.alert({ title: "字段内容无法解析", message: parsed.errors[0] })
       return
     }
-    if (embeddedHomeNavigation) {
+    if (!Device.isMac && embeddedHomeNavigation) {
       listRefreshBlocked.current = true
       presentHomeRoute({ kind: "favoriteFields", sessionId: makeId("favorite-fields"), item, fields: parsed.fields })
       return
     }
     listRefreshBlocked.current = true
     try {
-      await Navigation.present({
-        element: (
-          <FavoriteFieldsDetailView
-            title={displayFavoriteItemTitle(item, favoriteDelimiterForItem(item, settings.favoriteFieldDelimiter), privateRulesForItem(item, privateKeywords))}
-            fields={parsed.fields}
-            privateKeywords={privateRulesForItem(item, privateKeywords)}
-            cardGlassEffect={settings.appClipRowGlassEffect}
-            onCopy={copyFavoriteField}
-            renderFieldContextMenu={renderFavoriteFieldContextMenu}
-            onCopyAll={() => {
-              playCaisHaptic()
-              return copyItem(item, { notify: false, refresh: false, updateRecency: false })
-            }}
-          />
-        ),
-        modalPresentationStyle: "pageSheet",
-      })
+      const rules = privateRulesForItem(item, privateKeywords)
+      const element = (
+        <FavoriteFieldsDetailView
+          title={displayFavoriteItemTitle(item, delimiter, rules)}
+          fields={parsed.fields}
+          privateKeywords={rules}
+          cardGlassEffect={settings.appClipRowGlassEffect}
+          onCopy={copyFavoriteField}
+          renderFieldContextMenu={renderFavoriteFieldContextMenu}
+          onCopyAll={() => {
+            playCaisHaptic()
+            return copyItem(item, { notify: false, refresh: false, updateRecency: false })
+          }}
+        />
+      )
+      if (Device.isMac) {
+        const size = {
+          width: 460,
+          height: Math.min(520, Math.max(210, 94 + parsed.fields.length * 78)),
+        }
+        if (typeof Navigation.presentPanel === "function") {
+          await Navigation.presentPanel({ element, ...size, dismissOnClickOutside: true })
+        } else {
+          await Navigation.present({ element, ...size, newWindow: false })
+        }
+      } else {
+        await Navigation.present({ element, modalPresentationStyle: "pageSheet" })
+      }
     } finally {
       await finishFavoriteFieldsNavigation()
     }
@@ -1513,7 +1630,7 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
     nextContent: string | null,
   ) {
     let needsRefresh = false
-    if (await currentChangeCount() !== initialChangeCount) {
+    if (!Device.isMac && await currentChangeCount() !== initialChangeCount) {
       await captureCurrentClipboard(settingsRef.current)
       needsRefresh = true
     }
@@ -1621,7 +1738,7 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
       return
     }
     const fullContent = await getFullClipContent(item.id)
-    const initialChangeCount = await currentChangeCount()
+    const initialChangeCount = Device.isMac ? 0 : await currentChangeCount()
     if (embeddedHomeNavigation) {
       presentHomeRoute({
         kind: "editContent",
@@ -1760,9 +1877,11 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
   }
 
   async function presentFavoriteGroupManager() {
+    if (Device.isMac && activeTab.value !== TAB_FAVORITES) return
     try {
       const groups = await getFavoriteGroupDefinitions()
       const counts = await getFavoriteGroupItemCounts()
+      if (Device.isMac && activeTab.value !== TAB_FAVORITES) return
       if (embeddedHomeNavigation) {
         presentHomeRoute({ kind: "favoriteGroupManager", groups, counts })
         return
@@ -2150,6 +2269,8 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
     options: { allowDelete?: boolean; favoriteView?: boolean } = {},
   ) {
     const allowDelete = options.allowDelete ?? true
+    const pinned = options.favoriteView ? item.favoritePinned : item.pinned
+    const MenuHeader = Device.isMac ? Group : ControlGroup
     const rowZoomSourceID = item.kind === "image"
       ? `image-view:${item.id}`
       : isFieldFavorite(item) ? `favorite-field:${item.id}` : `clip-edit:${item.id}`
@@ -2158,7 +2279,10 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
       : undefined
     const onRowTap = withHaptic(() => {
       if (isFieldFavorite(item)) {
-        void openFavoriteFields(item)
+        void openFavoriteFields(item).catch((error) => Dialog.alert({
+          title: "无法打开字段收藏",
+          message: String(error?.message ?? error),
+        }))
       } else {
         const onFavoritesPage = activeTab.value === TAB_FAVORITES
         void copyItem(item, {
@@ -2192,7 +2316,7 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
         primaryTrailingAction={primaryTrailingAction}
         contextMenuItems={(
           <Group>
-            <ControlGroup controlSize="large">
+            <MenuHeader controlSize="large">
               <Button title="增加标题" systemImage="textformat" action={() => void editItemTitle(item)} />
               {item.kind === "image" ? (
                 <Button title="查看" systemImage="photo" action={() => void viewImageItem(item)} />
@@ -2200,7 +2324,7 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
                 <Button title="编辑" systemImage="square.and.pencil" action={() => void editItem(item, homeZoomNamespace ? rowZoomSourceID : undefined)} />
               )}
               <Button title="分享" systemImage="square.and.arrow.up" action={() => void shareItem(item)} />
-            </ControlGroup>
+            </MenuHeader>
             <Divider />
             {item.favorite && item.kind !== "image" && !isFieldFavorite(item) ? (
               <Button
@@ -2219,22 +2343,23 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
         leadingActions={[
           ...(item.manualFavorite ? [] : [
             <Button
-              title=""
+              title={Device.isMac ? item.favorite ? "取消收藏" : "收藏" : ""}
               systemImage={item.favorite ? "star.slash" : "star"}
               tint="systemYellow"
               action={() => void toggleFavoriteWithType(item, homeZoomNamespace ? rowZoomSourceID : undefined)}
             />,
           ]),
           <Button
-            title=""
-            systemImage={(options.favoriteView ? item.favoritePinned : item.pinned) ? "pin.slash" : "pin"}
+            title={Device.isMac ? pinned ? "取消置顶" : "置顶" : ""}
+            systemImage={pinned ? "pin.slash" : "pin"}
             tint="systemOrange"
             action={() => void togglePinned(item, options.favoriteView ? "favorites" : "clipboard").then(() => refresh())}
           />,
         ]}
-        content={settings.appClipRowGlassEffect ? (
+        content={Device.isMac || settings.appClipRowGlassEffect ? (
           <ClipRow
             item={item}
+            macGlassEffect={macGlassEffect}
             zoomSource={rowZoomSource}
             privateKeywords={privateKeywords}
             favoriteFieldDelimiter={settings.favoriteFieldDelimiter}
@@ -2289,7 +2414,7 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
           .map((group) => (
             <Section
               key={group.title}
-              header={<Text>{group.title}</Text>}
+              header={Device.isMac ? <MacGroupHeader title={group.title} /> : <Text>{group.title}</Text>}
               listSectionSeparator={{ visibility: "hidden", edges: "all" as any }}
               listSectionSeparatorTint={{ color: "clear", edges: "all" as any }}
             >
@@ -2310,7 +2435,7 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
         >
           <EmptyState
             title="暂无内容"
-            message={query.trim() ? "没有匹配的收藏内容。" : "点击右上角添加收藏，或右滑剪贴板条目点星标。"}
+            message={query.trim() ? "没有匹配的收藏内容。" : Device.isMac ? "点击右上角添加收藏，或右键点击剪贴板条目进行收藏。" : "点击右上角添加收藏，或右滑剪贴板条目点星标。"}
             systemImage="star"
           />
         </Section>
@@ -2321,13 +2446,15 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
         {favoriteGroups.value.map((group) => (
           <Section
             key={group.id ?? group.title}
-            header={
+            header={Device.isMac ? (
+              <MacGroupHeader title={group.title} count={favoriteGroupItemCounts[group.id ?? ""] ?? 0} />
+            ) : (
               <HStack frame={{ maxWidth: "infinity" }}>
                 <Text>{group.title}</Text>
                 <Spacer />
                 <Text foregroundStyle="secondaryLabel" monospacedDigit>{favoriteGroupItemCounts[group.id ?? ""] ?? 0}</Text>
               </HStack>
-            }
+            )}
             listSectionSeparator={{ visibility: "hidden", edges: "all" as any }}
             listSectionSeparatorTint={{ color: "clear", edges: "all" as any }}
           >
@@ -2339,7 +2466,7 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
   }
 
   function toolbarLeading() {
-    if (homeScreenMode) return undefined
+    if (homeScreenMode || Device.isMac) return undefined
     return (
       <HStack spacing={10}>
         <Button
@@ -2367,6 +2494,15 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
   }
 
   function pagePicker() {
+    if (Device.isMac) {
+      return (
+        <Picker title="页面" labelsHidden pickerStyle="segmented" value={activeTab} frame={{ width: 220 }}>
+          <Text tag={TAB_FAVORITES}>收藏</Text>
+          <Text tag={TAB_CLIPS}>剪贴板</Text>
+          <Text tag={TAB_SETTINGS}>设置</Text>
+        </Picker>
+      )
+    }
     return (
       <Picker
         title="页面"
@@ -2411,8 +2547,14 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
   function favoriteAddMenu() {
     return (
       <Menu
-        menuIndicator="hidden"
-        label={<Image
+        menuIndicator={Device.isMac ? "visible" : "hidden"}
+        fixedSize={Device.isMac ? { horizontal: true, vertical: false } : undefined}
+        label={Device.isMac ? (
+          <HStack spacing={5}>
+            <Image systemName="plus" />
+            <Text>添加</Text>
+          </HStack>
+        ) : <Image
           systemName="plus"
           accessibilityLabel="添加收藏"
           matchedTransitionSource={homeZoomNamespace ? {
@@ -2446,6 +2588,7 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
   }
 
   function pipToolbarButton() {
+    if (Device.isMac) return null
     return (
       <Button
         title=""
@@ -2477,7 +2620,9 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
   }
 
   function searchPanel(scope: ClipListScope) {
-    const outerPadding = homeScreenMode
+    const outerPadding = Device.isMac
+      ? 0
+      : homeScreenMode
       ? { top: 2, bottom: 4, leading: 16, trailing: 16 }
       : { top: 10, bottom: 6, leading: 16, trailing: 16 }
     const counts = clipKindCounts[scope]
@@ -2535,13 +2680,26 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
       >
         <VStack
           frame={{ maxWidth: "infinity", alignment: "leading" as any }}
-          padding={{ top: 10, bottom: 10, leading: 14, trailing: 14 }}
-          background={{ style: cardFill, shape: { type: "rect", cornerRadius: 18 } }}
-          glassEffect={{ type: "rect", cornerRadius: 18 } as any}
+          padding={Device.isMac ? { vertical: 8, horizontal: 12 } : { top: 10, bottom: 10, leading: 14, trailing: 14 }}
+          background={Device.isMac
+            ? { style: "tertiarySystemFill", shape: { type: "rect", cornerRadius: 10 } }
+            : { style: cardFill, shape: { type: "rect", cornerRadius: 18 } }}
+          glassEffect={Device.isMac ? undefined : { type: "rect", cornerRadius: 18 } as any}
         >
           <HStack spacing={8} frame={{ maxWidth: "infinity", alignment: "center" as any }}>
             <Image systemName="magnifyingglass" foregroundStyle="secondaryLabel" frame={{ width: 18 }} />
-            <TextField title="" value={query} prompt="输入关键词" onChanged={setQuery} frame={{ maxWidth: "infinity" }} />
+            <TextField
+              title=""
+              value={query}
+              prompt={Device.isMac ? scope === "favorites" ? "搜索收藏" : "搜索剪贴板" : "输入关键词"}
+              textFieldStyle={Device.isMac ? "plain" : undefined}
+              multilineTextAlignment={Device.isMac ? "leading" : undefined}
+              onChanged={setQuery}
+              frame={{ maxWidth: "infinity" }}
+            />
+            {Device.isMac && query.length > 0 ? (
+              <Button title="" systemImage="xmark.circle.fill" accessibilityLabel="清空搜索" buttonStyle="plain" foregroundStyle="secondaryLabel" action={() => setQuery("")} />
+            ) : null}
             {query.length === 0 ? (
               <Menu
                 menuIndicator="hidden"
@@ -2695,6 +2853,8 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
   }
 
   function homePageToolbar() {
+    // Keep the Mac toolbar stable. Each page owns its commands outside the picker.
+    if (Device.isMac) return { principal: pagePicker() }
     return {
       topBarLeading: homeToolbarLeading(),
       topBarTrailing: homeToolbarTrailing(),
@@ -2821,7 +2981,7 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
           title={displayFavoriteItemTitle(route.item, favoriteDelimiterForItem(route.item, settings.favoriteFieldDelimiter), privateRulesForItem(route.item, privateKeywords))}
           fields={route.fields}
           privateKeywords={privateRulesForItem(route.item, privateKeywords)}
-          cardGlassEffect={settings.appClipRowGlassEffect}
+          cardGlassEffect={!Device.isMac && settings.appClipRowGlassEffect}
           embedded
           navigationTransition={homeZoomTransition(`favorite-field:${route.item.id}`)}
           onCopy={copyFavoriteField}
@@ -2857,6 +3017,46 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
     )
   }
 
+  function macClipList(scope: ClipListScope, visible = true) {
+    const favorites = scope === "favorites"
+    const tab = favorites ? TAB_FAVORITES : TAB_CLIPS
+    return (
+      <VStack
+        key={scope}
+        spacing={0}
+        frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
+        background="systemGroupedBackground"
+        opacity={visible ? 1 : 0}
+        zIndex={visible ? 1 : 0}
+        allowsHitTesting={visible}
+        accessibilityHidden={!visible}
+        toast={visible ? toastOptions() : undefined}
+      >
+        <HStack spacing={12} padding={{ horizontal: 20, top: 16, bottom: 10 }}>
+          {searchPanel(scope)}
+          {favorites ? favoriteAddMenu() : (
+            <Button
+              title="添加"
+              systemImage="plus"
+              accessibilityLabel="添加内容"
+              buttonStyle="borderedProminent"
+              disabled={loading}
+              action={openBlankEditor}
+            />
+          )}
+        </HStack>
+        <ScrollView
+          frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
+          onScrollPhaseChange={(_, phase) => handleAppListScrollPhase(tab, phase)}
+        >
+          <LazyVStack alignment="leading" spacing={10} padding={{ horizontal: 20, bottom: 20 }}>
+            {favorites ? favoriteListContent : clipboardListContent}
+          </LazyVStack>
+        </ScrollView>
+      </VStack>
+    )
+  }
+
   function renderHomeCurrentPage() {
     const favoriteVisible = activeTab.value === TAB_FAVORITES
     const clipboardVisible = activeTab.value === TAB_CLIPS
@@ -2864,7 +3064,7 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
 
     return (
       <ZStack frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
-        {visitedHomeTabs.includes(TAB_FAVORITES) || favoriteVisible ? <Form
+        {visitedHomeTabs.includes(TAB_FAVORITES) || favoriteVisible ? Device.isMac ? macClipList("favorites", favoriteVisible) : <Form
           formStyle="grouped"
           listRowSpacing={10}
           onScrollPhaseChange={(_, phase) => handleAppListScrollPhase(TAB_FAVORITES, phase)}
@@ -2880,7 +3080,7 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
           {favoriteListContent}
         </Form> : null}
 
-        {visitedHomeTabs.includes(TAB_CLIPS) || clipboardVisible ? <Form
+        {visitedHomeTabs.includes(TAB_CLIPS) || clipboardVisible ? Device.isMac ? macClipList("clipboard", clipboardVisible) : <Form
           formStyle="grouped"
           listRowSpacing={10}
           onScrollPhaseChange={(_, phase) => handleAppListScrollPhase(TAB_CLIPS, phase)}
@@ -2914,6 +3114,7 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
             onRotateLanShareToken={rotateLanShareToken}
             embeddedNavigation={embeddedHomeNavigation}
             keepHomeNavigationDestination
+            trailingToolbar={Device.isMac && settingsVisible ? resetSettingsButton() : undefined}
             zoomNamespace={homeZoomNamespace}
           />
         </VStack> : null}
@@ -2931,8 +3132,8 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
     }
   }
 
-  if (homeScreenMode) {
-    return (
+  if (usePagePicker) {
+    const page = (
       <VStack
         frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
         navigationBarTitleDisplayMode="inline"
@@ -2949,6 +3150,7 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
         {renderHomeCurrentPage()}
       </VStack>
     )
+    return homeScreenMode ? page : <NavigationStack>{page}</NavigationStack>
   }
 
   return (
@@ -2961,7 +3163,7 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
     >
       <Tab title="收藏" systemImage="star" value={TAB_FAVORITES}>
         <NavigationStack>
-          <Form
+          {Device.isMac ? macClipList("favorites") : <Form
             formStyle="grouped"
             listRowSpacing={10}
             onScrollPhaseChange={(_, phase) => handleAppListScrollPhase(TAB_FAVORITES, phase)}
@@ -2972,13 +3174,13 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
           >
             {searchPanel("favorites")}
             {favoriteListContent}
-          </Form>
+          </Form>}
         </NavigationStack>
       </Tab>
 
       <Tab title="剪贴板" systemImage="doc.on.clipboard" value={TAB_CLIPS}>
         <NavigationStack>
-          <Form
+          {Device.isMac ? macClipList("clipboard") : <Form
             formStyle="grouped"
             listRowSpacing={10}
             onScrollPhaseChange={(_, phase) => handleAppListScrollPhase(TAB_CLIPS, phase)}
@@ -2990,7 +3192,7 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
             {pipControlPanel()}
             {searchPanel("clipboard")}
             {clipboardListContent}
-          </Form>
+          </Form>}
         </NavigationStack>
       </Tab>
 
@@ -3007,6 +3209,8 @@ export function AppRoot(props: { mode?: AppRootMode; zoomNamespace?: NavigationZ
               onClearClipboard={(range) => void requestClear(range)}
               lanShareStatus={lanShareStatus}
               onRotateLanShareToken={rotateLanShareToken}
+              embeddedNavigation={Device.isMac || undefined}
+              keepHomeNavigationDestination={Device.isMac || undefined}
               leadingToolbar={toolbarLeading()}
               trailingToolbar={settingsToolbarButtons()}
             />

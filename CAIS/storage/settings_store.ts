@@ -92,6 +92,7 @@ function sanitizeSettings(raw: any): CaisSettings {
   return {
     captureText: Boolean(raw?.captureText ?? DEFAULT_CAIS_SETTINGS.captureText),
     captureImages: Boolean(raw?.captureImages ?? DEFAULT_CAIS_SETTINGS.captureImages),
+    ...(Device.isMac ? { macBackgroundCapture: raw?.macBackgroundCapture !== false } : {}),
     monitorIntervalMs: Math.max(100, Math.min(10000, monitorIntervalMs || DEFAULT_CAIS_SETTINGS.monitorIntervalMs)),
     duplicatePolicy: raw?.duplicatePolicy === "skip" ? "skip" : "bump",
     maxItems: Math.max(50, Math.min(800, maxItems || DEFAULT_CAIS_SETTINGS.maxItems)),

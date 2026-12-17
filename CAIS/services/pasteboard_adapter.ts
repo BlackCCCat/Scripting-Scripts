@@ -5,8 +5,12 @@ let lastSelfWriteText = ""
 let lastSelfWriteAt = 0
 let lastSelfWriteImageChangeCount = -1
 let lastSelfWriteImageAt = 0
+export const MAC_PASTEBOARD_COUNT_KEY = "cais_mac_pasteboard_count_v1"
+
 type ReadPasteboardOptions = {
   includeSelfWrites?: boolean
+  captureImages?: boolean
+  captureText?: boolean
 }
 
 function pasteboard(): any {
@@ -32,7 +36,7 @@ export async function readPasteboardPayload(options: ReadPasteboardOptions = {})
   if (!pb) return null
   const sourceChangeCount = await currentChangeCount()
   try {
-    if (await pasteboardFlag(pb.hasImages)) {
+    if (options.captureImages !== false && await pasteboardFlag(pb.hasImages)) {
       if (!options.includeSelfWrites && sourceChangeCount === lastSelfWriteImageChangeCount && Date.now() - lastSelfWriteImageAt < 5000) {
         return null
       }
@@ -49,6 +53,7 @@ export async function readPasteboardPayload(options: ReadPasteboardOptions = {})
   } catch {
   }
 
+  if (options.captureText === false) return null
   try {
     if (await pasteboardFlag(pb.hasStrings) && typeof pb.getString === "function") {
       const text = normalizeClipContent(await pb.getString())
@@ -84,17 +89,11 @@ export async function writeClipToPasteboard(item: ClipItem, fullContent?: string
     if (typeof uiImage?.fromFile === "function" && typeof pb.setImage === "function") {
       const image = uiImage.fromFile(item.imagePath)
       if (image) {
-        await pb.setImage(image)
-        lastSelfWriteImageChangeCount = await currentChangeCount()
-        lastSelfWriteImageAt = Date.now()
-        return
+        return writeImageToPasteboard(image)
       }
     }
   }
-  const textToWrite = fullContent ?? item.content
-  lastSelfWriteText = textToWrite
-  lastSelfWriteAt = Date.now()
-  await pb.setString(textToWrite)
+  return writeTextToPasteboard(fullContent ?? item.content)
 }
 
 export async function writeTextToPasteboard(text: string): Promise<void> {
@@ -103,6 +102,7 @@ export async function writeTextToPasteboard(text: string): Promise<void> {
   lastSelfWriteText = text
   lastSelfWriteAt = Date.now()
   await pb.setString(text)
+  if (Device.isMac) Storage.set(MAC_PASTEBOARD_COUNT_KEY, await currentChangeCount())
 }
 
 export async function writeImageToPasteboard(image: UIImage): Promise<void> {
@@ -111,6 +111,7 @@ export async function writeImageToPasteboard(image: UIImage): Promise<void> {
   await pb.setImage(image)
   lastSelfWriteImageChangeCount = await currentChangeCount()
   lastSelfWriteImageAt = Date.now()
+  if (Device.isMac) Storage.set(MAC_PASTEBOARD_COUNT_KEY, lastSelfWriteImageChangeCount)
 }
 
 export async function clearPasteboardContent(): Promise<void> {

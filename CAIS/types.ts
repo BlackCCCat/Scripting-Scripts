@@ -90,6 +90,7 @@ export type DuplicatePolicy = "skip" | "bump"
 export type CaisSettings = {
   captureText: boolean
   captureImages: boolean
+  macBackgroundCapture?: boolean
   monitorIntervalMs: number
   duplicatePolicy: DuplicatePolicy
   maxItems: number

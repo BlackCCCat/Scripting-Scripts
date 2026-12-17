@@ -16,6 +16,7 @@ import {
   TextField,
   Toggle,
   VStack,
+  modifiers,
   useObservable,
   useState,
 } from "scripting"
@@ -508,7 +509,7 @@ export function FavoriteFieldsDetailView(props: {
     topBarTrailing: <Button title="" systemImage="doc.on.doc" accessibilityLabel="复制全部" action={() => void copyAll()} />,
   }
 
-  if (glassRows) {
+  if (glassRows && !Device.isMac) {
     const page = (
       <ScrollView
         axes="vertical"
@@ -564,6 +565,52 @@ export function FavoriteFieldsDetailView(props: {
     return props.embedded ? page : <NavigationStack>{page}</NavigationStack>
   }
 
+  const rows = props.fields.map((field) => {
+    const copy = () => void copyField(field)
+    return (
+      <HStack
+        key={field.id}
+        frame={{ maxWidth: "infinity", alignment: "leading" as any }}
+        padding={Device.isMac ? { horizontal: 12, vertical: 10 } : undefined}
+        background={Device.isMac
+          ? { style: glassRows ? "quaternarySystemFill" : "secondarySystemGroupedBackground", shape: { type: "rect", cornerRadius: 10 } }
+          : "rgba(0,0,0,0.001)"}
+        contentShape={{ kind: "interaction", shape: { type: "rect" } } as any}
+        onTapGesture={copy}
+        contextMenu={props.renderFieldContextMenu ? { menuItems: fieldMenu(field, copy)! } : undefined}
+        trailingSwipeActions={Device.isMac ? undefined : fieldSwipeActions(field)}
+      >
+        <FavoriteFieldContent field={field} privateKeywords={props.privateKeywords} revealed={revealedFieldIds.includes(field.id)} />
+      </HStack>
+    )
+  })
+
+  if (Device.isMac) {
+    const panelShape = { type: "rect", cornerRadius: 16 } as const
+    const panel = modifiers().frame({ maxWidth: "infinity", maxHeight: "infinity" })
+    if (glassRows) panel.glassEffect(panelShape)
+    else panel.background({ style: "systemGroupedBackground", shape: panelShape })
+
+    return (
+      <VStack
+        spacing={0}
+        modifiers={panel.clipShape(panelShape)}
+        toast={copyToast}
+      >
+        <HStack spacing={12} padding={{ horizontal: 16, vertical: 14 }} buttonStyle="borderless">
+          {toolbar.topBarLeading}
+          <Text font="headline" lineLimit={1} frame={{ maxWidth: "infinity" }}>{props.title}</Text>
+          {toolbar.topBarTrailing}
+        </HStack>
+        <ScrollView>
+          <LazyVStack spacing={8} padding={{ horizontal: 14, bottom: 14 }}>
+            {rows}
+          </LazyVStack>
+        </ScrollView>
+      </VStack>
+    )
+  }
+
   const form = (
     <Form
       navigationTransition={props.navigationTransition}
@@ -588,19 +635,7 @@ export function FavoriteFieldsDetailView(props: {
         )}
         footer={<Text>点击任意子字段可复制对应的值。</Text>}
       >
-        {props.fields.map((field) => (
-          <HStack
-            key={field.id}
-            frame={{ maxWidth: "infinity", alignment: "leading" as any }}
-            background="rgba(0,0,0,0.001)"
-            contentShape={{ kind: "interaction", shape: { type: "rect" } } as any}
-            onTapGesture={() => void copyField(field)}
-            contextMenu={props.renderFieldContextMenu ? { menuItems: fieldMenu(field, () => void copyField(field))! } : undefined}
-            trailingSwipeActions={fieldSwipeActions(field)}
-          >
-            <FavoriteFieldContent field={field} privateKeywords={props.privateKeywords} revealed={revealedFieldIds.includes(field.id)} />
-          </HStack>
-        ))}
+        {rows}
       </Section>
     </Form>
   )

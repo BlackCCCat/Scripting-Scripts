@@ -53,6 +53,7 @@ import {
 
 const INTERVAL_OPTIONS = [100, 200, 300, 400, 500];
 const MAX_ITEM_OPTIONS = [200, 500, 800];
+const MENU_SETTINGS_TITLE = Device.isMac ? "右键菜单" : "长按菜单";
 const KEYBOARD_MAX_ITEM_OPTIONS = [10, 20, 30, 40, 50];
 const CLIPBOARD_CLEAR_OPTIONS: Array<{ range: ClipboardClearRange; title: string }> = [
   { range: "recent", title: "最近内容" },
@@ -191,7 +192,7 @@ function CustomMenuActionsView(props: {
                     namespace: props.zoomNamespace,
                   } : undefined}
                   frame={{ maxWidth: "infinity", alignment: "leading" as any }}
-                  trailingSwipeActions={{
+                  trailingSwipeActions={Device.isMac ? undefined : {
                     allowsFullSwipe: false,
                     actions: [
                       <Button title="" systemImage="square.and.pencil" tint="systemOrange" action={() => props.onEdit(action)} />,
@@ -201,6 +202,12 @@ function CustomMenuActionsView(props: {
                 >
                   <Text frame={{ maxWidth: "infinity", alignment: "leading" as any }}>{action.title}</Text>
                   <Spacer />
+                  {Device.isMac ? (
+                    <HStack spacing={10} buttonStyle="borderless">
+                      <Button title="" systemImage="square.and.pencil" accessibilityLabel="编辑" action={() => props.onEdit(action)} />
+                      <Button title="" systemImage="trash" accessibilityLabel="删除" role="destructive" action={() => props.onRemove(action.id)} />
+                    </HStack>
+                  ) : null}
                   <Toggle
                     title=""
                     value={action.enabled}
@@ -283,7 +290,7 @@ function KeyboardMenuSettingsPage(props: {
   }
   return (
     <List
-      navigationTitle="长按菜单"
+      navigationTitle={MENU_SETTINGS_TITLE}
       navigationBarTitleDisplayMode="inline"
       navigationTransition={props.navigationTransition}
     >
@@ -992,7 +999,21 @@ export function SettingsView(props: {
         </Toggle>
       </Section>
 
-      <Section header={<Text>采集策略</Text>}>
+      <Section
+        header={<Text>采集策略</Text>}
+        footer={Device.isMac && settings.macBackgroundCapture ? (
+          <Text>关闭窗口后继续监听，需在 Scripting 的「工具 → 脚本集成 → 菜单栏脚本」中启用 CAIS。</Text>
+        ) : undefined}
+      >
+        {Device.isMac ? (
+          <Toggle
+            value={settings.macBackgroundCapture !== false}
+            onChanged={(macBackgroundCapture: boolean) => update({ macBackgroundCapture })}
+            toggleStyle="switch"
+          >
+            <Text>后台监听剪贴板</Text>
+          </Toggle>
+        ) : null}
         <Picker
           title="重复内容"
           pickerStyle="menu"
@@ -1032,7 +1053,7 @@ export function SettingsView(props: {
             </Text>
           ))}
         </Picker>
-        <Picker
+        {!Device.isMac ? <Picker
           title="键盘每批加载"
           pickerStyle="menu"
           value={optionIndex(
@@ -1048,7 +1069,7 @@ export function SettingsView(props: {
               {value} 条
             </Text>
           ))}
-        </Picker>
+        </Picker> : null}
       </Section>
 
       <Section header={<Text>界面显示</Text>}>
@@ -1078,21 +1099,21 @@ export function SettingsView(props: {
             </Text>
           </HStack>
         </Stepper>
-        <Toggle
+        {!Device.isMac || Number.parseInt(Device.systemVersion, 10) >= 26 ? <Toggle
           value={settings.appClipRowGlassEffect}
           onChanged={(appClipRowGlassEffect: boolean) => update({ appClipRowGlassEffect })}
           toggleStyle="switch"
         >
           <Text>条目卡片玻璃效果</Text>
-        </Toggle>
-        <Toggle
+        </Toggle> : null}
+        {!Device.isMac ? <Toggle
           value={settings.homeScreenEmbeddedNavigation}
           onChanged={(homeScreenEmbeddedNavigation: boolean) => update({ homeScreenEmbeddedNavigation })}
           toggleStyle="switch"
         >
           <Text>首页使用内嵌导航</Text>
-        </Toggle>
-        {settings.homeScreenEmbeddedNavigation ? (
+        </Toggle> : null}
+        {!Device.isMac && settings.homeScreenEmbeddedNavigation ? (
           <Toggle
             value={settings.homeScreenNavigationAnimation}
             onChanged={(homeScreenNavigationAnimation: boolean) => update({ homeScreenNavigationAnimation })}
@@ -1101,30 +1122,30 @@ export function SettingsView(props: {
             <Text>导航动画</Text>
           </Toggle>
         ) : null}
-        <Toggle
+        {!Device.isMac ? <Toggle
           value={settings.keyboardShowTitle}
           onChanged={(keyboardShowTitle: boolean) => update({ keyboardShowTitle })}
           toggleStyle="switch"
         >
           <Text>键盘显示标题</Text>
-        </Toggle>
-        <Toggle
+        </Toggle> : null}
+        {!Device.isMac ? <Toggle
           value={settings.keyboardNativeGlassEffect}
           onChanged={(keyboardNativeGlassEffect: boolean) => update({ keyboardNativeGlassEffect })}
           toggleStyle="switch"
         >
           <Text>键盘使用原生效果</Text>
-        </Toggle>
-        <Toggle
+        </Toggle> : null}
+        {!Device.isMac ? <Toggle
           value={settings.showRimeKeyboardSwitch}
           onChanged={(showRimeKeyboardSwitch: boolean) => update({ showRimeKeyboardSwitch })}
           toggleStyle="switch"
         >
           <Text>显示 Rime 键盘切换按钮</Text>
-        </Toggle>
+        </Toggle> : null}
       </Section>
 
-      <Section header={<Text>反馈</Text>}>
+      {!Device.isMac ? <Section header={<Text>反馈</Text>}>
         <Toggle
           value={settings.inputClicks}
           onChanged={(inputClicks: boolean) =>
@@ -1154,9 +1175,9 @@ export function SettingsView(props: {
         >
           <Text>开屏动画</Text>
         </Toggle>
-      </Section>
+      </Section> : null}
 
-      <Section header={<Text>长按菜单</Text>}>
+      <Section header={<Text>{MENU_SETTINGS_TITLE}</Text>}>
         <Button
           buttonStyle="plain"
           matchedTransitionSource={props.embeddedNavigation && props.zoomNamespace ? {
@@ -1171,7 +1192,7 @@ export function SettingsView(props: {
             contentShape={{ kind: "interaction", shape: { type: "rect" } } as any}
           >
             <Image systemName="text.badge.star" />
-            <Text>长按菜单</Text>
+            <Text>{MENU_SETTINGS_TITLE}</Text>
             <Spacer />
             <Text foregroundStyle="secondaryLabel">
               {settings.keyboardMenu.grouped ? "按类别分组" : "不分组"}

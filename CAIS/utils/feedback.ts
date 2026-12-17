@@ -209,7 +209,7 @@ function playLegacyHapticFallback() {
 }
 
 export function playCaisHaptic() {
-  if (coreHapticsUnavailable) return
+  if (Device.isMac || coreHapticsUnavailable) return
   const { HapticEngine } = coreHaptics()
   if (HapticEngine) {
     prepareCaisFeedback()

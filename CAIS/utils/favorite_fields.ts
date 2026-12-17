@@ -30,8 +30,28 @@ export function favoriteDelimiterForItem(
     : normalizeFavoriteDelimiter(globalDelimiter)
 }
 
+// Preserve existing literal separators. An explicit colon pair can travel
+// between Mac and iOS with the shared preferences.
+function fieldDelimiterResolver(content: string, delimiter: string) {
+  if (Device.isMac && (delimiter === ":" || delimiter === "：")) {
+    const firstLine = content.trimStart().split(/[\r\n]/, 1)[0]
+    const token = firstLine.match(/[:：]/)?.[0] ?? delimiter
+    return () => token
+  }
+  if (delimiter.length !== 3 || !/^(?:：[,，]:|:[,，]：)$/.test(delimiter)) return undefined
+  if (!Device.isMac && content.includes(delimiter)) return undefined
+  return (line: string) => {
+    const index = line.search(/[:：]/)
+    if (index < 0 || line.startsWith(delimiter, index)) return delimiter
+    // Standalone URLs and times can be continuation values, not field names.
+    if (/^\s*(?:[a-z][a-z\d+.-]*:\/\/|\d{1,2}:\d{2}\b)/i.test(line)) return delimiter
+    return line[index]
+  }
+}
+
 export function parseFavoriteFields(content: string, delimiter: string): FavoriteFieldParseResult {
   const separator = normalizeFavoriteDelimiter(delimiter)
+  const resolveToken = fieldDelimiterResolver(content, separator)
   const fields: FavoriteField[] = []
   const errors: string[] = []
   let activeField: { name: string; line: number; valueCount: number } | null = null
@@ -56,7 +76,8 @@ export function parseFavoriteFields(content: string, delimiter: string): Favorit
   String(content ?? "").replace(/\r\n?/g, "\n").split("\n").forEach((source, index) => {
     if (!source.trim()) return
     const line = index + 1
-    const separatorIndex = source.indexOf(separator)
+    const token = resolveToken?.(source) ?? separator
+    const separatorIndex = source.indexOf(token)
     if (separatorIndex >= 0) {
       finishActiveField()
       const name = source.slice(0, separatorIndex).trim()
@@ -66,7 +87,7 @@ export function parseFavoriteFields(content: string, delimiter: string): Favorit
         return
       }
       activeField = { name, line, valueCount: 0 }
-      const inlineValue = source.slice(separatorIndex + separator.length).trim()
+      const inlineValue = source.slice(separatorIndex + token.length).trim()
       if (inlineValue) appendValue(inlineValue, line)
       return
     }
@@ -151,13 +172,15 @@ export function displayFavoriteFieldValue(field: FavoriteField, rules: PrivateFi
 export function displayFavoriteFieldsContent(content: string, delimiter: string, rules: PrivateFieldRule[]): string {
   if (!rules.length) return content
   if (parseFavoriteFields(content, delimiter).errors.length) return "字段内容已隐藏"
+  const resolveToken = fieldDelimiterResolver(content, delimiter)
   let privateValue = false
   return content.replace(/\r\n?/g, "\n").split("\n").map((line) => {
     if (!line.trim()) return line
-    const separatorIndex = line.indexOf(delimiter)
+    const token = resolveToken?.(line) ?? delimiter
+    const separatorIndex = line.indexOf(token)
     if (separatorIndex >= 0) {
       privateValue = isPrivateFieldName(line.slice(0, separatorIndex).trim(), rules)
-      return privateValue ? `${line.slice(0, separatorIndex + delimiter.length)}••••••` : line
+      return privateValue ? `${line.slice(0, separatorIndex + token.length)}••••••` : line
     }
     return privateValue ? "••••••" : line
   }).join("\n")

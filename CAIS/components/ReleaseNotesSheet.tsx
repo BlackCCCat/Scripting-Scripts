@@ -1,4 +1,5 @@
 import {
+  Button,
   Device,
   Markdown,
   NavigationStack,
@@ -47,8 +48,9 @@ export function ReleaseNotesSheet(props: {
   title?: string
   theme?: MarkdownProps["theme"]
   detents?: PresentationDetent[]
+  onClose?: () => void
 }) {
-  const useGlassPresentation = Number.parseInt(Device.systemVersion, 10) >= 26
+  const useGlassPresentation = !Device.isMac && Number.parseInt(Device.systemVersion, 10) >= 26
 
   return (
     <NavigationStack presentationBackground={useGlassPresentation ? "clear" : undefined}>
@@ -57,9 +59,11 @@ export function ReleaseNotesSheet(props: {
         scrollContentBackground="hidden"
         navigationTitle={props.title ?? "更新说明"}
         navigationBarTitleDisplayMode="inline"
-        toolbarBackgroundVisibility="hidden"
-        presentationDragIndicator="visible"
-        presentationDetents={props.detents ?? ["medium", "large"]}
+        toolbar={Device.isMac ? { confirmationAction: <Button title="完成" action={() => props.onClose?.()} /> } : undefined}
+        frame={Device.isMac ? { width: 460, height: 420 } : undefined}
+        toolbarBackgroundVisibility={Device.isMac ? undefined : "hidden"}
+        presentationDragIndicator={Device.isMac ? undefined : "visible"}
+        presentationDetents={Device.isMac ? undefined : props.detents ?? ["medium", "large"]}
         presentationBackground={useGlassPresentation ? "clear" : undefined}
         padding={{ top: 24, leading: 18, bottom: 18, trailing: 18 }}
       >
@@ -127,6 +131,7 @@ export function useReleaseNotesSheet(config: ReleaseNotesSheetConfig = {}) {
         title={config.title}
         theme={config.theme}
         detents={config.detents}
+        onClose={() => setPresented(false)}
       />
     ),
   }
