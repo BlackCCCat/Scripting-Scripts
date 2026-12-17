@@ -1,50 +1,54 @@
 {
-  "color" : "#008F86",
   "contributors" : [
 
   ],
+  "permissions" : [
+    "shellExecution",
+    "fileSystem",
+    "cloudSharedData"
+  ],
+  "iconImage" : "",
+  "color" : "#008F86",
+  "localizedNames" : {
+    "es" : "",
+    "ru" : "",
+    "pt" : "",
+    "it" : "",
+    "fr" : "",
+    "en" : "",
+    "de" : "",
+    "ja" : "",
+    "zh" : ""
+  },
+  "runInApp" : true,
+  "localizedDescriptions" : {
+    "es" : "",
+    "zh" : "",
+    "it" : "",
+    "en" : "",
+    "ru" : "",
+    "pt" : "",
+    "ja" : "",
+    "de" : "",
+    "fr" : ""
+  },
+  "name" : "Awake",
+  "version" : "2.2.0",
+  "icon" : "cup.and.saucer.fill",
+  "remoteDefinitionId" : null,
+  "description" : "从菜单栏和 iPhone 管理 Mac 唤醒会话",
   "remoteResource" : {
+    "hash" : "35161a227beb4fdde4c2535887290997",
     "autoUpdateInterval" : 3600,
-    "url" : "https:\/\/github.com\/BlackCCCat\/Scripting-Scripts\/Awake",
-    "hash" : "ea95abcfec095fcedd2974e0fd10a70b"
+    "url" : "https:\/\/github.com\/BlackCCCat\/Scripting-Scripts\/Awake"
   },
   "entry" : "index.tsx",
+  "intentInputTypes" : [
+
+  ],
   "author" : {
     "email" : null,
     "homepage" : "https:\/\/github.com\/BlackCCCat\/Scripting-Scripts",
     "name" : "BlackCCCat"
-  },
-  "description" : "从菜单栏和 iPhone 管理 Mac 唤醒会话",
-  "name" : "Awake",
-  "localizedNames" : {
-    "ja" : "",
-    "pt" : "",
-    "fr" : "",
-    "it" : "",
-    "zh" : "",
-    "en" : "",
-    "es" : "",
-    "ru" : "",
-    "de" : ""
-  },
-  "remoteDefinitionId" : null,
-  "runInApp" : true,
-  "icon" : "cup.and.saucer.fill",
-  "iconImage" : "",
-  "version" : "2.2.0",
-  "intentInputTypes" : [
-
-  ],
-  "localizedDescriptions" : {
-    "ja" : "",
-    "zh" : "",
-    "es" : "",
-    "it" : "",
-    "ru" : "",
-    "pt" : "",
-    "fr" : "",
-    "de" : "",
-    "en" : ""
-  },
-  "permissions" : ["shellExecution", "fileSystem", "cloudSharedData"]
+  }
 }

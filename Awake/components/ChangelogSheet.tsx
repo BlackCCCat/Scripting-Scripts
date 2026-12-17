@@ -22,6 +22,7 @@ export default function ChangelogSheet({ children }: { children: VirtualNode }) 
             navigationContainerBackground="clear"
           >
             <ScrollView
+              ignoresSafeArea={Device.isMac ? undefined : { edges: 'bottom' }}
               scrollContentBackground="hidden"
               navigationTitle="更新日志"
               navigationBarTitleDisplayMode={Device.isMac ? undefined : 'inline'}
@@ -31,7 +32,7 @@ export default function ChangelogSheet({ children }: { children: VirtualNode }) 
               frame={Device.isMac ? { width: 440, height: 420 } : undefined}
               onAppear={markRead}
             >
-              <Markdown content={text} theme="basic" padding={20} />
+              <Markdown content={text} theme="basic" padding={Device.isMac ? 20 : { horizontal: 20, top: 20, bottom: 0 }} />
             </ScrollView>
           </NavigationStack>
         ),
