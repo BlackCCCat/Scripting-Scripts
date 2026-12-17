@@ -3,6 +3,14 @@ import type { SleepSource } from '../shared/types'
 import { iconsFor, type Icons } from '../services/icons'
 import { surface, round } from '../shared/theme'
 
+function elapsed(request: string, delta: number) {
+  return request.replace(/(\d+):(\d{2}):(\d{2})$/, (_, h, m, s) => {
+    const total = Number(h) * 3600 + Number(m) * 60 + Number(s) + delta
+    return '已持续 ' + [Math.floor(total / 3600), Math.floor(total / 60) % 60, total % 60]
+      .map(n => String(n).padStart(2, '0')).join(':')
+  })
+}
+
 export default function SleepSources({host,sources}:{host:string;sources:SleepSource[]}) {
   const dark = useColorScheme() === 'dark'
   const [icons,setIcons] = useState<Icons>({})
@@ -17,12 +25,19 @@ export default function SleepSources({host,sources}:{host:string;sources:SleepSo
     return image ? <Image key={s.pid} image={image} renderingMode="original" resizable scaleToFit
       frame={{width:size,height:size}} help={s.name} accessibilityLabel={s.name}/> : null
   }
+  const [now, tick] = useState(Date.now())
+  useEffect(() => {
+    if (!open) return
+    tick(Date.now())
+    const timer = setInterval(() => tick(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [open])
   const rows = <VStack spacing={14} padding={14}>
     {sources.map(s=><HStack key={s.pid} spacing={10}>
       {icon(s,36)}
       <VStack alignment="leading" spacing={4}>
         <Text bold>{s.name}</Text>
-        <Text font="caption" foregroundStyle="secondary">{s.requests.join('\n')}</Text>
+        <Text font="caption" monospacedDigit foregroundStyle="secondary">{s.requests.map(r => elapsed(r, Math.max(0, Math.floor((now - s.sampledAt) / 1000)))).join('\n')}</Text>
       </VStack>
       <Spacer/><Text font="caption2" foregroundStyle="secondary">{`PID ${s.pid}`}</Text>
     </HStack>)}
@@ -32,12 +47,12 @@ export default function SleepSources({host,sources}:{host:string;sources:SleepSo
     sheet={Device.isMac?undefined:{isPresented:open,onChanged:show,content:
       <NavigationStack presentationDetents={['medium']} presentationDragIndicator="visible"
         presentationBackground="clear" glassEffect={{type:'rect',cornerRadius:32}}>
-        <ScrollView navigationTitle="防休眠来源" navigationBarTitleDisplayMode="inline"
+        <ScrollView navigationTitle="其他防休眠进程" navigationBarTitleDisplayMode="inline"
           toolbar={{confirmationAction:<Button title="完成" buttonStyle="glass" action={()=>show(false)}/>}}>{rows}</ScrollView>
       </NavigationStack>}}>
     <Button buttonStyle="plain" disabled={!sources.length} action={()=>show(!open)}>
       <HStack padding={Device.isMac?12:0} spacing={8}>
-        <Text>防休眠来源</Text><Spacer/>
+        <Text>其他防休眠进程</Text><Spacer/>
         {shown.length?<HStack spacing={-4}>{shown.map(s=>icon(s,26))}</HStack>:null}
         <Text font="caption" foregroundStyle="secondary">{sources.length===0?'无':shown.length===0?`${sources.length} 个`:sources.length>shown.length?`+${sources.length-shown.length}`:''}</Text>
         {sources.length?<Image systemName={Device.isMac&&open?'chevron.up':'chevron.right'} font="caption" foregroundStyle="secondary"/>:null}

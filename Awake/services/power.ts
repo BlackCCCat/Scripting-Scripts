@@ -52,7 +52,7 @@ function parseSources(raw: string) {
     const m = line.match(/^SOURCE (\d+)\((.+?)\):\s+\[.*?\]\s+(\S+)\s+(\w+)/)
     if (!m) continue
     const pid = Number(m[1])
-    const source = found.get(pid) ?? { pid, name: m[2], requests: [] as string[] }
+    const source = found.get(pid) ?? { pid, name: m[2], sampledAt: Date.now(), requests: [] as string[] }
     const label = m[4].includes('Display') ? '保持屏幕点亮' : m[4] === 'PreventSystemSleep' ? '阻止系统休眠' : '阻止空闲休眠'
     source.requests.push(label + ' · ' + m[3])
     found.set(pid, source)

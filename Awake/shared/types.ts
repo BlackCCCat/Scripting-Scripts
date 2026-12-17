@@ -17,5 +17,6 @@ export type State = {
 export type SleepSource = {
   pid: number
   name: string
+  sampledAt: number
   requests: string[]
 }
