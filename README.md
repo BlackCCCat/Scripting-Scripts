@@ -29,6 +29,7 @@
 | [WLOC-Helper](./Archive/WLOC-Helper/)（已归档） | 旧版 WLOC 虚拟定位辅助脚本，依赖的 MitM 方式已失效，仅保留源码供参考。 | [查看归档](https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Archive/WLOC-Helper) |
 | Redact (UI重置版) | 基于Vision+Apple Intelligence+Rules自动打码照片隐私信息 | [复制链接导入](https://github.com/ScriptingApp/scripts/tree/main/Redact) |
 | [Device Toolbox](./Device-Toolbox/) | 开发者通道管本机：设备信息、电池健康、主屏布局、应用管理、配置描述文件、签名诊断、实时性能、硬件规格、通话录音提示音，修改自[设备工具箱](https://github.com/ios151/Scripting/tree/main/设备工具箱)，移除了内置的通道连接，需使用[Loopback](./Loopback/)辅助进行正常使用，**回环仍需自行解决** | [复制链接导入](https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Device-Tool) |
+| [Awake](./Awake/) | Mac休眠管理工具，可在iOS端进行控制；由于 macOS 系统限制，合盖运行需要管理员授权安装一个可选的本地辅助服务，仅用于管理系统休眠策略，不联网、不收集个人数据、不保存管理员密码，源码可查，支持卸载。不安装也可正常使用其他功能。| [复制链接导入](https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Awake)
 
 **本项目由Codex、Gemini完成**
 
