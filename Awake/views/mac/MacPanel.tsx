@@ -1,3 +1,4 @@
+import SleepSources from '../../components/SleepSources'
 import {
   ScrollView,
   Text,
@@ -90,11 +91,7 @@ export default function MacPanel({
               <DurationPicker duration={duration} run={run} compact={compact} />
             </VStack>
             <LidControl model={model} />
-            <HStack padding={10} background={surface} clipShape={round}>
-              <Image systemName="waveform.path.ecg" />
-              <Text font="caption">{`防休眠来源  ${s.sources || '无'}`}</Text>
-              <Spacer />
-            </HStack>
+            <SleepSources sources={s.sources} host={s.host} />
 
             {!compact ? (
               <Text font="caption" foregroundStyle="secondary">

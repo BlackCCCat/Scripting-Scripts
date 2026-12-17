@@ -1,3 +1,4 @@
+import SleepSources from '../../components/SleepSources'
 import {
   Navigation,
   NavigationStack,
@@ -94,7 +95,7 @@ export default function HomeView() {
         ) : null}
         <LidControl model={model} />
         {!settings && s ? (
-          <Text font="caption">{`防休眠来源：${s.sources || '无'}`}</Text>
+          <SleepSources sources={s.sources} host={s.host} />
         ) : null}
       </List>
     </NavigationStack>

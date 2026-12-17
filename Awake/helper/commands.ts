@@ -114,7 +114,7 @@ disabled=$(pmset -g | awk '$1=="SleepDisabled"{print $2;exit}')
 echo "AWSTATE $m $end $ready $owned "+"$disabled $(date +%s)"
 /usr/sbin/scutil --get ComputerName 2>/dev/null || echo Mac
 pmset -g batt
-pmset -g assertions | awk '/pid [0-9]+\\(/ && /NoIdleSleepAssertion|Prevent(UserIdle)?(System|Display)Sleep/{sub(/^.*pid [0-9]+\\(/,"");sub(/\\):.*/,"");if(!seen[$0]++) print "SOURCE " $0}'
+pmset -g assertions | awk '/pid [0-9]+[(]/ && /NoIdleSleepAssertion|Prevent(UserIdle)?(System|Display)Sleep/{sub(/^.*pid /,""); sub(/ named:.*/,"");print "SOURCE " $0}'
 `
   return "/bin/sh -c '" + body.replace(/'/g, "'\\''") + "' 2>&1"
 }
