@@ -44,7 +44,7 @@ export default function LidControl({ model }: { model: Model }) {
       clipShape={round}
     >
       <HStack>
-        <Text font="caption" foregroundStyle="secondary">
+        <Text font="caption" foregroundStyle="secondaryLabel">
           合盖组件
         </Text>
         <Spacer />

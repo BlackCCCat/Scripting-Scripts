@@ -63,8 +63,12 @@ on|off)
   req=$lid/inbox/on-$untilTime
  fi
  [ -w "$lid/inbox" ] && touch "$req" || fail '请先安装合盖组件'
- for n in 1 2 3 4 5 6; do sleep 1; [ -e "$req" ] || break; done
- sleep 0.6
+ n=0
+ while [ $n -lt 44 ]; do
+  sleep 0.15; n=$((n+1))
+  [ -e "$req" ] && continue
+  if [ "$a" = on ]; then [ -f "$lid/active" ] && break; else [ ! -f "$lid/active" ] && break; fi
+ done
  if [ -e "$req" ]; then rm -f "$req"; fail '组件未响应，请刷新核实'; fi
  ;;
 idle|screen|stop)
@@ -74,7 +78,7 @@ idle|screen|stop)
   case "$old" in ''|*[!0-9]*) fail '计时状态无效';; esac
   launchctl print "$job" | grep -q 'state = running' || fail '会话已结束，请刷新'
  fi
- if launchctl print "$job" >/dev/null 2>&1; then launchctl bootout "$job" || fail '结束失败'; sleep 1.2; fi
+ if launchctl print "$job" >/dev/null 2>&1; then launchctl bootout "$job" || fail '结束失败'; for n in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 0.1; launchctl print "$job" >/dev/null 2>&1 || break; done; fi
  if [ "$a" != stop ]; then
  mode=-i; [ "$a" = screen ] && mode=-di
  end=0; [ $seconds -gt 0 ] && end=$(($(date +%s)+seconds))
@@ -90,7 +94,7 @@ idle|screen|stop)
 XML
  echo "$a $end" > "$base/session" || fail '不能保存状态'
  launchctl bootstrap "$domain" "$base/task.plist" 2>/dev/null || { sleep 1; launchctl bootstrap "$domain" "$base/task.plist"; } || fail 'launchd 启动失败'
- sleep 0.6
+ for n in 1 2 3 4 5 6; do sleep 0.1; launchctl print "$job" 2>/dev/null | grep -q 'state = running' && break; done
  fi;;
 esac
 m=stop; end=0

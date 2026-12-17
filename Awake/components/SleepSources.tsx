@@ -37,9 +37,9 @@ export default function SleepSources({host,sources}:{host:string;sources:SleepSo
       {icon(s,36)}
       <VStack alignment="leading" spacing={4}>
         <Text bold>{s.name}</Text>
-        <Text font="caption" monospacedDigit foregroundStyle="secondary">{s.requests.map(r => elapsed(r, Math.max(0, Math.floor((now - s.sampledAt) / 1000)))).join('\n')}</Text>
+        <Text font="caption" monospacedDigit foregroundStyle="secondaryLabel">{s.requests.map(r => elapsed(r, Math.max(0, Math.floor((now - s.sampledAt) / 1000)))).join('\n')}</Text>
       </VStack>
-      <Spacer/><Text font="caption2" foregroundStyle="secondary">{`PID ${s.pid}`}</Text>
+      <Spacer/><Text font="caption2" foregroundStyle="secondaryLabel">{`PID ${s.pid}`}</Text>
     </HStack>)}
   </VStack>
   const shown=sources.filter(s=>icons[s.pid]).slice(0,5)
@@ -48,14 +48,14 @@ export default function SleepSources({host,sources}:{host:string;sources:SleepSo
       <NavigationStack presentationDetents={['medium']} presentationDragIndicator="visible"
         presentationBackground="clear" glassEffect={{type:'rect',cornerRadius:32}}>
         <ScrollView navigationTitle="其他防休眠进程" navigationBarTitleDisplayMode="inline"
-          toolbar={{confirmationAction:<Button title="完成" buttonStyle="glass" action={()=>show(false)}/>}}>{rows}</ScrollView>
+          toolbar={{confirmationAction:<Button title="完成" action={()=>show(false)}/>}}>{rows}</ScrollView>
       </NavigationStack>}}>
     <Button buttonStyle="plain" disabled={!sources.length} action={()=>show(!open)}>
       <HStack padding={Device.isMac?12:0} spacing={8}>
         <Text>其他防休眠进程</Text><Spacer/>
         {shown.length?<HStack spacing={-4}>{shown.map(s=>icon(s,26))}</HStack>:null}
-        <Text font="caption" foregroundStyle="secondary">{sources.length===0?'无':shown.length===0?`${sources.length} 个`:sources.length>shown.length?`+${sources.length-shown.length}`:''}</Text>
-        {sources.length?<Image systemName={Device.isMac&&open?'chevron.up':'chevron.right'} font="caption" foregroundStyle="secondary"/>:null}
+        <Text font="caption" foregroundStyle="secondaryLabel">{sources.length===0?'无':shown.length===0?`${sources.length} 个`:sources.length>shown.length?`+${sources.length-shown.length}`:''}</Text>
+        {sources.length?<Image systemName={Device.isMac&&open?'chevron.up':'chevron.right'} font="caption" foregroundStyle="secondaryLabel"/>:null}
       </HStack>
     </Button>
     {Device.isMac&&open?rows:null}

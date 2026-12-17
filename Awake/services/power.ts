@@ -1,9 +1,27 @@
+import {binding,cloudRequest} from './cloud'
+import {configured} from './credentials'
+import {route} from './ssh'
+let useCloud=false
+export const currentRoute=()=>useCloud && binding()?'iCloud':route()
 import type { Action, State } from '../shared/types'
 import { command } from '../helper/commands'
 import { remote } from './ssh'
 export async function execute(action: Action = 'status', minutes = 60, keep = false) {
   const cmd = command(action, minutes, keep)
-  return parse(await (Device.isMac ? local(cmd) : remote(cmd)), action)
+  if (Device.isMac) return parse(await local(cmd), action)
+  const ssh = configured(), cloud = !!binding()
+  if (!cloud && !ssh) throw Error('请在设置中配置连接')
+  if (action !== 'status') {
+    // 写入不竞速，避免网络切换造成重复执行。
+    if (cloud && (useCloud || !ssh)) return parse(await cloudRequest(action,minutes,keep),action)
+    return parse(await remote(cmd),action)
+  }
+  const probes:Promise<{data:State;viaCloud:boolean}>[]=[]
+  if(ssh)probes.push(remote(cmd,true).then(raw=>({data:parse(raw),viaCloud:false})))
+  if(cloud)probes.push(cloudRequest(action,minutes,keep).then(raw=>({data:parse(raw),viaCloud:true})))
+  const best=await Promise.any(probes).catch(e=>{throw e.errors?.[0]||e})
+  useCloud=best.viaCloud
+  return best.data
 }
 export function parse(raw: string, a: Action = 'status'): State {
   const x = raw.match(

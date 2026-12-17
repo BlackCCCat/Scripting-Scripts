@@ -1,3 +1,4 @@
+import { currentRoute } from './power'
 import { iconCommand } from '../helper/appIcons'
 import { local } from './power'
 import { remote } from './ssh'
@@ -16,7 +17,7 @@ export async function iconsFor(host: string, sources: SleepSource[], dark: boole
   const now = Date.now()
   const missing = sources.filter(s => !cache[id(s)] || now - cache[id(s)].time > 3600000)
   const updated: Cache = {}
-  for (let i = 0; i < missing.length; i += 6) {
+  for (let i = 0; i < missing.length && (Device.isMac || currentRoute() !== 'iCloud'); i += 6) {
     const group = missing.slice(i, i + 6)
     const cmd = iconCommand(group.map(s => s.pid), dark)
     try {

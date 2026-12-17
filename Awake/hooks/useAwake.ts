@@ -1,3 +1,5 @@
+import {binding} from '../services/cloud'
+import { resetRoute } from '../services/ssh'
 import { useState, useEffect } from 'scripting'
 import { publish } from '../services/pairing'
 import { configured } from '../services/credentials'
@@ -11,7 +13,7 @@ export function useAwake(changed?: () => void) {
     [busy, work] = useState(''),
     [err, error] = useState(''),
     [duration, choose] = useState(60)
-  const [settings, edit] = useState(!Device.isMac && !configured()),
+  const [settings, edit] = useState(!Device.isMac && !configured() && !binding()),
     [confirm, ask] = useState(false)
   async function run(a: Action | 'install' = 'status', keep = false, next = duration) {
     if (busy) return
@@ -40,6 +42,7 @@ export function useAwake(changed?: () => void) {
   }
   useEffect(() => {
     if (!settings) void run()
+    return () => { if (!Device.isMac) resetRoute() }
   }, [])
   useEffect(() => {
     if (!s || busy || settings || confirm) return

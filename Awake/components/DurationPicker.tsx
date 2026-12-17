@@ -22,7 +22,7 @@ export default function DurationPicker({
           <Text
             font="caption"
             bold
-            foregroundStyle={duration === n ? 'white' : 'primary'}
+            foregroundStyle={duration === n ? 'white' : 'label'}
             frame={{ minWidth: 0, maxWidth: Infinity, minHeight: compact ? 28 : 36 }}
             background={duration === n ? '#4261BC' : 'rgba(0,0,0,0)'}
             clipShape="capsule"

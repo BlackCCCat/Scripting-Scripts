@@ -1,3 +1,6 @@
+import {listenCloud} from '../../services/cloud'
+import {local} from '../../services/power'
+import {command} from '../../helper/commands'
 import { MacMenuBar, Image, Button, useState, useEffect } from 'scripting'
 import MacPanel from './MacPanel'
 import ChangelogSheet from '../../components/ChangelogSheet'
@@ -24,7 +27,8 @@ export default function MenuBarStatus() {
   useEffect(() => {
     void refresh()
     const t = setInterval(refresh, MENU_REFRESH_INTERVAL)
-    return () => clearInterval(t)
+    const stop = listenCloud((action,n,keep)=>local(command(action,n,keep)),refresh)
+    return () => {stop();clearInterval(t)}
   }, [])
   return (
     <Button

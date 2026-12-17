@@ -1,3 +1,4 @@
+import CloudControl from '../../components/CloudControl'
 import {
   NavigationStack,
   List,
@@ -107,12 +108,13 @@ export default function SettingsView({ onSaved, onClose }: Props) {
             <Text font="headline">
               {mac?.displayName || (mac ? '已配对的 Mac' : '等待 Mac 同步')}
             </Text>
-            <Text font="caption" foregroundStyle="secondary">
+            <Text font="caption" foregroundStyle="secondaryLabel">
               {`第 ${step + 1} 步，共 3 步`}
             </Text>
           </VStack>
         </Section>
 
+        {step===0?<Section><CloudControl saved={onSaved}/></Section>:null}
         {step === 0 ? (
           <Section>
             <Text>

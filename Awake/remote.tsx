@@ -114,7 +114,7 @@ export function RemoteSettings({ onSaved,onClose }: { onSaved: () => void; onClo
     <Section><VStack padding={16} spacing={12} frame={{maxWidth:Infinity}}>
       <Image systemName={['laptopcomputer','network','person.crop.circle'][step]} font="largeTitle" foregroundStyle="blue" frame={{width:72,height:72}} background="rgba(0,122,255,0.1)" clipShape="circle"/>
       <Text font="headline">{mac?.displayName||(mac?'已配对的 Mac':'等待 Mac 同步')}</Text>
-      <Text font="caption" foregroundStyle="secondary">{`第 ${step+1} 步，共 3 步`}</Text>
+      <Text font="caption" foregroundStyle="secondaryLabel">{`第 ${step+1} 步，共 3 步`}</Text>
     </VStack></Section>
     {step===0?<Section><Text>{cloud?'配对信息来自 iCloud 钥匙串':saved?'正在使用本机保存的配对信息':'在 Mac 运行 Awake，两端需开启 iCloud 钥匙串。'}</Text><Button title="重新检查配对" action={()=>setMessage(paired()?'已读取最新配对信息。':'暂未收到新的配对信息。')}/></Section>:null}
     {step===1?<Section header={<Text>Tailscale IPv4</Text>} footer={<Text>优先使用局域网。只有局域网不可达时，才使用此地址。</Text>}><TextField title="100.x.x.x" keyboardType="numbersAndPunctuation" value={form.tail} onChanged={edit('tail')}/></Section>:null}

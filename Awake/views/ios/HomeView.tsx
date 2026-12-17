@@ -1,3 +1,4 @@
+import {binding} from '../../services/cloud'
 import SleepSources from '../../components/SleepSources'
 import {
   Navigation,
@@ -17,7 +18,7 @@ import DurationPicker from '../../components/DurationPicker'
 import LidControl from '../../components/LidControl'
 import { useAwake } from '../../hooks/useAwake'
 import SettingsView from './SettingsView'
-import { route } from '../../services/ssh'
+import LinkPulse from '../../components/LinkPulse'
 import { configured } from '../../services/credentials'
 export default function HomeView() {
   const dismiss = Navigation.useDismiss()
@@ -27,7 +28,7 @@ export default function HomeView() {
   if (settings)
     return (
       <SettingsView
-        onClose={() => (configured() ? edit(false) : dismiss())}
+        onClose={() => (configured() || binding() ? edit(false) : dismiss())}
         onSaved={saved}
       />
     )
@@ -56,7 +57,7 @@ export default function HomeView() {
               <StatusCard small s={s} setup={false} />
             </VStack>
             <HStack>
-              <Text>{s ? route().split(' · ')[0] : '尚未连接'}</Text>
+              <LinkPulse busy={busy} />
               <Spacer />
               <Button
                 buttonStyle="glass"

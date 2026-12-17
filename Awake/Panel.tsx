@@ -67,24 +67,24 @@ export default function Panel({compact=false,changed}:{compact?:boolean,changed?
  </List></NavigationStack>
  return <ScrollView><VStack spacing={gap} padding={compact?13:18} frame={{maxWidth:510}}>
  <HStack spacing={14}><Text font={compact?'headline':'title2'} bold>Awake</Text><Spacer/>
- {busy?<Text font="caption" foregroundStyle="secondary">{busy==='install'?'等待系统授权…':'同步中…'}</Text>:null}
+ {busy?<Text font="caption" foregroundStyle="secondaryLabel">{busy==='install'?'等待系统授权…':'同步中…'}</Text>:null}
  {!Device.isMac?<Button disabled={!!busy} accessibilityLabel="连接设置" buttonStyle="plain" action={()=>{edit(!settings);error('')}}><Image systemName={settings?'xmark':'gearshape'} frame={{width:30,height:30}} background={surface} clipShape="circle"/></Button>:null}
  {!settings?<Button buttonStyle="plain" accessibilityLabel="刷新" disabled={!!busy} action={()=>run()}><Image systemName="arrow.clockwise" frame={{width:30,height:30}} background={surface} clipShape="circle"/></Button>:null}
  </HStack>
  <Sky pair={pairInfo} small={compact} s={settings?null:s} setup={settings}/>
  {settings?<VStack padding={16} background={surface} clipShape={round}><RemoteSettings onSaved={()=>{edit(false);set(null);void run()}}/></VStack>:null}
- {!settings&&!s?<Text font="caption" foregroundStyle="secondary">{busy?'合盖组件 · 检查中…':'合盖组件 · 状态未知，请刷新'}</Text>:null}
+ {!settings&&!s?<Text font="caption" foregroundStyle="secondaryLabel">{busy?'合盖组件 · 检查中…':'合盖组件 · 状态未知，请刷新'}</Text>:null}
  {err?<Text font="caption" foregroundStyle="orange">{err}</Text>:null}
  {!settings&&s?<VStack spacing={gap} disabled={!!busy}>
  <VStack spacing={gap} padding={16} background={surface} clipShape={round}>
  <Row title="保持唤醒" icon="cup.and.saucer.fill" value={active} onChanged={v=>run(v?'idle':'stop')}/>
  <Divider/>
  <Row title="屏幕常亮" icon="sun.max.fill" value={s.mode==='screen'} onChanged={v=>run(v?'screen':'idle',active)}/>
- <HStack><Text font="caption" foregroundStyle="secondary">{s.timer?'下次开启时长':'唤醒与合盖时长'}</Text><Spacer/><Image systemName="timer" foregroundStyle="secondary"/></HStack>
- <HStack spacing={0} padding={3} background={surface} clipShape="capsule">{[30,60,120,240,0].map(n=><Button key={n} frame={{minWidth:0,maxWidth:Infinity}} buttonStyle="plain" action={()=>{void run('duration',false,n)}}><Text font="caption" bold foregroundStyle={duration===n?'white':'primary'} frame={{minWidth:0,maxWidth:Infinity,minHeight:compact?28:36}} background={duration===n?'#4261BC':'rgba(0,0,0,0)'} clipShape="capsule">{n===30?'30m':n?`${n/60}h`:'不限'}</Text></Button>)}</HStack>
+ <HStack><Text font="caption" foregroundStyle="secondaryLabel">{s.timer?'下次开启时长':'唤醒与合盖时长'}</Text><Spacer/><Image systemName="timer" foregroundStyle="secondaryLabel"/></HStack>
+ <HStack spacing={0} padding={3} background={surface} clipShape="capsule">{[30,60,120,240,0].map(n=><Button key={n} frame={{minWidth:0,maxWidth:Infinity}} buttonStyle="plain" action={()=>{void run('duration',false,n)}}><Text font="caption" bold foregroundStyle={duration===n?'white':'label'} frame={{minWidth:0,maxWidth:Infinity,minHeight:compact?28:36}} background={duration===n?'#4261BC':'rgba(0,0,0,0)'} clipShape="capsule">{n===30?'30m':n?`${n/60}h`:'不限'}</Text></Button>)}</HStack>
  </VStack>
  <VStack alignment="leading" spacing={9} padding={16} background={surface} clipShape={round}>
- <HStack><Text font="caption" foregroundStyle="secondary">合盖组件</Text><Spacer/>{s.legacy||s.service==='missing'?<Button buttonStyle="plain" disabled={s.lid} action={()=>run('install')}><Text font="caption" bold foregroundStyle="white" padding={7} background="#4261BC" clipShape="capsule">{busy==='install'?'处理中…':s.lid?'关闭合盖后更新':s.legacy?'更新组件':'安装组件'}</Text></Button>:<HStack spacing={5} padding={6} background={s.ready?'rgba(25,176,123,0.14)':surface} clipShape="capsule"><Image systemName={s.ready?'checkmark.circle.fill':'info.circle.fill'} foregroundStyle={s.ready?'green':'orange'}/><Text font="caption" bold>{busy==='install'?'安装中…':states[s.service]||'状态未知'}</Text></HStack>}</HStack>
+ <HStack><Text font="caption" foregroundStyle="secondaryLabel">合盖组件</Text><Spacer/>{s.legacy||s.service==='missing'?<Button buttonStyle="plain" disabled={s.lid} action={()=>run('install')}><Text font="caption" bold foregroundStyle="white" padding={7} background="#4261BC" clipShape="capsule">{busy==='install'?'处理中…':s.lid?'关闭合盖后更新':s.legacy?'更新组件':'安装组件'}</Text></Button>:<HStack spacing={5} padding={6} background={s.ready?'rgba(25,176,123,0.14)':surface} clipShape="capsule"><Image systemName={s.ready?'checkmark.circle.fill':'info.circle.fill'} foregroundStyle={s.ready?'green':'orange'}/><Text font="caption" bold>{busy==='install'?'安装中…':states[s.service]||'状态未知'}</Text></HStack>}</HStack>
  <Row title="合盖运行" icon="laptopcomputer" value={s.lid} disabled={!s.lid&&(s.legacy||!s.ready||!s.ac||s.disabled!=='0')} onChanged={v=>{if(v)ask(true);else void run('off')}}/>
 
  {confirm?<HStack><Button title="取消" action={()=>ask(false)}/><Button title="确认全局禁用休眠" action={()=>run('on')}/></HStack>:null}
@@ -92,7 +92,7 @@ export default function Panel({compact=false,changed}:{compact?:boolean,changed?
  </VStack>
  <HStack padding={10} background={surface} clipShape={round}><Image systemName="waveform.path.ecg"/><Text font="caption">{`防休眠来源  ${s.sources||'无'}`}</Text><Spacer/></HStack>
  
- {!compact?<Text font="caption" foregroundStyle="secondary">电池供电且电量 ≤ 15% 时自动结束普通会话。</Text>:null}
+ {!compact?<Text font="caption" foregroundStyle="secondaryLabel">电池供电且电量 ≤ 15% 时自动结束普通会话。</Text>:null}
  </VStack>:null}
  </VStack></ScrollView>
 }
