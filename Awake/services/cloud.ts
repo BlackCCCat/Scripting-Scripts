@@ -7,6 +7,18 @@ type Binding = { id: string; target: string; owner: string; pin: string }
 export const binding = () => Storage.get<Binding>(key)
 const nonce = () => Date.now().toString(36) + Math.random().toString(36).slice(2)
 const wait = (ms:number) => new Promise<void>(resolve => setTimeout(resolve, ms))
+// CloudKit 私有记录可能省略作者 ID，或返回当前用户占位符。
+async function verifyPrivate(store: CloudSharedData, id: string, owner: string, author?: string | null) {
+  const [info, current, share] = await Promise.all([
+    CloudSharedData.storeInfo(id), store.currentUserRecordId(), store.shareInfo(),
+  ])
+  if (!info?.isOwner || share || (info.participantCount ?? 1) > 1)
+    throw Error('该库不是本人未共享的私有库。')
+  if (!current || current !== owner) throw Error('iCloud 账户已更改，请重新配对。')
+  if (author && author !== owner && author !== '__defaultOwner__')
+    throw Error('云端记录写入者与当前账户不符。')
+}
+
 export async function selectCloud() {
   const info = await CloudSharedData.presentStorePicker({
     prompt: '两端选择同一个专用私有库，请勿分享。', defaultName:'Awake',
@@ -24,8 +36,16 @@ export async function selectCloud() {
     if (!result.exitCode && result.output.startsWith('ssh-ed25519 ')) pin = result.output.trim().split(/\s+/).slice(0,2).join(' ')
     await store.put('awake.mac', {target,pin})
   } else {
-    const record = await store.get('awake.mac')
-    if (!record?.value?.target || record.lastModifiedUserRecordId!==owner) throw Error('请先在 Mac 主窗口启用此库，然后重试')
+    let record = await store.get('awake.mac')
+    for (const delay of [500, 1000, 2000]) {
+      if (record?.value?.target) break
+      await wait(delay)
+      await store.refresh()
+      record = await store.get('awake.mac')
+    }
+    if (!record) throw Error(`「${info.name}」尚未同步 Mac 配对记录，请稍后重试。`)
+    if (typeof record.value?.target !== 'string' || !record.value.target) throw Error('Mac 配对记录不完整，请在 Mac 重新启用。')
+    await verifyPrivate(store, info.id, owner, record.lastModifiedUserRecordId)
     target = record.value.target
     pin = record.value.pin || ''
     if (load() && load()?.mac.hostKey !== pin) throw Error('与 SSH 目标不一致，请核对 Mac')
@@ -43,11 +63,14 @@ export async function cloudRequest(action:Action,minutes:number,keep:boolean) {
   let stopped=false
   let timer:number|undefined
   async function send(){
+    await verifyPrivate(store, b!.id, b!.owner)
+    if (stopped || binding()?.target !== b!.target) throw Error('配对已变化')
     await store.put('awake.request',{id,at,target:b!.target,action,minutes,keep})
     while(!stopped){
       await wait(500)
       const record=await store.get('awake.reply')
-      if(record?.lastModifiedUserRecordId!==b!.owner || record.value?.id!==id)continue
+      if(!record || record.value?.id!==id)continue
+      await verifyPrivate(store,b!.id,b!.owner,record.lastModifiedUserRecordId)
       if(typeof record.value.raw!=='string')throw Error('Mac 未完成操作，请刷新核对')
       return record.value.raw as string
     }
@@ -75,11 +98,12 @@ export function listenCloud(run:(a:Action,n:number,k:boolean)=>Promise<string>, 
       if(!store||!b)return
       const record=await store.get('awake.request')
       const r=record?.value
-      if(record?.lastModifiedUserRecordId!==b.owner||!r||r.target!==b.target||typeof r.id!=='string'||!Number.isSafeInteger(r.at))return
+      if(!record||!r||r.target!==b.target||typeof r.id!=='string'||!Number.isSafeInteger(r.at))return
       if(!['status','duration','idle','screen','stop','on','off'].includes(r.action)||!DURATIONS.includes(r.minutes)||typeof r.keep!=='boolean')return
       const seen='awake.last.'+current
       if(r.at<=(Storage.get<number>(seen)||0)||Math.abs(Date.now()-r.at)>12000)return
-      if(await store.shareInfo()||stopped||binding()?.target!==current||Math.abs(Date.now()-r.at)>12000)return
+      await verifyPrivate(store,b.id,b.owner,record.lastModifiedUserRecordId)
+      if(stopped||binding()?.target!==current||Math.abs(Date.now()-r.at)>12000)return
       if(!Storage.set(seen,r.at))return
       let raw:string|null=null
       try{raw=await run(r.action,r.minutes,r.keep)}catch{ /* 不上传系统错误 */ }

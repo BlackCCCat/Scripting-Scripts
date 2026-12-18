@@ -58,7 +58,6 @@ export default function MacPanel({
             </Button>
           }
         </HStack>
-        {!compact?<CloudControl/>:null}
         <StatusCard pair={pairInfo} small={compact} s={s} setup={false} />
         {!s ? (
           <Text font="caption" foregroundStyle="secondaryLabel">
@@ -105,6 +104,7 @@ export default function MacPanel({
             ) : null}
           </VStack>
         ) : null}
+        {!compact ? <CloudControl /> : null}
       </VStack>
     </ScrollView>
   )

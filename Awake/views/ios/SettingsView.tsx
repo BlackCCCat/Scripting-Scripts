@@ -114,7 +114,7 @@ export default function SettingsView({ onSaved, onClose }: Props) {
           </VStack>
         </Section>
 
-        {step===0?<Section><CloudControl saved={onSaved}/></Section>:null}
+        {step === 0 ? <CloudControl saved={onSaved} /> : null}
         {step === 0 ? (
           <Section>
             <Text>
