@@ -412,10 +412,6 @@ export function AppsPage() {
     setPicked([]);
   }
 
-  /**
-   * 查链接 → 系统分享面板 → 真分享出去了才问要不要卸载 → 逐个卸载。
-   * 没查到链接的不分享、也不卸载；Scripting 自己永远不卸。
-   */
   /** 逐个卸载，返回结果说明。调用方负责确认和退出多选。 */
   async function uninstallMany(targets: AppEntry[]): Promise<string> {
     const session = await deviceHub.get();
@@ -536,25 +532,24 @@ export function AppsPage() {
     try {
       const links = await findStoreLinks(
         chosen.map((app) => app.bundleId),
-        { locale: Device.systemLocale },
+        { locale: Device.systemLocale, forShare: true },
       );
-      const linked = chosen.filter((app) => links.has(app.bundleId));
-      const missing = chosen.length - linked.length;
+      const entries = chosen.map(app => ({ name: app.name, link: links.get(app.bundleId) }));
       setWorking("");
-      if (linked.length === 0) {
-        setMessage(tr("选中的 App 都没在 App Store 上查到链接（TestFlight、自签的常见）。"));
-        return;
-      }
-      const items =
-        format === "links"
-          ? linked.map((app) => links.get(app.bundleId)!.url)
-          : [shareText(linked.map((app) => ({ name: app.name, link: links.get(app.bundleId)! })))];
-      if (!(await ShareSheet.present(items))) {
+      if (!(await ShareSheet.present([shareText(entries, format)]))) {
         setMessage(tr("已取消分享，没有卸载任何 App。"));
         return;
       }
+      // 缺失项只分享名称，不进入后续卸载确认。
+      const linked = chosen.filter(app => links.has(app.bundleId));
+      const missing = chosen.length - linked.length;
+      if (!linked.length) {
+        setMessage(tr("已分享 {0} 个应用的名称，均未获取到链接。", missing));
+        exitSelecting();
+        return;
+      }
       const removable = linked.filter((app) => !isScriptingItself(app));
-      const skipped = missing > 0 ? tr("没查到链接的 {0} 个没分享，也不会卸载。", missing) : "";
+      const skipped = missing > 0 ? tr("已标注 {0} 个未获取到链接的应用，这些应用不会卸载。", missing) : "";
       if (removable.length === 0) {
         setMessage(tr("✓ 已分享 {0} 个链接。{1}", linked.length, skipped));
         exitSelecting();
@@ -567,7 +562,7 @@ export function AppsPage() {
         confirmLabel: tr("卸载"),
       });
       if (!ok) {
-        setMessage(tr("✓ 已分享 {0} 个链接，没有卸载。", linked.length));
+        setMessage(tr("✓ 已分享 {0} 个链接，没有卸载。{1}", linked.length, skipped));
         exitSelecting();
         return;
       }
@@ -690,7 +685,7 @@ export function AppsPage() {
                 <Menu title={tr("分享（{0}）", picked.length)} systemImage="square.and.arrow.up" disabled={picked.length === 0}>
                   {/* 带分类的那项放前面：发去备忘录、群里时基本都要它 */}
                   <Button title={tr("清单：按分类 + 名称 + 链接")} systemImage="list.bullet.rectangle" action={() => void shareAndClean("text")} />
-                  <Button title={tr("只发链接，不带名称和分类")} systemImage="link" action={() => void shareAndClean("links")} />
+                  <Button title={tr("链接列表（缺失时显示应用名）")} systemImage="link" action={() => void shareAndClean("links")} />
                 </Menu>
                 <Spacer />
                 {/* 直接卸载，不必先分享——先分享再卸是「换机」那条路，日常清理用不着 */}
@@ -713,7 +708,7 @@ export function AppsPage() {
           header={<Text>{tr("已选 {0} 个", picked.length)}</Text>}
           footer={
             <Text foregroundStyle="tertiaryLabel">
-              {tr("勾好之后点屏幕底部的「分享链接」。按 bundle ID 查 App Store 链接（只发 bundle ID 和地区），用系统分享面板发给收藏类 App； 真分享出去了才会问要不要卸载。TestFlight、自签的 App 能查到的是 App Store 正式版的页面，查不到的不分享也不卸载。")}</Text>
+              {tr("选择应用后，轻点底部的「分享」。查询时只向 App Store 发送 Bundle ID 和地区。TestFlight 和自签应用可能对应正式版链接。未获取到链接的应用会在末尾列出名称，不参与分享后的卸载。")}</Text>
           }
         >
           {working ? (

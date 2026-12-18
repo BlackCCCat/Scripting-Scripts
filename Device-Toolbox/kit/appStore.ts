@@ -69,8 +69,9 @@ export function cleanStoreUrl(url: string): string {
 
 /** 先查本机地区，查不到再查美区。systemLocale 形如 zh_CN、en_US。 */
 export function countriesFor(locale: string): string[] {
-  const region = (locale.split(/[_-]/)[1] ?? "").toLowerCase();
-  return [...new Set([region, "us"].filter((code) => /^[a-z]{2}$/.test(code)))];
+  // zh-Hans-CN、zh_Hant_HK 等语言标识会在地区之前包含文字代码。
+  const region = locale.match(/^[a-z]{2,3}(?:[-_][a-z]{4})?[-_]([a-z]{2})(?:$|[-_@])/i)?.[1].toLowerCase();
+  return region && region !== "us" ? [region, "us"] : ["us"];
 }
 
 export function lookupUrl(bundleIds: string[], country: string): string {
@@ -86,8 +87,10 @@ export function parseLookup(json: unknown, country: string): Map<string, StoreLi
     if (!item || typeof item !== "object") continue;
     const record = item as Record<string, unknown>;
     if (typeof record.bundleId !== "string" || typeof record.trackViewUrl !== "string") continue;
+    const url = cleanStoreUrl(record.trackViewUrl).trim();
+    if (!url) continue;
     links.set(record.bundleId, {
-      url: cleanStoreUrl(record.trackViewUrl),
+      url,
       name: typeof record.trackName === "string" ? record.trackName : record.bundleId,
       genre: typeof record.primaryGenreName === "string" ? record.primaryGenreName : "",
       country,
@@ -138,20 +141,31 @@ export function clearStoreLinkCache(): void {
  */
 export async function findStoreLinks(
   bundleIds: string[],
-  options: { locale: string; fetcher?: JsonFetcher },
+  options: { locale: string; fetcher?: JsonFetcher; forShare?: boolean },
 ): Promise<Map<string, StoreLink>> {
   const fetcher = options.fetcher ?? defaultFetcher;
   const found = new Map<string, StoreLink>();
   let pending = [...new Set(bundleIds)].filter((id) => {
     const cached = links().get(id);
-    if (cached) found.set(id, cached);
-    return cached === undefined;
+    if (cached?.url?.trim()) {
+      found.set(id, cached);
+      return false;
+    }
+    return cached !== null || options.forShare === true;
   });
   for (const country of countriesFor(options.locale)) {
     if (pending.length === 0) break;
     for (let i = 0; i < pending.length; i += LOOKUP_BATCH) {
       const batch = pending.slice(i, i + LOOKUP_BATCH);
-      for (const [id, link] of parseLookup(await fetcher(lookupUrl(batch, country)), country)) {
+      let reply: unknown;
+      try {
+        reply = await fetcher(lookupUrl(batch, country));
+      } catch (error) {
+        // 批量分享仍可使用已取得的链接。未完成的查询不能作为「未上架」写入缓存。
+        if (!options.forShare) throw error;
+        return found;
+      }
+      for (const [id, link] of parseLookup(reply, country)) {
         if (batch.includes(id)) found.set(id, link);
       }
     }
@@ -162,12 +176,26 @@ export async function findStoreLinks(
   return found;
 }
 
-/** 分享成一段文字：按分类分组，每行「名称  链接」。收藏类 App 一次只收一条链接时用这个。 */
-export function shareText(entries: { name: string; link: StoreLink }[]): string {
+/** 一次只分享一段文本，避免接收端只保留第一个 URL。缺失项集中列在末尾。 */
+export function shareText(
+  entries: { name: string; link?: StoreLink }[],
+  format: "text" | "links" = "text",
+): string {
   const groups = new Map<string, string[]>();
+  const missing: string[] = [];
   for (const { name, link } of entries) {
-    const genre = genreName(link.genre) || tr("其他");
-    groups.set(genre, [...(groups.get(genre) ?? []), `${name}  ${link.url}`]);
+    if (!link?.url?.trim()) {
+      missing.push(tr("{0}：未获取到链接", name));
+      continue;
+    }
+    const group = format === "links" ? "" : genreName(link.genre) || tr("其他");
+    const lines = groups.get(group) ?? [];
+    lines.push(group ? `${name}  ${link.url}` : link.url);
+    groups.set(group, lines);
   }
-  return [...groups].map(([genre, lines]) => `【${genre}】\n${lines.join("\n")}`).join("\n\n");
+  const sections = Array.from(groups, ([group, lines]) =>
+    (group ? `【${group}】\n` : "") + lines.join("\n"),
+  );
+  if (missing.length) sections.push(missing.join("\n"));
+  return sections.join("\n\n");
 }
