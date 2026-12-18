@@ -53,10 +53,16 @@ export default function HomeView() {
       >
         {!settings ? (
           <Section>
-            <VStack spacing={0} listRowInsets={0} frame={{ maxWidth: Infinity }}>
+            <VStack spacing={0} listRowInsets={0} listRowSeparator="hidden" frame={{ maxWidth: Infinity }}>
               <StatusCard small s={s} setup={false} />
-            </VStack>
-            <HStack>
+            <HStack
+              padding={{horizontal: 18, top: 20, bottom: 12}}
+              background={{
+                colors: [s?.lid ? '#7450AD' : s?.mode === 'screen' ? '#BB5428' : active ? '#007D79' : '#675290',
+                  'rgba(135,106,200,0.38)', 'rgba(135,106,200,0.14)', 'rgba(135,106,200,0.05)', 'rgba(135,106,200,0)'],
+                startPoint: 'top', endPoint: 'bottom',
+              }}
+            >
               <LinkPulse busy={busy} />
               <Spacer />
               <Button
@@ -71,9 +77,9 @@ export default function HomeView() {
                 />
               </Button>
             </HStack>
+            </VStack>
           </Section>
         ) : null}
-        {err ? <Text foregroundStyle="orange">{err}</Text> : null}
         {!settings && s ? (
           <Section disabled={!!busy}>
             <Toggle
@@ -94,6 +100,7 @@ export default function HomeView() {
             <DurationPicker duration={duration} run={run} />
           </Section>
         ) : null}
+        {err ? <Text foregroundStyle="orange">{err}</Text> : null}
         <LidControl model={model} />
         {!settings && s ? (
           <SleepSources sources={s.sources} host={s.host} />

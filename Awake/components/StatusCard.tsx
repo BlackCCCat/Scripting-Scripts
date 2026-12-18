@@ -64,8 +64,8 @@ export default function StatusCard({
               : active
                 ? ['#08364B', '#007D79']
                 : ['#141D3C', '#424884', '#675290'],
-          startPoint: 'topLeading',
-          endPoint: 'bottomTrailing',
+          startPoint: Device.isMac ? 'topLeading' : 'top',
+          endPoint: Device.isMac ? 'bottomTrailing' : 'bottom',
         } as LinearGradient
       }
       clipShape={Device.isMac ? round : 'rect'}
