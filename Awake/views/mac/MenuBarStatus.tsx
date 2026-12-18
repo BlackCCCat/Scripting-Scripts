@@ -6,11 +6,13 @@ import MacPanel from './MacPanel'
 import ChangelogSheet from '../../components/ChangelogSheet'
 import { execute } from '../../services/power'
 import { MENU_REFRESH_INTERVAL } from '../../shared/constants'
+import type { State } from '../../shared/types'
+
 export default function MenuBarStatus() {
   const [icon, set] = useState('moon.stars')
-  async function refresh() {
-    try {
-      const s = await execute()
+  const [snapshot, remember] = useState<State | null>(null)
+  function update(s: State) {
+      remember(s)
       set(
         s.lid
           ? 'laptopcomputer'
@@ -20,7 +22,12 @@ export default function MenuBarStatus() {
               ? 'sun.max.fill'
               : 'cup.and.saucer.fill',
       )
+  }
+  async function refresh() {
+    try {
+      update(await execute())
     } catch {
+      remember(null)
       set('exclamationmark.circle')
     }
   }
@@ -34,15 +41,18 @@ export default function MenuBarStatus() {
     <Button
       accessibilityLabel="Awake 唤醒控制"
       buttonStyle="plain"
-      action={() => {
+      action={async () => {
+        // 冷启动先读一次，避免弹窗先显示空状态再整体展开。
+        const initial = snapshot ?? await execute().catch(() => null)
+        if (initial && !snapshot) update(initial)
         MacMenuBar.present(
           <ChangelogSheet>
-            <MacPanel compact changed={refresh} />
+            <MacPanel compact initial={initial} changed={update} />
           </ChangelogSheet>,
           { width: 372, height: 540 },
         )
           .catch(console.error)
-          .finally(refresh)
+
       }}
     >
       <Image systemName={icon} />
