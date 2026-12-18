@@ -1,6 +1,8 @@
-import { Button, Picker, Script, Section, Text } from "scripting";
+import { Button, Circle, HStack, Image, NavigationLink, Picker, Script, Spacer, Text, VStack, type VirtualNode } from "scripting";
 import { language, setLanguage, tx } from "../core/i18n";
 import { backendTitle, mode, setMode } from "../kit/backend";
+import { LINK_LABEL, needsAttention, type LinkKind } from "../kit/network";
+import { accent, detail, glass, Line, surface } from "./Glass";
 import { connectionLocked } from "./TunnelState";
 
 export function homeToolbar(dismiss: () => void) {
@@ -22,31 +24,43 @@ export function homeToolbar(dismiss: () => void) {
 type RefreshProps = { refresh: () => void };
 
 export function BackendPicker({ refresh }: RefreshProps) {
+  const title = tx("RSD 连接方式", "RSD Method");
+  const locked = connectionLocked();
   return (
-    <Picker
-      title={tx("RSD 连接方式", "RSD Method")}
-      value={mode()}
-      disabled={connectionLocked()}
-      onChanged={(value: string) => {
-        if (connectionLocked()) return;
-        setMode(value);
-        refresh();
-      }}
-    >
-      <Text tag="auto">{tx("自动", "Automatic")}</Text>
-      <Text tag="wasm">{backendTitle("wasm")}</Text>
-      <Text tag="python">{backendTitle("python")}</Text>
-      <Text tag="sdk">{backendTitle("sdk")}</Text>
-      <Text tag="native">{backendTitle("native")}</Text>
-    </Picker>
+    <Line icon="square.stack.3d.up" label={title}>
+      <HStack spacing={4}>
+        {locked ? <Image systemName="lock.fill" font="caption2" foregroundStyle="secondaryLabel" /> : null}
+        <Picker
+          title={title}
+          pickerStyle="menu"
+          labelsHidden
+          value={mode()}
+          disabled={locked}
+          onChanged={(value: string) => {
+            if (connectionLocked()) return;
+            setMode(value);
+            refresh();
+          }}
+        >
+          <Text tag="auto">{tx("自动", "Automatic")}</Text>
+          <Text tag="wasm">{backendTitle("wasm")}</Text>
+          <Text tag="python">{backendTitle("python")}</Text>
+          <Text tag="sdk">{backendTitle("sdk")}</Text>
+          <Text tag="native">{backendTitle("native")}</Text>
+        </Picker>
+      </HStack>
+    </Line>
   );
 }
 
-export function LanguageSection({ refresh }: RefreshProps) {
+export function LanguagePicker({ refresh }: RefreshProps) {
+  const title = tx("界面语言", "Language");
   return (
-    <Section header={<Text>{tx("语言", "Language")}</Text>}>
+    <Line icon="globe" label={title} color={detail}>
       <Picker
-        title={tx("界面语言", "Display Language")}
+        title={title}
+        pickerStyle="menu"
+        labelsHidden
         value={language()}
         onChanged={(value: string) => {
           setLanguage(value === "zh" || value === "en" ? value : "system");
@@ -57,6 +71,147 @@ export function LanguageSection({ refresh }: RefreshProps) {
         <Text tag="zh">中文</Text>
         <Text tag="en">English</Text>
       </Picker>
-    </Section>
+    </Line>
+  );
+}
+
+export type ConnectionAction = "keep" | "verify" | "disconnect";
+
+type StatusProps = {
+  connected: boolean;
+  paired: boolean;
+  disabled: boolean;
+  working: ConnectionAction | null;
+  verified: boolean;
+  engine: string;
+  link: LinkKind;
+  pairing: VirtualNode;
+  connect: (action: ConnectionAction) => void;
+};
+
+export function ConnectionHeader({ connected, paired, disabled, working, verified, engine, link, pairing, connect }: StatusProps) {
+  const pair = !connected && !paired;
+  const disconnect = working ? working === "disconnect" : connected;
+  const state =
+    working === "disconnect"
+      ? tx("正在断开", "Disconnecting")
+      : working === "verify"
+        ? tx("正在验证", "Verifying")
+        : working
+          ? tx("正在连接", "Connecting")
+          : connected
+            ? tx("已连接", "Connected")
+            : pair
+              ? tx("尚未配对", "Not Paired")
+              : verified
+                ? tx("验证通过", "Verified")
+                : tx("未连接", "Disconnected");
+  const caption =
+    connected || working
+      ? engine
+      : pair
+        ? tx("先配对这台设备", "Pair this device first")
+        : verified
+          ? tx("测试连接已断开", "Test connection closed")
+          : tx("配对记录已就绪", "Pairing ready");
+  const action = pair ? tx("本机配对", "Pair Device") : disconnect ? tx("断开连接", "Disconnect") : tx("连接并保持", "Connect");
+  // Keep the interactive surface itself fixed, including when the label changes.
+  const control = (
+    <Text
+      font="callout"
+      fontWeight="semibold"
+      lineLimit={1}
+      minScaleFactor={0.72}
+      foregroundStyle={disconnect ? "systemRed" : "white"}
+      frame={{ width: 122, height: 46 }}
+      contentShape="capsule"
+      {...(glass
+        ? {
+            glassEffect: {
+              glass: disconnect ? UIGlass.regular().interactive() : UIGlass.regular().tint("systemBlue").interactive(),
+              shape: "capsule" as const,
+            },
+          }
+        : { background: { style: disconnect ? ("regularMaterial" as const) : ("systemBlue" as const), shape: "capsule" as const } })}
+    >
+      {action}
+    </Text>
+  );
+  return (
+    <HStack spacing={10} padding={{ horizontal: 5 }} frame={{ minHeight: 116 }}>
+      <VStack spacing={7} alignment="leading" frame={{ maxWidth: "infinity", alignment: "leading" }}>
+        <HStack spacing={9}>
+          <Circle
+            frame={{ width: 11, height: 11 }}
+            accessibilityHidden
+            fill={working || pair ? "systemBlue" : connected || verified ? "systemGreen" : "secondaryLabel"}
+          />
+          <Text font="largeTitle" fontWeight="bold" lineLimit={1} minScaleFactor={0.55}>
+            {state}
+          </Text>
+        </HStack>
+        <HStack spacing={4} font="footnote" foregroundStyle={detail}>
+          <Text lineLimit={1} minScaleFactor={0.72}>
+            {caption}
+          </Text>
+          {link !== "unknown" ? (
+            <HStack spacing={4}>
+              <Text>·</Text>
+              {link === "wifi" ? <Image systemName="wifi" accessibilityHidden /> : null}
+              <Text foregroundStyle={needsAttention(link) ? "systemOrange" : detail} lineLimit={1}>
+                {LINK_LABEL[link]}
+              </Text>
+            </HStack>
+          ) : null}
+        </HStack>
+      </VStack>
+      {pair ? (
+        <NavigationLink destination={pairing} buttonStyle="plain" disabled={disabled}>
+          {control}
+        </NavigationLink>
+      ) : (
+        <Button action={() => connect(disconnect ? "disconnect" : "keep")} buttonStyle="plain" disabled={disabled}>
+          {control}
+        </Button>
+      )}
+    </HStack>
+  );
+}
+
+export function QuickLink({
+  icon,
+  label,
+  caption,
+  destination,
+  disabled,
+}: {
+  icon: string;
+  label: string;
+  caption: string;
+  destination: VirtualNode;
+  disabled: boolean;
+}) {
+  return (
+    <NavigationLink destination={destination} disabled={disabled} buttonStyle="plain" frame={{ maxWidth: "infinity" }}>
+      <VStack
+        alignment="leading"
+        spacing={4}
+        padding={{ horizontal: 15, vertical: 12 }}
+        frame={{ maxWidth: "infinity", minHeight: 105, alignment: "leading" }}
+        {...surface(!disabled)}
+      >
+        <HStack>
+          <Image systemName={icon} font="title2" foregroundStyle={disabled ? detail : icon === "speedometer" ? "systemIndigo" : accent} />
+          <Spacer />
+          <Image systemName={disabled ? "lock.fill" : "chevron.right"} font="caption" foregroundStyle={detail} />
+        </HStack>
+        <Text font="headline" foregroundStyle="label" lineLimit={1} minScaleFactor={0.8}>
+          {label}
+        </Text>
+        <Text font="caption" foregroundStyle={detail} lineLimit={1} minScaleFactor={0.75}>
+          {caption}
+        </Text>
+      </VStack>
+    </NavigationLink>
   );
 }

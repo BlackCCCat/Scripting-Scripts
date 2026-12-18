@@ -2,19 +2,9 @@
 //
 // 页面不自动连设备，也不改 VPN；安装按钮按需取会话。缺文件由安装流程自动下载。
 
-import {
-  Button,
-  HStack,
-  List,
-  ProgressView,
-  Section,
-  Spacer,
-  Text,
-  TextField,
-  VStack,
-  useEffect,
-  useState,
-} from "scripting";
+import { Button, HStack, Image, ProgressView, Spacer, Text, TextField, VStack, useEffect, useState } from "scripting";
+import { accent, Action, detail, Page, Panel, success, primaryButton, secondaryButton } from "./Glass";
+import { Row, useSession } from "./TunnelState";
 import { tx } from "../core/i18n";
 import { DEFAULT_DDI_BASE_URL, loadDdiBaseUrl, supportsCryptexImage, type DdiStage } from "../kit/ddi";
 import { developerImage, megabytes } from "../kit/developerImage";
@@ -44,6 +34,7 @@ export function DeveloperImagePage() {
     });
   }, []);
 
+  const { busy: sessionBusy } = useSession();
   const state = developerImage.state;
   const install = state.install;
   const supported = supportsCryptexImage(Device.systemVersion);
@@ -84,185 +75,163 @@ export function DeveloperImagePage() {
     setNote(tx("✓ 已恢复默认镜像源", "✓ Default source restored"));
   }
 
-  const statusColor = state.failure ? "systemRed" : state.ready ? "systemGreen" : "systemOrange";
+  const native = deviceHub.backend === "native";
+  const installDisabled = sessionBusy || install.busy || state.busy || !supported || !channel.supported || !native;
+  const status = !supported
+    ? tx("需要 iOS 26.4+", "Requires iOS 26.4+")
+    : !native
+      ? tx("挂载镜像需要切换到原生 RSD。", "Select Native RSD to mount the image.")
+      : !channel.supported
+        ? unsupportedMessage(channel.missing)
+        : install.busy
+          ? tx("安装中…", "Installing…")
+          : install.ready
+            ? install.version
+            : tx("未检查", "Not checked");
 
   return (
-    <List
-      navigationTitle={tx("开发者镜像", "Developer Image")}
-      navigationBarTitleDisplayMode="inline"
-      listStyle="insetGroup"
-    >
-      <Section
-        header={<Text>{tx("状态", "Status")}</Text>}
+    <Page title={tx("开发者镜像", "Developer Image")}>
+      <Panel
+        controls
         footer={
-          <Text foregroundStyle="tertiaryLabel">
+          <Text>
             {tx(
-              "镜像文件约 18 MB，下载后缓存到 app Documents 下的 Loopback/DDI，与 SideInstaller 隔离。下载默认不走蜂窝网络。",
-              "The image is about 18 MB and is cached in Loopback/DDI under the app Documents directory, isolated from SideInstaller. Downloads do not use cellular data by default.",
+              "安装需要 iOS 26.4 或更高版本。缺少文件时会自动下载，重启设备后需重新挂载。",
+              "Requires iOS 26.4 or later. Missing files download automatically. Mount again after restarting the device.",
             )}
           </Text>
         }
       >
-        <HStack>
-          <Text>{tx("系统版本", "System")}</Text>
+        <HStack spacing={13} padding={{ vertical: 8 }}>
+          <Image systemName="externaldrive" font="title" foregroundStyle={accent} />
+          <VStack alignment="leading" spacing={3}>
+            <Text font="headline">{state.ready ? tx("镜像已缓存", "Image Cached") : tx("开发者镜像", "Developer Image")}</Text>
+            <Text font="subheadline" foregroundStyle={detail}>
+              iOS {Device.systemVersion} · Cryptex1
+            </Text>
+          </VStack>
           <Spacer />
-          <Text foregroundStyle="secondaryLabel">{Device.systemVersion}</Text>
+          {state.ready ? <Image systemName="checkmark.circle.fill" foregroundStyle={success} /> : null}
         </HStack>
-        <HStack>
-          <Text>{tx("安装支持", "Install support")}</Text>
-          <Spacer />
-          <Text foregroundStyle={supported ? "secondaryLabel" : "systemOrange"}>
-            {supported ? tx("iOS 26.4+", "iOS 26.4+") : tx("需要 iOS 26.4+", "Requires iOS 26.4+")}
+        <HStack padding={{ vertical: 5 }}>
+          <VStack spacing={4} alignment="leading">
+            <Text font="headline">{tx("设备安装", "Installation")}</Text>
+            <Text font="caption" foregroundStyle={detail}>
+              {status}
+            </Text>
+          </VStack>
+          <Spacer minLength={4} />
+          <Button
+            title={install.busy ? tx("安装中…", "Installing…") : tx("检查并安装", "Check & Install")}
+            buttonStyle={primaryButton}
+            disabled={installDisabled}
+            action={() => void installImage()}
+          />
+        </HStack>
+        {install.busy ? (
+          <HStack>
+            <ProgressView />
+            <Text font="footnote">
+              {tx(...STAGE_LABEL[install.stage ?? "check"])}
+              {install.detail ? ` · ${install.detail}` : ""}
+            </Text>
+          </HStack>
+        ) : null}
+        {installError || install.failure ? (
+          <Text font="footnote" foregroundStyle="systemRed">
+            {installError || install.failure}
           </Text>
-        </HStack>
-        <HStack>
-          <Text>{tx("缓存文件", "Cached files")}</Text>
-          <Spacer />
-          <Text foregroundStyle={statusColor}>
-            {state.present}/{state.total}
+        ) : null}
+      </Panel>
+
+      <Panel
+        controls
+        header={<Text>{tx("本地缓存", "Local Cache")}</Text>}
+        footer={
+          <Text>
+            {tx(
+              "镜像约 18 MB，默认不走蜂窝网络。删除缓存不会卸载已挂载的镜像。",
+              "About 18 MB. Cellular downloads are off by default. Deleting the cache leaves the mounted image intact.",
+            )}
           </Text>
-        </HStack>
-        <HStack>
-          <Text>{tx("已下载", "Downloaded")}</Text>
-          <Spacer />
-          <Text foregroundStyle="secondaryLabel">{megabytes(state.bytes)}</Text>
-        </HStack>
+        }
+      >
+        <Row label={tx("缓存文件", "Cached Files")} value={`${state.present}/${state.total} · ${megabytes(state.bytes)}`} />
         {state.progress !== null ? (
-          <VStack alignment="leading" spacing={6}>
-            <ProgressView value={state.progress} total={1} />
-            <Text font="caption" foregroundStyle="secondaryLabel">
+          <VStack spacing={6}>
+            <ProgressView value={state.progress} total={1} progressViewStyle="linear" />
+            <Text font="caption">
               {tx("下载中…", "Downloading…")} {Math.round(state.progress * 100)}%
             </Text>
           </VStack>
         ) : null}
         {state.failure ? (
-          <Text font="caption" foregroundStyle="systemRed">
+          <Text font="footnote" foregroundStyle="systemRed">
             {state.failure}
           </Text>
         ) : null}
-      </Section>
-
-      <Section header={<Text>{tx("文件", "Files")}</Text>}>
-        <Button
-          title={
+        <Action
+          label={
             state.busy
               ? tx("下载中…", "Downloading…")
               : state.ready
-                ? tx("文件已就绪", "Files are ready")
-                : tx("下载镜像文件", "Download image files")
+                ? tx("文件已就绪", "Files Ready")
+                : tx("下载镜像文件", "Download Image")
           }
-          systemImage="arrow.down.circle"
+          icon="arrow.down.circle"
           disabled={state.busy || state.ready}
-          action={() => {
-            void developerImage.download();
-          }}
+          action={() => void developerImage.download()}
         />
         {state.present > 0 ? (
-          <Button
-            title={tx("删除缓存文件", "Delete cached files")}
-            systemImage="trash"
-            role="destructive"
+          <Action
+            label={tx("删除缓存文件", "Delete Cached Files")}
+            icon="trash"
+            destructive
             disabled={state.busy}
-            action={() => {
-              void removeFiles();
-            }}
+            action={() => void removeFiles()}
           />
         ) : null}
-      </Section>
+      </Panel>
 
-      <Section
+      <Panel
+        controls
         header={<Text>{tx("镜像源", "Image Source")}</Text>}
         footer={
-          <Text foregroundStyle="tertiaryLabel">
+          <Text>
             {tx(
-              `默认地址：${DEFAULT_DDI_BASE_URL}\n\n只接受 https 地址；留空或填错会恢复默认。改源不会删除已下载的文件，只清理旧下载记录。`,
-              `Default: ${DEFAULT_DDI_BASE_URL}\n\nOnly https URLs are accepted; an empty or invalid value restores the default. Changing the source keeps downloaded files and only clears old download records.`,
+              "仅支持 HTTPS。留空或地址无效时恢复默认，修改来源会保留已有缓存。",
+              "HTTPS only. Blank or invalid addresses restore the default. Changing the source keeps cached files.",
             )}
           </Text>
         }
       >
         <TextField
-          title=""
+          title={tx("镜像地址", "Source URL")}
+          labelsHidden
+          axis="vertical"
+          lineLimit={5}
+          padding={{ vertical: 9 }}
           value={baseUrl}
           prompt={DEFAULT_DDI_BASE_URL}
           keyboardType="URL"
+          font="footnote"
+          fontDesign="monospaced"
           onChanged={(value: string) => setBaseUrl(value)}
         />
-        <Button
-          title={tx("保存镜像源", "Save Source")}
-          systemImage="checkmark.circle"
-          disabled={state.busy}
-          action={saveSource}
-        />
-        <Button
-          title={tx("恢复默认", "Restore Default")}
-          systemImage="arrow.counterclockwise"
-          disabled={state.busy || baseUrl === DEFAULT_DDI_BASE_URL}
-          action={resetSource}
-        />
+        <HStack spacing={10} padding={{ vertical: 6 }}>
+          <Button buttonStyle={secondaryButton} disabled={state.busy || baseUrl === DEFAULT_DDI_BASE_URL} action={resetSource}>
+            <Text frame={{ maxWidth: "infinity" }}>{tx("恢复默认", "Restore Default")}</Text>
+          </Button>
+          <Button buttonStyle={primaryButton} disabled={state.busy} action={saveSource}>
+            <Text frame={{ maxWidth: "infinity" }}>{tx("保存镜像源", "Save Source")}</Text>
+          </Button>
+        </HStack>
         {note ? (
-          <Text font="caption" foregroundStyle="systemGreen">
+          <Text font="footnote" foregroundStyle={success}>
             {note}
           </Text>
         ) : null}
-      </Section>
-
-      <Section
-        header={<Text>{tx("安装", "Install")}</Text>}
-        footer={
-          <Text foregroundStyle="tertiaryLabel">
-            {tx(
-              "缺文件时会自动下载；安装后镜像持续到设备重启。删除缓存只删文件，不卸载。",
-              "Missing files are downloaded automatically; an installed image stays until the device restarts. Deleting the cache does not unmount it.",
-            )}
-          </Text>
-        }
-      >
-        <HStack>
-          <Text>{tx("状态", "Status")}</Text>
-          <Spacer />
-          <Text foregroundStyle={install.ready ? "systemGreen" : "secondaryLabel"}>
-            {install.busy
-              ? tx("安装中…", "Installing…")
-              : install.ready
-                ? install.version
-                : tx("未检查", "Not checked")}
-          </Text>
-        </HStack>
-        {install.busy ? (
-          <VStack alignment="leading" spacing={4}>
-            <ProgressView />
-            <Text font="caption" foregroundStyle="secondaryLabel">
-              {tx(...STAGE_LABEL[install.stage ?? "check"])}
-              {install.detail ? ` — ${install.detail}` : ""}
-            </Text>
-          </VStack>
-        ) : null}
-        {installError || install.failure ? (
-          <Text font="caption" foregroundStyle="systemRed">
-            {installError || install.failure}
-          </Text>
-        ) : null}
-        <Button
-          title={install.busy ? tx("安装中…", "Installing…") : tx("检查并安装", "Check and Install")}
-          systemImage="wrench.and.screwdriver"
-          disabled={install.busy || state.busy || !supported || !channel.supported || deviceHub.backend !== "native"}
-          action={() => {
-            void installImage();
-          }}
-        />
-        {deviceHub.backend !== "native" ? (
-          <Text foregroundStyle="secondaryLabel">{tx("挂载镜像需要切换到原生 RSD。", "Switch to native RSD to install the image.")}</Text>
-        ) : !channel.supported ? (
-          <Text font="caption" foregroundStyle="systemOrange">
-            {unsupportedMessage(channel.missing)}
-          </Text>
-        ) : !supported ? (
-          <Text font="caption" foregroundStyle="systemOrange">
-            {tx("当前系统不支持 Cryptex1 安装，需要 iOS 26.4+。", "This system does not support Cryptex1 installation; iOS 26.4+ is required.")}
-          </Text>
-        ) : null}
-      </Section>
-    </List>
+      </Panel>
+    </Page>
   );
 }

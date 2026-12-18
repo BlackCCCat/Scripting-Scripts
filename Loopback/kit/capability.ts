@@ -14,6 +14,7 @@ import type { VpnSupport } from "./apiSupport";
 export type CheckState = "ok" | "warn" | "fail" | "unknown";
 
 export interface Check {
+  id?: "developerMode";
   /** 这一条查的是什么。 */
   label: string;
   state: CheckState;
@@ -30,10 +31,10 @@ export function verdict(checks: Check[]): CheckState {
 }
 
 export const VERDICT_TEXT: Record<CheckState, string> = {
-  get ok() { return tx("都齐了，可以配对", "Everything is ready for pairing"); },
-  get warn() { return tx("能用，但有一两处要先弄一下", "Usable, but one or two things need attention"); },
-  get fail() { return tx("这台设备 / 这个版本用不了", "This device or version is not supported"); },
-  get unknown() { return tx("有查不出来的，先试试配对", "Some checks are inconclusive; try pairing"); },
+  get ok() { return tx("兼容性检查通过", "Compatibility Checks Passed"); },
+  get warn() { return tx("部分功能受限", "Limited Compatibility"); },
+  get fail() { return tx("兼容性检查未通过", "Compatibility Check Failed"); },
+  get unknown() { return tx("部分项目待确认", "Some Checks Pending"); },
 };
 
 // ── 一条一条查 ────────────────────────────────────────────────────────────
@@ -54,13 +55,13 @@ export const MIN_IOS_MAJOR = 17;
 export function checkSystem(systemVersion: string, systemName = "iOS"): Check {
   const major = majorVersion(systemVersion);
   if (major === 0) {
-    return { label: tx("系统版本", "System"), state: "unknown", detail: `读不出版本号（${systemVersion || "空"}）` };
+    return { label: tx("系统版本", "System"), state: "unknown", detail: tx("无法识别系统版本", "System version unavailable") };
   }
   if (major < MIN_IOS_MAJOR) {
     return {
       label: tx("系统版本", "System"),
       state: "fail",
-      detail: `${systemName} ${systemVersion}。开发者通道（RemotePairing / RSD）要 ${systemName} ${MIN_IOS_MAJOR} 以上，再早的系统是另一套协议，本脚本不支持。`,
+      detail: tx(`当前版本 ${systemName} ${systemVersion}，RSD 需要 ${systemName} ${MIN_IOS_MAJOR} 或更高版本。`, `RSD requires ${systemName} ${MIN_IOS_MAJOR} or later. Current version is ${systemVersion}.`),
     };
   }
   return { label: tx("系统版本", "System"), state: "ok", detail: `${systemName} ${systemVersion}` };
@@ -85,7 +86,7 @@ export function checkTunnelApi(support: VpnSupport, appVersion: string): Check {
     return {
       label: tx("隧道接口", "Tunnel API"),
       state: "warn",
-      detail: `${version} 可用，但缺 ${support.optional.join("、")}；取消打开会被跳过。`,
+      detail: tx(`${version} 缺少可选接口 ${support.optional.join("、")}，无法取消连接请求。`, `${version} lacks ${support.optional.join(", ")}. Connection requests cannot be cancelled.`),
     };
   }
   return { label: tx("隧道接口", "Tunnel API"), state: "ok", detail: tx(`${version}，RSD 接口齐全`, `${version}: RSD APIs available`) };
@@ -94,11 +95,11 @@ export function checkTunnelApi(support: VpnSupport, appVersion: string): Check {
 /** 没有 Bonjour 就只能退回端口扫描，慢而且蜂窝下基本找不到——能用，但该说一声。 */
 export function checkBonjour(present: boolean): Check {
   return present
-    ? { label: tx("Bonjour 发现", "Bonjour discovery"), state: "ok", detail: tx("能按公告找到配对服务", "Pairing service discovery is available.") }
+    ? { label: tx("Bonjour 发现", "Bonjour discovery"), state: "ok", detail: tx("支持自动发现配对服务", "Pairing service discovery is available.") }
     : {
         label: tx("Bonjour 发现", "Bonjour discovery"),
         state: "warn",
-        detail: "这个版本没有 Bonjour，只能挨个端口试，慢；蜂窝下基本找不到。更新 Scripting 会好很多。",
+        detail: tx("Bonjour 不可用。将尝试通过端口查找配对服务，建议使用 Wi-Fi。", "Bonjour is unavailable. Port discovery works best on Wi-Fi."),
       };
 }
 
@@ -109,7 +110,7 @@ export function checkBonjour(present: boolean): Check {
  */
 export function checkSharedDomain(): Check {
   if (typeof Storage === "undefined") {
-    return { label: tx("共享域", "Shared storage"), state: "fail", detail: "这个运行时没有 Storage，配置没法传给别的脚本。" };
+    return { label: tx("共享域", "Shared storage"), state: "fail", detail: tx("当前版本不支持共享存储。", "Shared storage is unavailable.") };
   }
   const probe = `${SHARED_KEYS.connection}.probe`;
   const token = `probe-${Date.now()}`;
@@ -118,11 +119,11 @@ export function checkSharedDomain(): Check {
     const back = readShared<string>(probe);
     removeShared(probe);
     return back === token
-      ? { label: tx("共享域", "Shared storage"), state: "ok", detail: tx("写得进也读得出，其他脚本能读到这里的配置", "Shared settings are readable and writable.") }
-      : { label: tx("共享域", "Shared storage"), state: "fail", detail: "写进去读不回来，配置没法传给别的脚本。" };
+      ? { label: tx("共享域", "Shared storage"), state: "ok", detail: tx("共享设置可正常读写", "Shared settings are readable and writable.") }
+      : { label: tx("共享域", "Shared storage"), state: "fail", detail: tx("共享设置写入后无法读取。", "Shared settings could not be read back.") };
   } catch {
     removeShared(probe);
-    return { label: tx("共享域", "Shared storage"), state: "fail", detail: "共享域读写报错，配置没法传给别的脚本。" };
+    return { label: tx("共享域", "Shared storage"), state: "fail", detail: tx("共享存储读写失败。", "Shared storage check failed.") };
   }
 }
 
@@ -146,8 +147,9 @@ export function checkAccess(granted: string[], permissions: readonly string[]): 
 /** 开发者模式没开的话配对那一步会直接失败，但本地问不出来，只能提醒。 */
 export function checkDeveloperMode(): Check {
   return {
+    id: "developerMode",
     label: tx("开发者模式", "Developer Mode"),
     state: "unknown",
-    detail: tx("本地查不到，要连上设备才知道。配对前先确认「设置 → 隐私与安全性 → 开发者模式」是开着的。", "Enable Developer Mode in Settings → Privacy & Security before pairing."),
+    detail: tx("需连接设备确认。配对前请在「设置 → 隐私与安全性」中开启开发者模式。", "Device connection required. Enable Developer Mode in Settings → Privacy & Security before pairing."),
   };
 }
