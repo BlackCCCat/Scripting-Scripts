@@ -38,11 +38,6 @@ export const widgetWarning = () =>
  */
 export const backupScope = () => tr("备份覆盖 Dock 和主屏各页。负一屏（今天视图）的小组件不在系统给的布局数据里，备份和恢复都不涉及它。");
 
-export function toImage(png: Uint8Array): UIImage | null {
-  const data = Data.fromUint8Array(png);
-  return data ? UIImage.fromData(data) : null;
-}
-
 /**
  * 大图按比例缩到不超过 width × height（像素）再交给界面。壁纸预览原图一千多乘两千多，
  * 直接塞给 Image 的话，每次重绘都要按原尺寸解码、缩放，整页会卡。

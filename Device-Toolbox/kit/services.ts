@@ -760,8 +760,8 @@ export async function readIcons(
         }
         onProgress?.(index, bundleIds.length);
         if (pending.size >= ICON_BATCH) flush();
-        // 换连接之前先把手上这批交出去，别让它压在超时后面
-        if (timedOut) return flush();
+        // 超时需换连接。其他服务正在排队时，也在批次边界让出名额。
+        if (timedOut || (index % ICON_BATCH === 0 && session.hasWaitingServices)) return flush();
       }
     });
   }

@@ -1,12 +1,5 @@
 import { tr } from "../core/i18n";
-// 缓存：图标落盘，其余散在 Storage 里的也在这里统一登记，好一起看、一起清。
-//
-// 为什么要缓存图标：一百多个 App 的图标是一个个取的，每次进应用管理都重取一遍，
-// 要等十几秒，而图标基本不变。存在文件里，下次直接读，只补新装的那几个。
-//
-// 清理这件事要做得干净：用户点「清除全部缓存」之后，应该连带把内存里那份也扔掉，
-// 否则界面还显示着旧数据，看着像没清掉。所以内存缓存也登记在这儿，由这里统一清。
-
+// 图标按 Bundle ID 落盘，跨页共享最近解码的图片和未完成的请求。
 import { debugMessage, describeError } from "../core/debug";
 import { clearStoreLinkCache } from "./appStore";
 import { formatBytes } from "./services";
@@ -22,11 +15,11 @@ function iconPath(bundleId: string): string {
 }
 
 /** 读缓存里已有的图标。缺的不在返回值里，由调用方去设备上取。 */
-export async function loadCachedIcons(bundleIds: string[]): Promise<Map<string, Uint8Array>> {
+async function loadCachedIcons(bundleIds: string[]): Promise<Map<string, Uint8Array>> {
   const found = new Map<string, Uint8Array>();
   const dir = iconDirectory();
   if (!(await FileManager.exists(dir))) return found;
-  for (const bundleId of bundleIds) {
+  const read = async (bundleId: string) => {
     const path = iconPath(bundleId);
     try {
       if (await FileManager.exists(path)) found.set(bundleId, await FileManager.readAsBytes(path));
@@ -34,16 +27,21 @@ export async function loadCachedIcons(bundleIds: string[]): Promise<Map<string, 
       // 单个文件坏了不影响其余，当成没缓存重取就行
       debugMessage("cache", "图标缓存读不出 {0} {1}", bundleId, describeError(error));
     }
+  };
+  for (let i = 0; i < bundleIds.length; i += 4) {
+    await Promise.all(bundleIds.slice(i, i + 4).map(read));
   }
   debugMessage("cache", "图标缓存命中 {0}/{1}", found.size, bundleIds.length);
   return found;
 }
 
-export async function saveCachedIcons(icons: Map<string, Uint8Array>): Promise<void> {
+async function saveCachedIcons(icons: Map<string, Uint8Array>): Promise<void> {
+  const generation = cacheGeneration;
   if (icons.size === 0) return;
   const dir = iconDirectory();
   await FileManager.createDirectory(dir, true);
   for (const [bundleId, png] of icons) {
+    if (cacheGeneration !== generation) return;
     try {
       await FileManager.writeAsBytes(iconPath(bundleId), png);
     } catch (error) {
@@ -55,7 +53,7 @@ export async function saveCachedIcons(icons: Map<string, Uint8Array>): Promise<v
 
 // ── 取图标的统一流程 ──────────────────────────────────────────────────────
 
-/** 缓存的读写。默认走文件；自测里换成内存里的假货。 */
+/** 默认读写文件，测试可注入内存缓存。 */
 interface IconCacheIO {
   load(bundleIds: string[]): Promise<Map<string, Uint8Array>>;
   save(icons: Map<string, Uint8Array>): Promise<void>;
@@ -63,8 +61,8 @@ interface IconCacheIO {
 
 const fileIconCache: IconCacheIO = { load: loadCachedIcons, save: saveCachedIcons };
 
-/** 去设备上取缺的图标：进度和「每取够一批」都要回报，返回取到的全部。 */
-type IconFetcher = (
+/** 分批交付缺失的图标，调用方始终可以回报进度。 */
+export type IconFetcher = (
   missing: string[],
   onProgress: (done: number, total: number) => void,
   onBatch: (batch: Map<string, Uint8Array>) => void,
@@ -79,49 +77,126 @@ interface IconLoadHooks {
   onProgress?: (done: number, total: number) => void;
 }
 
-/**
- * 图标：先摆缓存里的，再只去设备上取缺的，取一批铺一批、存一批。
- *
- * 应用管理和主屏布局共用这一个流程、同一个缓存目录——谁先载过，另一边就不用再等。
- * 取图标要不要保活、怎么拿会话是页面的事，由 `fetchMissing` 带进来。
- *
- * **每取到一批就存**，不等全取完：几百个图标要十几秒，中途锁屏、隧道断掉很常见，
- * 全取完才存的话断在九成等于白取；现在断了也留着已经取到的，下次只补剩下的。
- * `refresh` 为真时不读缓存、全部重取（应用管理右上角「重新载入」）。
- */
+/** 先读磁盘，再按批保存缺失的图标。手动刷新跳过读盘，传输中断时保留已完成的批次。 */
 export async function loadIconsWithCache(
   bundleIds: string[],
   fetchMissing: IconFetcher,
   hooks: IconLoadHooks = {},
   options: { refresh?: boolean; cache?: IconCacheIO } = {},
 ): Promise<{ cached: number; fetched: number }> {
+  const generation = cacheGeneration;
   const cache = options.cache ?? fileIconCache;
   const cached = options.refresh ? new Map<string, Uint8Array>() : await cache.load(bundleIds);
+  if (generation !== cacheGeneration) return { cached: 0, fetched: 0 };
   if (cached.size > 0) hooks.onCached?.(cached);
   const missing = bundleIds.filter((id) => !cached.has(id));
   if (missing.length === 0) return { cached: cached.size, fetched: 0 };
 
-  hooks.onProgress?.(0, missing.length);
+  const report = (done: number, total: number) => hooks.onProgress?.(done, total);
+  report(0, missing.length);
   const saves: Promise<void>[] = [];
   const delivered = new Set<string>();
   const deliver = (batch: Map<string, Uint8Array>) => {
+    if (generation !== cacheGeneration) return;
     for (const id of batch.keys()) delivered.add(id);
     saves.push(cache.save(batch).catch((error) => debugMessage("cache", "图标缓存写不进 {0}", describeError(error))));
     hooks.onFetched?.(batch);
   };
   try {
-    const fetched = await fetchMissing(
-      missing,
-      (done, total) => hooks.onProgress?.(done, total),
-      deliver,
-    );
+    const fetched = await fetchMissing(missing, report, deliver);
     // 取图标的函数没分批交出来的（不是每个实现都分批），这里补交、补存
-    const rest = new Map([...fetched].filter(([id]) => !delivered.has(id)));
+    const rest = new Map<string, Uint8Array>();
+    for (const [id, png] of fetched) if (!delivered.has(id)) rest.set(id, png);
     if (rest.size > 0) deliver(rest);
     return { cached: cached.size, fetched: fetched.size };
   } finally {
     await Promise.allSettled(saves);
   }
+}
+
+// 页面只保留自身需要的图片。跨页按最近使用顺序复用解码结果，进行中的读盘和设备请求也共享。
+type Images = Map<string, UIImage>;
+const imageLimit = 192;
+const recent: Images = new Map();
+const loading = new Map<string, Promise<Images>>();
+let cacheGeneration = 0;
+
+// 全量任务可能跨多个批次，清空缓存后不要让旧任务继续填回去。
+export function iconCacheGeneration() {
+  return cacheGeneration;
+}
+
+function remember(id: string, image: UIImage) {
+  recent.delete(id);
+  recent.set(id, image);
+  if (recent.size > imageLimit) recent.delete(recent.keys().next().value!);
+}
+
+/** 只接收一小批 ID，避免大清单同时持有所有 PNG 和 UIImage。 */
+export async function loadIconImages(
+  ids: string[], fetch: IconFetcher, show: (images: Images) => void, refresh = false,
+): Promise<void> {
+  const generation = cacheGeneration;
+  const hits: Images = new Map();
+  const missing: string[] = [];
+  const joined = new Map<string, Promise<Images>>();
+  for (const id of new Set(ids)) {
+    const pending = loading.get(id);
+    const image = recent.get(id);
+    if (pending) joined.set(id, pending);
+    else if (!refresh && image) {
+      remember(id, image);
+      hits.set(id, image);
+    } else missing.push(id);
+  }
+  if (hits.size) show(hits);
+
+  if (!missing.length && !joined.size) return;
+
+  const read = async () => {
+    const images: Images = new Map();
+    const decode = (bytes: Map<string, Uint8Array>) => {
+      if (generation !== cacheGeneration) return;
+      const batch: Images = new Map();
+      for (const [id, png] of bytes) {
+        const data = Data.fromUint8Array(png);
+        const image = data && UIImage.fromData(data);
+        if (!image) continue;
+        remember(id, image);
+        images.set(id, image);
+        batch.set(id, image);
+      }
+      if (batch.size) show(batch);
+    };
+    await loadIconsWithCache(missing, fetch, { onCached: decode, onFetched: decode }, { refresh });
+    return images;
+  };
+
+  const own = async () => {
+    if (!missing.length) return;
+    const task = read();
+    for (const id of missing) loading.set(id, task);
+    try {
+      await task;
+    } finally {
+      for (const id of missing) if (loading.get(id) === task) loading.delete(id);
+    }
+  };
+  const reuse = async () => {
+    if (!joined.size) return;
+    // 强制刷新仍等待同批请求完成，但无需收集即将被替换的图片。
+    const shared = refresh ? null : new Map<string, UIImage>();
+    await Promise.all(Array.from(joined, async ([id, task]) => {
+      const images = await task;
+      if (!shared) return;
+      const image = images.get(id);
+      if (image) shared.set(id, image);
+    }));
+    if (generation !== cacheGeneration) return;
+    if (!shared) await loadIconImages([...joined.keys()], fetch, show, true);
+    else if (shared.size) show(shared);
+  };
+  await Promise.all([own(), reuse()]);
 }
 
 // ── 登记：所有缓存都在这张表里 ────────────────────────────────────────────
@@ -165,14 +240,9 @@ export async function cacheSummary(): Promise<CacheEntry[]> {
   return entries;
 }
 
-export function totalCacheBytes(entries: CacheEntry[]): number {
-  return entries.reduce((sum, entry) => sum + (entry.bytes ?? 0), 0);
-}
-
 export function cacheSizeText(entries: CacheEntry[]): string {
-  const known = entries.filter((entry) => entry.bytes !== null);
-  if (known.length === 0) return "—";
-  return formatBytes(totalCacheBytes(entries));
+  if (!entries.some(entry => entry.bytes !== null)) return "—";
+  return formatBytes(entries.reduce((sum, entry) => sum + (entry.bytes ?? 0), 0));
 }
 
 /**
@@ -180,6 +250,9 @@ export function cacheSizeText(entries: CacheEntry[]): string {
  * 只删缓存，不碰设置和主屏备份。
  */
 export async function clearAllCaches(): Promise<void> {
+  cacheGeneration++;
+  recent.clear();
+  loading.clear();
   const dir = iconDirectory();
   if (await FileManager.exists(dir)) {
     await FileManager.remove(dir).catch((error) => debugMessage("cache", "删图标缓存失败 {0}", describeError(error)));

@@ -18,9 +18,10 @@ import { withTimeout } from "../core/stream";
 import { compareNames } from "./homeOrganize";
 import { isPlistDict, type PlistDict } from "./plist";
 import { asNumber, formatBytes } from "./services";
+import { isNativeParseFailure, PlistServiceClient, type PlistClient } from "./lockdown";
 import type { DeviceSession } from "./session";
 
-export const INSTALLATION_PROXY_SERVICE = "com.apple.mobile.installation_proxy.shim.remote";
+const INSTALLATION_PROXY_SERVICE = "com.apple.mobile.installation_proxy.shim.remote";
 
 /** 只要这几项：不写的话每个 App 会把整份 Info.plist 带回来，两百个 App 能有好几 MB。 */
 const BASIC_ATTRIBUTES = [
@@ -77,7 +78,7 @@ function text(value: unknown): string {
  * - 企业 / Ad Hoc 用分发证书：证书名带 Distribution，或者带描述文件但没有 get-task-allow
  * 都对不上的归到「其他」，详情页能看到原始证书名。
  */
-export function classifyApp(raw: PlistDict): AppSource {
+function classifyApp(raw: PlistDict): AppSource {
   const entitlements = isPlistDict(raw.Entitlements) ? raw.Entitlements : {};
   const signer = text(raw.SignerIdentity);
   if (entitlements["beta-reports-active"] === true) return "testFlight";
@@ -149,30 +150,24 @@ export function sinceText(at: number | undefined, now = Date.now()): string {
   return months < 12 ? tr("{0} 个月前", months) : tr("{0} 年前", Math.floor(days / 365));
 }
 
-/** LookupResult → 列表，默认按占用空间从大到小。 */
-export function parseApps(result: unknown): AppEntry[] {
-  if (!isPlistDict(result)) return [];
-  const apps: AppEntry[] = [];
-  for (const [key, value] of Object.entries(result)) {
-    if (!isPlistDict(value)) continue;
-    const entitlements = isPlistDict(value.Entitlements) ? value.Entitlements : {};
-    const bundleId = text(value.CFBundleIdentifier) || key;
-    const appIdentifier = text(entitlements["application-identifier"]);
-    const dot = appIdentifier.indexOf(".");
-    apps.push({
-      bundleId,
-      name: text(value.CFBundleDisplayName) || text(value.CFBundleName) || bundleId,
-      version: text(value.CFBundleShortVersionString),
-      build: text(value.CFBundleVersion),
-      appSize: asNumber(value.StaticDiskUsage),
-      dataSize: asNumber(value.DynamicDiskUsage),
-      source: classifyApp(value),
-      signer: text(value.SignerIdentity),
-      appIdentifier,
-      teamId: text(entitlements["com.apple.developer.team-identifier"]) || (dot > 0 ? appIdentifier.slice(0, dot) : ""),
-    });
-  }
-  return sortApps(apps, "size");
+// 每批只保留列表和签名检查需要的字段，及时释放体积较大的 Entitlements。
+function parseApp(key: string, value: PlistDict): AppEntry {
+  const entitlements = isPlistDict(value.Entitlements) ? value.Entitlements : {};
+  const bundleId = text(value.CFBundleIdentifier) || key;
+  const appIdentifier = text(entitlements["application-identifier"]);
+  const dot = appIdentifier.indexOf(".");
+  return {
+    bundleId,
+    name: text(value.CFBundleDisplayName) || text(value.CFBundleName) || bundleId,
+    version: text(value.CFBundleShortVersionString),
+    build: text(value.CFBundleVersion),
+    appSize: asNumber(value.StaticDiskUsage),
+    dataSize: asNumber(value.DynamicDiskUsage),
+    source: classifyApp(value),
+    signer: text(value.SignerIdentity),
+    appIdentifier,
+    teamId: text(entitlements["com.apple.developer.team-identifier"]) || (dot > 0 ? appIdentifier.slice(0, dot) : ""),
+  };
 }
 
 /** 卸载 Scripting 自己等于把正在跑的脚本连根拔掉，界面上不给这个按钮。 */
@@ -189,15 +184,7 @@ export function appListText(apps: AppEntry[]): string {
     .join("\n");
 }
 
-/**
- * 列表分批取：每批 Lookup 带几个 App 的基本信息。
- *
- * 原生 plist 层单条回包最多 16384 个节点（DeviceServices 文档）。带 Entitlements 的一个 App 占二三十个，
- * 一次 Lookup 取一千多个 App 会超限，报 `ERR_DEVICE_PROTOCOL: Invalid or truncated device service response`
- * （2026-10-31 一位 1240 个 App 的 27.0.1 用户反馈；旧版自己拼帧没有这个上限，所以没事）。
- * 分批以后每条回包只有一千来个节点，App 再多也撞不上。一批取 50 个：一批里有个别 Entitlements 特别长的 App 也有
- * 余量（要平均每个 App 三百多个节点才会超），而这一步一旦在中途失败，原生退路就用不上了（已发过不止一条请求）。
- */
+// 先取 ID，再限制带 Entitlements 的 Lookup 回包规模。原生单条 plist 最多 16384 个节点。
 const LIST_CHUNK = 50;
 
 /**
@@ -210,35 +197,57 @@ export async function readApps(session: DeviceSession, report: (status: string) 
 }
 
 export async function readAppInventory(session: DeviceSession, report: (status: string) => void) {
-  const result = await session.withService(INSTALLATION_PROXY_SERVICE, async (client) => {
-    report(tr("读取应用列表…"));
-    const started = Date.now();
-    const idReply = await client.request(
-      { Command: "Lookup", ClientOptions: { ApplicationType: "User", ReturnAttributes: ["CFBundleIdentifier"] } },
-      30000,
-    );
-    if (!isPlistDict(idReply.LookupResult)) throw new Error(tr("设备没有返回应用列表"));
-    const ids = Object.keys(idReply.LookupResult);
-    debugMessage("apps", "Lookup（只要 ID）回包 {0} ms，{1} 个", Date.now() - started, ids.length);
-
-    const merged: PlistDict = {};
-    for (let offset = 0; offset < ids.length; offset += LIST_CHUNK) {
+  report(tr("读取应用列表…"));
+  const started = Date.now();
+  const merged = new Map<string, AppEntry>();
+  let ids: string[] | undefined;
+  let offset = 0;
+  const lookup = async (client: PlistClient) => {
+    if (!ids) {
+      const reply = await client.request(
+        { Command: "Lookup", ClientOptions: { ApplicationType: "User", ReturnAttributes: ["CFBundleIdentifier"] } },
+        30000,
+      );
+      if (!isPlistDict(reply.LookupResult)) throw new Error(tr("设备没有返回应用列表"));
+      ids = Object.keys(reply.LookupResult);
+      debugMessage("apps", "Lookup（只要 ID）回包 {0} ms，{1} 个", Date.now() - started, ids.length);
+    }
+    while (offset < ids.length) {
+      const batch = ids.slice(offset, offset + LIST_CHUNK);
       const reply = await client.request(
         {
           Command: "Lookup",
-          ClientOptions: { ApplicationType: "User", BundleIDs: ids.slice(offset, offset + LIST_CHUNK), ReturnAttributes: BASIC_ATTRIBUTES },
+          ClientOptions: { ApplicationType: "User", BundleIDs: batch, ReturnAttributes: BASIC_ATTRIBUTES },
         },
         30000,
       );
-      if (isPlistDict(reply.LookupResult)) Object.assign(merged, reply.LookupResult);
-      if (ids.length > LIST_CHUNK) report(tr("读取应用信息 {0}/{1}…", Math.min(offset + LIST_CHUNK, ids.length), ids.length));
+      if (isPlistDict(reply.LookupResult)) {
+        for (const [id, value] of Object.entries(reply.LookupResult)) {
+          if (isPlistDict(value)) merged.set(id, parseApp(id, value));
+        }
+      }
+      offset += batch.length;
+      if (ids.length > LIST_CHUNK) report(tr("读取应用信息 {0}/{1}…", offset, ids.length));
     }
-    debugMessage("apps", "Lookup 分 {0} 批取完，共 {1} ms", Math.ceil(ids.length / LIST_CHUNK), Date.now() - started);
-    return { merged, complete: ids.every(id => isPlistDict(merged[id])) };
-  });
-  const apps = parseApps(result.merged);
+    return ids.every(id => merged.has(id));
+  };
+
+  // 首条失败由会话处理。只有后续只读查询遇到原生解析限制才从当前批次续读。
+  let resume = false;
+  let complete: boolean;
+  try {
+    complete = await session.withService(INSTALLATION_PROXY_SERVICE, client => {
+      resume = client instanceof PlistServiceClient;
+      return lookup(client);
+    });
+  } catch (error) {
+    if (!resume || !ids || !isNativeParseFailure(error)) throw error;
+    complete = await session.withRawPlistService(INSTALLATION_PROXY_SERVICE, lookup);
+  }
+  debugMessage("apps", "Lookup 分 {0} 批取完，共 {1} ms", Math.ceil(offset / LIST_CHUNK), Date.now() - started);
+  const apps = sortApps([...merged.values()], "size");
   debugMessage("apps", "解析出 {0} 个 App", apps.length);
-  return { apps, complete: result.complete };
+  return { apps, complete };
 }
 
 /**
@@ -301,7 +310,7 @@ export interface AppSizes {
 }
 
 /** LookupResult → bundle ID → 大小。 */
-export function parseSizes(result: unknown): Map<string, AppSizes> {
+function parseSizes(result: unknown): Map<string, AppSizes> {
   const sizes = new Map<string, AppSizes>();
   if (!isPlistDict(result)) return sizes;
   for (const [key, item] of Object.entries(result)) {
@@ -339,19 +348,25 @@ export async function readAppSizes(
   const started = Date.now();
   let next = 0;
   let done = 0;
-  const worker = () =>
-    session.withService(INSTALLATION_PROXY_SERVICE, async (client) => {
-      while (next < chunks.length) {
-        const chunk = chunks[next++];
-        const reply = await client.request(
-          { Command: "Lookup", ClientOptions: { ApplicationType: "User", BundleIDs: chunk, ReturnAttributes: SIZE_ATTRIBUTES } },
-          SIZE_CHUNK_TIMEOUT_MS,
-        );
-        done += chunk.length;
-        debugMessage("apps", "占用空间 {0}/{1}，已用 {2} ms", done, bundleIds.length, Date.now() - started);
-        onBatch(parseSizes(reply.LookupResult), done, bundleIds.length);
-      }
-    });
+  // 有其他页面等连接时，在一批结束后归还名额。首条请求切换到裸帧也沿用已领取的批次。
+  const worker = async () => {
+    while (next < chunks.length) {
+      let chunk = chunks[next++];
+      await session.withService(INSTALLATION_PROXY_SERVICE, async (client) => {
+        while (true) {
+          const reply = await client.request(
+            { Command: "Lookup", ClientOptions: { ApplicationType: "User", BundleIDs: chunk, ReturnAttributes: SIZE_ATTRIBUTES } },
+            SIZE_CHUNK_TIMEOUT_MS,
+          );
+          done += chunk.length;
+          debugMessage("apps", "占用空间 {0}/{1}，已用 {2} ms", done, bundleIds.length, Date.now() - started);
+          onBatch(parseSizes(reply.LookupResult), done, bundleIds.length);
+          if (next >= chunks.length || session.hasWaitingServices) return;
+          chunk = chunks[next++];
+        }
+      });
+    }
+  };
   const workers = Math.min(SIZE_WORKERS, chunks.length);
   const results = await Promise.allSettled(Array.from({ length: workers }, worker));
   debugMessage("apps", "占用空间取完：{0} 路并发，{1} 个，{2} ms", workers, bundleIds.length, Date.now() - started);

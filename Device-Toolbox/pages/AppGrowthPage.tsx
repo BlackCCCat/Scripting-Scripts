@@ -2,7 +2,8 @@ import { Button, Chart, HStack, LineChart, List, NavigationLink, Picker, Section
 import { displayLocale, tr } from "../core/i18n"
 import { baseline, changes, usage, type Metric, type Period, type Snapshot } from "../kit/appGrowth"
 import { formatBytes } from "../kit/services"
-import { AppIcon } from "./AppIcon"
+import { AppRowIcon, type IconQueue } from "./AppRowIcon"
+import { useAppRows } from "./useAppRows"
 import { pageSurface, toolbarIcon } from "./appearance"
 
 function timestamp(at: number) {
@@ -40,7 +41,7 @@ function AppSamples({ history, id, name, metric }: { history: Snapshot[]; id: st
   )
 }
 
-type Props = { history: Snapshot[]; icons: Map<string, UIImage>; status: string; onClear: () => void }
+type Props = { history: Snapshot[]; icons: IconQueue; status: string; onClear: () => void }
 
 export function AppGrowthPage({ history, icons, status, onClear }: Props) {
   const [period, setPeriod] = useState<Period>(0)
@@ -51,17 +52,17 @@ export function AppGrowthPage({ history, icons, status, onClear }: Props) {
   const diff = useMemo(() => before && changes(latest, before, metric), [latest, before, metric])
   const keyword = query.trim().toLowerCase()
   const matches = (id: string, name: string) => !keyword || (name + " " + id).toLowerCase().includes(keyword)
-  const ranked = diff?.ranked.filter(r => matches(r.id, r.name)) ?? []
-  const added = diff?.added.filter(([id, name]) => matches(id, name)) ?? []
-  const removed = diff?.removed.filter(([id, name]) => matches(id, name)) ?? []
+  const ranked = useAppRows(diff?.ranked.filter(r => matches(r.id, r.name)) ?? [], keyword)
+  const added = useAppRows(diff?.added.filter(([id, name]) => matches(id, name)) ?? [], keyword)
+  const removed = useAppRows(diff?.removed.filter(([id, name]) => matches(id, name)) ?? [], keyword)
   async function clear() {
     if (await Dialog.confirm({ title: tr("清除存储快照？"), message: tr("只移除历史统计，不会删除应用或文稿。"), confirmLabel: tr("清除") })) onClear()
   }
-  function item(id: string, name: string, caption: string, delta?: number) {
+  function item(onAppear: (() => void) | undefined, id: string, name: string, caption: string, delta?: number) {
     return (
-      <NavigationLink key={id} destination={<AppSamples history={history} id={id} name={name} metric={metric} />}>
+      <NavigationLink key={id} onAppear={onAppear} destination={<AppSamples history={history} id={id} name={name} metric={metric} />}>
         <HStack spacing={10}>
-          <AppIcon icon={icons.get(id)} />
+          <AppRowIcon icons={icons} id={id} size={30} />
           <VStack alignment="leading" spacing={3}>
             <Text lineLimit={1}>{name}</Text>
             <Text font="caption" foregroundStyle="secondaryLabel" lineLimit={1} minScaleFactor={0.7}>{caption}</Text>
@@ -95,14 +96,14 @@ export function AppGrowthPage({ history, icons, status, onClear }: Props) {
       {!diff ? <Section><Text foregroundStyle="secondaryLabel">{latest
         ? tr("还需要同一时段的另一份快照。稍后回到应用管理下拉刷新即可比较。")
         : tr("等待首次完整统计。在应用管理下拉刷新可以重新采集。")}</Text></Section> : (
-        <Section header={<Text>{tr("按增长量排序 · {0}", ranked.length)}</Text>}
+        <Section header={<Text>{tr("按增长量排序 · {0}", ranked.total)}</Text>}
           footer={diff.missing ? <Text>{tr("{0} 个应用缺少可比大小，已跳过。", diff.missing)}</Text> : undefined}>
-          {ranked.length ? ranked.map(r => item(r.id, r.name, formatBytes(r.from) + " → " + formatBytes(r.to), r.delta))
+          {ranked.rows.length ? ranked.rows.map((r, i) => item(ranked.onAppear(i), r.id, r.name, formatBytes(r.from) + " → " + formatBytes(r.to), r.delta))
             : <Text foregroundStyle="secondaryLabel">{tr("没有可比较的应用")}</Text>}
         </Section>
       )}
-      {added.length ? <Section header={<Text>{tr("新增应用")}</Text>}>{added.map(r => item(r[0], r[1], total(usage(r, metric))))}</Section> : null}
-      {removed.length ? <Section header={<Text>{tr("不再列出的应用")}</Text>}>{removed.map(r => item(r[0], r[1], total(usage(r, metric))))}</Section> : null}
+      {added.rows.length ? <Section header={<Text>{tr("新增应用")}</Text>}>{added.rows.map((r, i) => item(added.onAppear(i), r[0], r[1], total(usage(r, metric))))}</Section> : null}
+      {removed.rows.length ? <Section header={<Text>{tr("不再列出的应用")}</Text>}>{removed.rows.map((r, i) => item(removed.onAppear(i), r[0], r[1], total(usage(r, metric))))}</Section> : null}
     </List>
   )
 }

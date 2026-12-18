@@ -21,17 +21,26 @@ export interface HouseArrestQuickApp {
   signerIdentity: string
 }
 
-export async function readHouseArrestQuickApps(session: DeviceSession): Promise<HouseArrestQuickApp[]> {
+export type AppLookupScope = "User" | "System" | "Any"
+
+// SDK 自行解码 plist。让 installation_proxy 用 Browse 分帧返回，避免整份清单同时解码。
+export async function browseApps(session: DeviceSession, applicationType: AppLookupScope, returnAttributes: string[]) {
   const installer = await api.InstallationProxy.open(session, { label: "device-toolbox" })
   try {
-    const result = await installer.lookup({
-      applicationType: "User",
-      returnAttributes: CONTAINER_APP_ATTRIBUTES,
-    })
-    return prioritizeHouseArrestApps(result)
+    const rows = await installer.browse({ applicationType, returnAttributes })
+    const result: Record<string, PlistDict> = {}
+    for (const row of rows) {
+      const id = asString(row.CFBundleIdentifier)
+      if (id) result[id] = row
+    }
+    return result
   } finally {
     await installer.close()
   }
+}
+
+export async function readHouseArrestQuickApps(session: DeviceSession): Promise<HouseArrestQuickApp[]> {
+  return prioritizeHouseArrestApps(await browseApps(session, "User", CONTAINER_APP_ATTRIBUTES))
 }
 
 export function prioritizeHouseArrestApps(result: PlistDict): HouseArrestQuickApp[] {

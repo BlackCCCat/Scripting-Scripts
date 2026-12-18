@@ -1,3 +1,5 @@
+import type { AppLookupScope } from "../remote/apps"
+import { useAppRows } from "../../pages/useAppRows"
 import { AppRowIcon, useAppIcons } from "./AppRowIcon"
 import { isScriptingItself } from "../../kit/apps"
 import { tr } from "../../core/i18n";
@@ -23,7 +25,6 @@ import {
   lookupApps,
   uninstallAppById,
   type AppInstallStage,
-  type AppLookupScope,
   type DetailedAppEntry,
 } from "../remote/installer"
 import { TaskStatusSection } from "./TaskStatus"
@@ -88,6 +89,8 @@ export function AppListView({ session, onOpenContainer }: AppListViewProps) {
         app.signerIdentity.toLowerCase().includes(q),
     )
   }, [apps, query])
+
+  const list = useAppRows(filteredApps, `${scope}:${query}`)
 
   const handleInstallIpa = async () => {
     if (isMutating) return
@@ -279,8 +282,8 @@ export function AppListView({ session, onOpenContainer }: AppListViewProps) {
       {filteredApps.length > 0 ? (
         <BentoCard contentPadding={14} spacing={0}>
           <LazyVStack spacing={0}>
-            {filteredApps.map((app, idx) => (
-              <VStack key={app.bundleId} spacing={0} frame={{ maxWidth: "infinity" }}>
+            {list.rows.map((app, idx) => (
+              <VStack key={app.bundleId} onAppear={list.onAppear(idx)} spacing={0} frame={{ maxWidth: "infinity" }}>
                 <Button
                   action={() => {
                     hapticTap()

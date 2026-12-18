@@ -2,12 +2,11 @@ import { tr } from "../../core/i18n";
 import { api } from "../runtime"
 import { indexProcessApps } from "../../kit/processes"
 import { sessionOwner } from "../session"
-import type { PlistDict, DeviceSession, InstallProgress } from "rsd-sdk"
+import type { DeviceSession, InstallProgress } from "rsd-sdk"
 import { ensureAfcDir } from "./afc"
 import { createLocalFileSource, preparePickedTestFile, removeTempTestFile } from "./benchmark"
-import { asDict, asString } from "./service"
-
-export type AppLookupScope = "User" | "System" | "Any"
+import { asString } from "./service"
+import { browseApps, type AppLookupScope } from "./apps"
 
 export interface DetailedAppEntry {
   bundleId: string
@@ -51,27 +50,6 @@ function safeRemotePackageName(name: string): string {
   return cleaned || `app_${Date.now()}.ipa`
 }
 
-export function parseExtendedApps(result: PlistDict): DetailedAppEntry[] {
-  const apps: DetailedAppEntry[] = []
-  for (const [bundleId, raw] of Object.entries(result)) {
-    const dict = asDict(raw)
-    if (!dict) continue
-    const name =
-      asString(dict.CFBundleDisplayName) ??
-      asString(dict.CFBundleName) ??
-      bundleId
-    apps.push({
-      bundleId,
-      name,
-      version: asString(dict.CFBundleShortVersionString) ?? "-",
-      build: asString(dict.CFBundleVersion) ?? "",
-      applicationType: asString(dict.ApplicationType) ?? "User",
-      signerIdentity: asString(dict.SignerIdentity) ?? "-",
-    })
-  }
-  return apps.sort((a, b) => a.name.localeCompare(b.name))
-}
-
 async function lookup(session: DeviceSession, applicationType: AppLookupScope, returnAttributes: string[], bundleIds?: string[]) {
   const installer = await api.InstallationProxy.open(session, { label: "device-toolbox" })
   try {
@@ -99,7 +77,23 @@ export async function lookupApps(
   session: DeviceSession,
   scope: AppLookupScope = "User",
 ): Promise<DetailedAppEntry[]> {
-  return parseExtendedApps(await lookup(session, scope, EXTENDED_ATTRIBUTES))
+  const result = await browseApps(session, scope, EXTENDED_ATTRIBUTES)
+  const apps: DetailedAppEntry[] = []
+  for (const [bundleId, dict] of Object.entries(result)) {
+    const name =
+      asString(dict.CFBundleDisplayName) ??
+      asString(dict.CFBundleName) ??
+      bundleId
+    apps.push({
+      bundleId,
+      name,
+      version: asString(dict.CFBundleShortVersionString) ?? "-",
+      build: asString(dict.CFBundleVersion) ?? "",
+      applicationType: asString(dict.ApplicationType) ?? "User",
+      signerIdentity: asString(dict.SignerIdentity) ?? "-",
+    })
+  }
+  return apps.sort((a, b) => a.name.localeCompare(b.name))
 }
 
 // Both performance pages share the same Loopback owner but have distinct SDK

@@ -1,6 +1,8 @@
 import { AppGrowthPage } from "./AppGrowthPage";
 import { clearHistory, loadHistory, recordSizes } from "../kit/appGrowth";
-import { AppIcon, toImages } from "./AppIcon";
+import { AppRowIcon, useIconQueue, type IconQueue } from "./AppRowIcon";
+import { fetchDeviceIcons, loadAllIcons } from "./deviceIcons";
+import { useAppRows } from "./useAppRows";
 import { pageSurface, toolbarIcon } from "./appearance";
 import { tr } from "../core/i18n";
 // 应用管理：自己装的 App，按占用空间或名称排，可搜索、按来源筛选、复制清单；详情页可卸载。
@@ -18,6 +20,8 @@ import {
   Spacer,
   Text,
   VStack,
+  useMemo,
+  useEffect,
   useRef,
   useState,
   type Color,
@@ -51,7 +55,6 @@ import {
   type AppSource,
 } from "../kit/apps";
 import { findStoreLinks, genreName, shareText, type StoreLink } from "../kit/appStore";
-import { loadIconsWithCache } from "../kit/cache";
 import { deviceHub } from "../kit/hub";
 import {
   findRowAction,
@@ -59,7 +62,7 @@ import {
   rowActionText,
   type RowActionId,
 } from "../kit/rowActions";
-import { flattenSorted, formatBytes, formatValue, readHomeLayout, readIcons } from "../kit/services";
+import { flattenSorted, formatBytes, formatValue, readHomeLayout } from "../kit/services";
 import { withKeepAlive } from "../utils/keepalive";
 import { RawListPage } from "./RawListPage";
 import { RowActionsPage } from "./RowActionsPage";
@@ -79,10 +82,10 @@ function sizeText(app: AppEntry): string {
   return app.appSize === null && app.dataSize === null ? "—" : formatBytes(totalSize(app));
 }
 
-function AppRow({ app, icon, since }: { app: AppEntry; icon: UIImage | undefined; since?: string }) {
+function AppRow({ app, icons, since }: { app: AppEntry; icons: IconQueue; since?: string }) {
   return (
     <HStack spacing={10}>
-      <AppIcon icon={icon} />
+      <AppRowIcon icons={icons} id={app.bundleId} size={30} />
       <VStack alignment="leading" spacing={2}>
         {/* 显式给 label 色：多选时整行是 Button，不写的话名字会被染成按钮的蓝色 */}
         <Text foregroundStyle="label" lineLimit={1}>{app.name}</Text>
@@ -103,7 +106,7 @@ function AppRow({ app, icon, since }: { app: AppEntry; icon: UIImage | undefined
   );
 }
 
-function AppDetailPage({ app, icon, onUninstalled }: { app: AppEntry; icon: UIImage | undefined; onUninstalled: (bundleId: string) => void }) {
+function AppDetailPage({ app, icons, onUninstalled }: { app: AppEntry; icons: IconQueue; onUninstalled: (bundleId: string) => void }) {
   const dismiss = Navigation.useDismiss();
   const [working, setWorking] = useState("");
   const [message, setMessage] = useState("");
@@ -170,7 +173,7 @@ function AppDetailPage({ app, icon, onUninstalled }: { app: AppEntry; icon: UIIm
     <List {...pageSurface()} navigationTitle={app.name} navigationBarTitleDisplayMode="inline" listStyle="insetGroup">
       <Section header={<Text>{tr("基本")}</Text>} footer={<Text foregroundStyle="tertiaryLabel">{tr("点一行或长按都能复制。")}</Text>}>
         <HStack spacing={12}>
-          <AppIcon icon={icon} size={52} />
+          <AppRowIcon icons={icons} id={app.bundleId} size={52} />
           <VStack alignment="leading" spacing={2}>
             <Text fontWeight="medium" lineLimit={1}>{app.name}</Text>
             <Text font="caption" foregroundStyle="secondaryLabel" lineLimit={1}>{app.bundleId}</Text>
@@ -294,54 +297,28 @@ export function AppsPage() {
   const [iconStatus, setIconStatus] = useState("");
   const sizesBusy = useRef(false);
   const [history, setHistory] = useState(loadHistory);
-  /** App 图标。有的 App 名字是英文，和主屏上看到的不一样，光看名字认不出来。 */
-  const [icons, setIcons] = useState<Map<string, UIImage>>(new Map());
+  const icons = useIconQueue(fetchDeviceIcons);
   const iconsBusy = useRef(false);
+  const disposed = useRef(false);
+  useEffect(() => () => { disposed.current = true; }, []);
   /** bundleId → 安装 / 更新时间。来自主屏布局的 iconModDate。 */
   const [installedAt, setInstalledAt] = useState<Map<string, number>>(new Map());
 
-  /**
-   * 图标：先摆缓存里的，再只去设备上取缺的那几个，**取一批铺一批**。
-   *
-   * 一百多个图标是一个个取的，每次重取要等十几秒，而图标基本不变，所以有缓存。
-   * 没缓存的那几百个以前是全取完才一次性铺上去，前面十几秒满屏灰方块；
-   * 现在每攒够一批就显示出来，从列表顶上往下慢慢长出来。
-   */
-  async function loadIcons(bundleIds: string[], refresh = false) {
-    if (iconsBusy.current) return;
+  async function refreshCaches() {
+    const apps = task.data;
+    if (!apps?.length || iconsBusy.current) return;
     iconsBusy.current = true;
+    setMessage("");
+    void loadSizes(apps, "cached");
     try {
-      await loadIconsWithCache(
-        bundleIds,
-        // 几百个图标逐个取要十几秒，这期间切走不保活就断在半路
-        (missing, onProgress, onBatch) =>
-          withKeepAlive("apps-icons", async () => readIcons(await deviceHub.get(), missing, onProgress, onBatch)),
-        {
-          onCached: (cached) => setIcons(toImages(cached)),
-          onProgress: (done, total) => setIconStatus(tr("载入图标 {0}/{1}", done, total)),
-          onFetched: (batch) => setIcons((current) => new Map([...current, ...toImages(batch)])),
-        },
-        { refresh },
-      );
+      await loadAllIcons(apps.map(app => app.bundleId), icons.show,
+        done => setIconStatus(tr("载入图标 {0}/{1}", done, apps.length)), () => disposed.current, true);
     } catch (error) {
-      // 取不到就显示占位方块，不影响别的
       debugMessage("apps", "图标没取到 {0}", describeError(error));
     } finally {
-      setIconStatus("");
+      if (!disposed.current) setIconStatus("");
       iconsBusy.current = false;
     }
-  }
-
-  /** 右上角「重新载入」：丢掉缓存，图标和占用空间都重新从设备取一遍。 */
-  async function refreshCaches() {
-    const ids = (task.data ?? []).map((app) => app.bundleId);
-    if (ids.length === 0) return;
-    setMessage("");
-    setIcons(new Map());
-    setSizes(new Map());
-    Storage.remove("appSizes");
-    void loadIcons(ids, true);
-    void loadSizes(task.data ?? [], "cached");
   }
 
   /**
@@ -349,36 +326,54 @@ export function AppsPage() {
    * 算不出来列表照样能用。
    */
   async function loadSizes(apps: AppEntry[], inventory: "complete" | "partial" | "cached") {
+    if (sizesBusy.current || disposed.current) return;
+    if (inventory === "cached") {
+      setSizes(new Map());
+      Storage.remove("appSizes");
+    }
     const bundleIds = apps.map(app => app.bundleId);
-    if (sizesBusy.current) return;
-    sizesBusy.current = true;
     const cache = inventory === "cached" ? null : loadSizeCache();
+    sizesBusy.current = true;
     if (cache) setSizes(cache.sizes);
     const label = cache ? tr("显示的是{0}的统计，正在刷新", formatAge(Date.now() - cache.savedAt)) : tr("正在计算占用空间");
     setSizeStatus(`${label}…`);
     const fresh = new Map<string, AppSizes>();
+    let lastUpdate = 0;
+    const displayPartial = () => {
+      const partial = new Map(cache?.sizes);
+      for (const [id, size] of fresh) partial.set(id, size);
+      setSizes(partial);
+    };
     try {
       // 一百多个 App 的占用空间是设备逐个算的，半分钟起步，同样要保活
       await withKeepAlive("apps-sizes", async () =>
         readAppSizes(await deviceHub.get(), bundleIds, (batch, done, total) => {
           for (const [bundleId, size] of batch) fresh.set(bundleId, size);
-          setSizes((current) => new Map([...current, ...batch]));
+          const now = Date.now();
+          if (disposed.current || done === total || now - lastUpdate < 500) return;
+          lastUpdate = now;
+          displayPartial();
           setSizeStatus(`${label} ${done}/${total}…`);
         }),
       );
       saveSizeCache(fresh);
-      setSizes(fresh);
-      setSizeStatus("");
-      // Reloading sizes alone reuses an old inventory, so it cannot create a snapshot.
+      if (!disposed.current) {
+        setSizes(fresh);
+        setSizeStatus("");
+      }
+      // 手动刷新沿用旧清单，仅更新大小，不生成存储快照。
       if (inventory === "cached") return;
       if (inventory === "partial" || !fresh.size) {
-        setSizeStatus(tr("本次清单不完整，已跳过存储快照。"));
+        if (!disposed.current) setSizeStatus(tr("本次清单不完整，已跳过存储快照。"));
         return;
       }
       const saved = recordSizes(apps, fresh);
+      if (disposed.current) return;
       if (saved) setHistory(saved);
       else setSizeStatus(tr("未能保存存储快照。"));
     } catch (error) {
+      if (disposed.current) return;
+      if (fresh.size) displayPartial();
       setSizeStatus(tr("占用空间没算完：{0}{1}", describeError(error), cache ? tr("。没刷新到的显示上次的统计") : ""));
     } finally {
       sizesBusy.current = false;
@@ -387,13 +382,11 @@ export function AppsPage() {
 
   const task = useDeviceTask(async (session, log) => {
     const { apps, complete } = await readAppInventory(session, log);
-    // 列表先出来，图标和大小都在后台补
-    const ids = apps.map((app) => app.bundleId);
+    if (disposed.current) return apps;
     // 安装时间在主屏布局里，顺带读一次；读不到不影响别的
     readHomeLayout(session)
-      .then((layout) => setInstalledAt(installTimes(layout.raw)))
+      .then((layout) => { if (!disposed.current) setInstalledAt(installTimes(layout.raw)); })
       .catch((error) => debugMessage("apps", "安装时间没取到 {0}", describeError(error)));
-    setTimeout(() => void loadIcons(ids), 0);
     setTimeout(() => void loadSizes(apps, complete ? "complete" : "partial"), 0);
     return apps;
   });
@@ -506,7 +499,7 @@ export function AppsPage() {
   /** 直接批量卸载，不经过分享。 */
   async function uninstallPicked() {
     if (working) return;
-    const chosen = all.filter((app) => picked.includes(app.bundleId));
+    const chosen = all.filter((app) => pickedIds.has(app.bundleId));
     const removable = chosen.filter((app) => !isScriptingItself(app));
     if (removable.length === 0) {
       setMessage(chosen.length > 0 ? tr("选中的只有 Scripting 自己，不能卸载。") : "");
@@ -536,7 +529,7 @@ export function AppsPage() {
 
   async function shareAndClean(format: "links" | "text") {
     if (working) return;
-    const chosen = all.filter((app) => picked.includes(app.bundleId));
+    const chosen = all.filter((app) => pickedIds.has(app.bundleId));
     if (chosen.length === 0) return;
     setMessage("");
     setWorking(tr("查 App Store 链接（{0} 个）…", chosen.length));
@@ -587,21 +580,30 @@ export function AppsPage() {
     }
   }
 
-  const all = (task.data ?? [])
-    .filter((app) => !removed.includes(app.bundleId))
-    .map((app) => withSizes(app, sizes.get(app.bundleId)));
+  const pickedIds = useMemo(() => new Set(picked), [picked]);
+  const available = useMemo(() => {
+    const apps = task.data ?? [];
+    if (!removed.length) return apps;
+    const excluded = new Set(removed);
+    return apps.filter(app => !excluded.has(app.bundleId));
+  }, [task.data, removed]);
+  const counts = useMemo(() => {
+    const result = new Map<AppSource, number>();
+    for (const app of available) result.set(app.source, (result.get(app.source) ?? 0) + 1);
+    return result;
+  }, [available]);
+  const countOf = (source: AppSource) => counts.get(source) ?? 0;
+  const all = useMemo(() => available.map(app => withSizes(app, sizes.get(app.bundleId))), [available, sizes]);
   const keyword = query.trim().toLowerCase();
-  const shown = sortApps(
-    all.filter(
-      (app) =>
-        (filter === "all" || app.source === filter) &&
-        (!keyword || app.name.toLowerCase().includes(keyword) || app.bundleId.toLowerCase().includes(keyword)),
-    ),
-    sortBy,
-    installedAt,
-  );
-  const countOf = (source: AppSource) => all.filter((app) => app.source === source).length;
-  const shownSize = shown.reduce((sum, app) => sum + totalSize(app), 0);
+  const shown = useMemo(() => sortApps(
+    all.filter(app =>
+      (filter === "all" || app.source === filter) &&
+      (!keyword || app.name.toLowerCase().includes(keyword) || app.bundleId.toLowerCase().includes(keyword)),
+    ), sortBy, installedAt,
+  ), [all, filter, keyword, sortBy, installedAt]);
+  const shownSize = useMemo(() => shown.reduce((sum, app) => sum + totalSize(app), 0), [shown]);
+  const allPicked = selecting && shown.every(app => pickedIds.has(app.bundleId));
+  const list = useAppRows(shown, `${filter}:${sortBy}:${keyword}`);
 
   return (
     <List {...pageSurface()}
@@ -721,9 +723,9 @@ export function AppsPage() {
             </HStack>
           ) : null}
           <Button
-            title={shown.every((app) => picked.includes(app.bundleId)) ? tr("全不选") : tr("全选当前列表（{0}）", shown.length)}
+            title={allPicked ? tr("全不选") : tr("全选当前列表（{0}）", shown.length)}
             action={() =>
-              setPicked(shown.every((app) => picked.includes(app.bundleId)) ? [] : shown.map((app) => app.bundleId))
+              setPicked(allPicked ? [] : shown.map((app) => app.bundleId))
             }
           />
         </Section>
@@ -733,10 +735,6 @@ export function AppsPage() {
         <Section
           footer={
             <Text foregroundStyle="tertiaryLabel">
-              {/*
-                图标和占用空间是两条并行的后台任务，各有各的进度。早先只挑一条显示，
-                真机上三百多个 App 时图标慢慢刷，页脚却只写着占用空间——看着像卡住了。
-              */}
               {message ||
                 [iconStatus, sizeStatus].filter(Boolean).join("，") ||
                 tr("占用空间 = 安装包 + 文稿与数据，口径接近「设置 → 通用 → iPhone 储存空间」。右上角可以换排序、按来源筛选、自定义长按菜单。")}
@@ -767,25 +765,26 @@ export function AppsPage() {
           {shown.length === 0 ? (
             <Text foregroundStyle="tertiaryLabel">{keyword ? tr("没有匹配的 App") : tr("这一类没有 App")}</Text>
           ) : selecting ? (
-            shown.map((app) => (
-              <Button key={app.bundleId} action={() => togglePick(app.bundleId)}>
+            list.rows.map((app, index) => (
+              <Button key={app.bundleId} onAppear={list.onAppear(index)} action={() => togglePick(app.bundleId)}>
                 <HStack spacing={10}>
                   <Image
-                    systemName={picked.includes(app.bundleId) ? "checkmark.circle.fill" : "circle"}
-                    foregroundStyle={picked.includes(app.bundleId) ? "systemBlue" : "tertiaryLabel"}
+                    systemName={pickedIds.has(app.bundleId) ? "checkmark.circle.fill" : "circle"}
+                    foregroundStyle={pickedIds.has(app.bundleId) ? "systemBlue" : "tertiaryLabel"}
                   />
-                  <AppRow app={app} icon={icons.get(app.bundleId)} since={sortBy === "installed" ? sinceText(installedAt.get(app.bundleId)) : undefined} />
+                  <AppRow app={app} icons={icons} since={sortBy === "installed" ? sinceText(installedAt.get(app.bundleId)) : undefined} />
                 </HStack>
               </Button>
             ))
           ) : (
-            shown.map((app) => (
+            list.rows.map((app, index) => (
               <NavigationLink
                 key={app.bundleId}
+                onAppear={list.onAppear(index)}
                 destination={
                   <AppDetailPage
                     app={app}
-                    icon={icons.get(app.bundleId)}
+                    icons={icons}
                     onUninstalled={(bundleId) => {
                       setRemoved((list) => [...list, bundleId]);
                       setMessage(tr("✓ 已卸载「{0}」", app.name));
@@ -830,7 +829,7 @@ export function AppsPage() {
                   ),
                 }}
               >
-                <AppRow app={app} icon={icons.get(app.bundleId)} since={sortBy === "installed" ? sinceText(installedAt.get(app.bundleId)) : undefined} />
+                <AppRow app={app} icons={icons} since={sortBy === "installed" ? sinceText(installedAt.get(app.bundleId)) : undefined} />
               </NavigationLink>
             ))
           )}

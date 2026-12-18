@@ -60,6 +60,10 @@ export class DeviceSession {
     else this.activeServices--;
   }
 
+  get hasWaitingServices(): boolean {
+    return this.waiting.length > 0;
+  }
+
   hasService(name: string): boolean {
     return this.services.has(name);
   }

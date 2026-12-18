@@ -1,3 +1,4 @@
+import { useAppRows } from "../../pages/useAppRows"
 import { AppRowIcon, useAppIcons } from "./AppRowIcon"
 import { AppPickerButton } from "./AppPicker"
 import { tr } from "../../core/i18n";
@@ -57,6 +58,7 @@ export function CoreDeviceView({ session }: CoreDeviceViewProps) {
   const [overview, setOverview] = useState<CoreDeviceOverview | null>(null)
   const icons = useAppIcons(session)
   const [apps, setApps] = useState<CoreDeviceAppItem[]>([])
+  const appList = useAppRows(apps)
   const [appsMode, setAppsMode] = useState<string>("")
   const [processes, setProcesses] = useState<CoreDeviceProcessItem[]>([])
   const [launchId, setLaunchId] = useState("")
@@ -301,8 +303,8 @@ export function CoreDeviceView({ session }: CoreDeviceViewProps) {
             <BentoCard spacing={6}>
               <SectionHeader title={tr("应用列表")} trailing={`${appsMode} · ${apps.length}`} />
               <LazyVStack spacing={6}>
-                {apps.map((app, idx) => (
-                  <VStack key={app.bundleIdentifier} alignment="leading" spacing={2}>
+                {appList.rows.map((app, idx) => (
+                  <VStack key={app.bundleIdentifier} onAppear={appList.onAppear(idx)} alignment="leading" spacing={2}>
                     {idx > 0 ? <DividerLine /> : null}
                     <HStack spacing={12} frame={{ minHeight: 52 }}>
                       <AppRowIcon icons={icons} id={app.bundleIdentifier} />

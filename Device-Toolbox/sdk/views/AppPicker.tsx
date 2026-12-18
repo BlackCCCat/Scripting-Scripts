@@ -1,3 +1,4 @@
+import { useAppRows } from "../../pages/useAppRows"
 import {
   Button, HStack, Image, List, NavigationStack, ProgressView, Section, Text, VStack,
   useEffect, useMemo, useState,
@@ -45,6 +46,8 @@ function AppPickerSheet({ session, selectedId, onPick, onClose }: Props & { onCl
       app.bundleId.toLowerCase().includes(term)) : apps
   }, [apps, id])
 
+  const list = useAppRows(results ?? [], id)
+
   return (
     <List {...pageSurface()} listStyle="insetGroup"
       navigationTitle={tr("选择应用")} navigationBarTitleDisplayMode="inline"
@@ -60,8 +63,8 @@ function AppPickerSheet({ session, selectedId, onPick, onClose }: Props & { onCl
         <HStack><ProgressView /><Text>{tr("正在读取应用列表…")}</Text></HStack>
       ) : results.length ? (
         <Section header={<Text>{tr("共 {0} 个应用", results.length)}</Text>}>
-          {results.map(app => (
-            <Button key={app.bundleId} buttonStyle="plain" action={() => onPick(app.bundleId)}>
+          {list.rows.map((app, index) => (
+            <Button key={app.bundleId} onAppear={list.onAppear(index)} buttonStyle="plain" action={() => onPick(app.bundleId)}>
               <HStack spacing={12} frame={{ minHeight: 48 }} contentShape="rect">
                 <AppRowIcon icons={icons} id={app.bundleId} />
                 <VStack alignment="leading" spacing={3} frame={{ maxWidth: "infinity", alignment: "leading" }}>

@@ -1,3 +1,4 @@
+import { useAppRows } from "../../pages/useAppRows"
 import { Button, Divider, HStack, Image, LazyVStack, ScrollView, Text, VStack, useEffect, useState } from "scripting"
 import type { DeviceSession } from "rsd-sdk"
 import { tr } from "../../core/i18n"
@@ -24,14 +25,15 @@ export function ContainerApps({ session, selectedId, onSelect }: Props) {
     return () => { cancelled = true }
   }, [session])
 
-  if (!apps.length) return null
   const term = query.trim().toLowerCase()
   const matches = term ? apps.filter(app => app.bundleId.toLowerCase().includes(term) ||
     app.name.toLowerCase().includes(term)) : apps
+  const appList = useAppRows(matches, term)
+  if (!apps.length) return null
   const list = (
     <LazyVStack spacing={0}>
-      {matches.map((app, index) => (
-        <VStack key={app.bundleId} spacing={0}>
+      {appList.rows.map((app, index) => (
+        <VStack key={app.bundleId} onAppear={appList.onAppear(index)} spacing={0}>
           {index ? <Divider padding={{ leading: 50 }} /> : null}
           <Button buttonStyle="plain" action={() => onSelect(app)}>
             <HStack spacing={12} frame={{ minHeight: 58 }} contentShape="rect">
