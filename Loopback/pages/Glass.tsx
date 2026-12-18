@@ -68,11 +68,16 @@ export function Backdrop({ home = false }: { home?: boolean } = {}) {
   );
 }
 
-export function surface(interactive = false, controls = false): CommonViewProps {
+export function surface(interactive = false): CommonViewProps {
   const shape = { type: "rect", cornerRadius: glass ? 24 : 16 } as const;
-  return glass && !controls
+  return glass
     ? { glassEffect: { glass: UIGlass.regular().interactive(interactive), shape } }
-    : { background: { style: glass ? "thinMaterial" : "regularMaterial", shape } };
+    : { background: { style: "regularMaterial", shape } };
+}
+
+// The inset list clips the section corners and draws its own row separators.
+export function listRowBackground() {
+  return glass ? <Rectangle fill="clear" glassEffect="rect" /> : <Rectangle fill="regularMaterial" />;
 }
 
 // "toolbar" is itself a Scripting modifier. Apply it once, on the native view.
@@ -107,7 +112,7 @@ export function Page({
   );
 }
 
-// Glass controls need a separate material behind them to avoid stacking two glass surfaces.
+// Controls only change spacing and dividers. The panel itself stays noninteractive.
 export function Panel({
   header,
   footer,
@@ -133,7 +138,7 @@ export function Panel({
         alignment="leading"
         padding={{ horizontal: controls ? 12 : 16, vertical: controls ? 9 : 2 }}
         frame={{ maxWidth: "infinity", alignment: "leading" }}
-        {...surface(false, controls)}
+        {...surface()}
       >
         {rows.map((item, index) => (
           <VStack key={item.key ?? index} spacing={0} alignment="leading">

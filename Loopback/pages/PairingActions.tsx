@@ -5,7 +5,7 @@ import { trackPairing } from "../kit/pairingStatus"
 import { pairDevice } from "../kit/pairDevice"
 import { loadIdleSettings } from "../kit/idle"
 import { pairingDisplayName } from "../core/bonjour"
-import { accent, Panel, secondaryButton, primaryButton } from "./Glass"
+import { accent, glass, Panel, secondaryButton, primaryButton } from "./Glass"
 import { copyWithFeedback } from "./common"
 import { run } from "./TunnelState"
 
@@ -84,7 +84,7 @@ export function PairingActions({ busy, connected, onSaved }: Props) {
                 fontWeight="semibold"
                 foregroundStyle={accent}
                 frame={{ width: 26, height: 26 }}
-                background={{ style: "thinMaterial", shape: "circle" }}
+                {...(glass ? { glassEffect: "circle" as const } : { background: { style: "thinMaterial", shape: "circle" } as const })}
               >
                 {n + 1}
               </Text>

@@ -1,11 +1,11 @@
-import { Button, HStack, Image, List, ProgressView, Rectangle, Section, Spacer, Text, VStack, useState } from "scripting";
+import { Button, HStack, Image, List, ProgressView, Section, Spacer, Text, VStack, useState } from "scripting";
 import { benchmark, benchmarkUpload } from "../kit/python";
 import { deviceHub } from "../kit/hub";
 import { AFC } from "../kit/bridge";
 import { debugLog } from "../core/debug";
 import { tx } from "../core/i18n";
 import { Row, Working, useSession } from "./TunnelState";
-import { accent, Backdrop, detail, Page, Panel, success, surface, secondaryButton, primaryButton } from "./Glass";
+import { accent, Backdrop, detail, listRowBackground, Page, Panel, success, surface, secondaryButton, primaryButton } from "./Glass";
 
 export function ServicesPage() {
   const { active } = useSession();
@@ -25,7 +25,7 @@ export function ServicesPage() {
       searchable={{ value: query, onChanged: setQuery, prompt: tx("搜索服务名称或端口", "Search name or port") }}
     >
       {!active ? (
-        <Text>{tx("连接已结束", "Connection ended")}</Text>
+        <Text listRowBackground={listRowBackground()}>{tx("连接已结束", "Connection ended")}</Text>
       ) : (
         <Section
           header={
@@ -58,7 +58,7 @@ export function ServicesPage() {
                 fontDesign="monospaced"
                 font="footnote"
                 frame={{ minHeight: 36 }}
-                listRowBackground={<Rectangle fill="regularMaterial" />}
+                listRowBackground={listRowBackground()}
               >
                 <Text fixedSize={{ horizontal: false, vertical: true }}>{name}</Text>
                 <Spacer minLength={2} />
@@ -68,7 +68,7 @@ export function ServicesPage() {
               </HStack>
             ))
           ) : (
-            <Text>{tx("未找到匹配的服务", "No matching services")}</Text>
+            <Text listRowBackground={listRowBackground()}>{tx("未找到匹配的服务", "No matching services")}</Text>
           )}
         </Section>
       )}

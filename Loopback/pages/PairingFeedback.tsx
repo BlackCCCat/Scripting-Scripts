@@ -1,8 +1,8 @@
-import { Button, HStack, Image, List, ProgressView, Rectangle, Spacer, Text, VStack, useEffect, useState } from "scripting"
+import { Button, HStack, Image, List, ProgressView, Spacer, Text, VStack, useEffect, useState } from "scripting"
 import { clearDebugLog, debugLogCount, debugLogText, observePairingLog } from "../core/debug"
 import { tx } from "../core/i18n"
 import { observePairingResult, pairingResult } from "../kit/pairingStatus"
-import { Action, Backdrop, PageLink, Panel } from "./Glass"
+import { Action, Backdrop, listRowBackground, PageLink, Panel } from "./Glass"
 import { copyWithFeedback } from "./common"
 
 export function PairingResult() {
@@ -102,7 +102,7 @@ function LogDetails() {
           .map((line, i) => (
             <Text
               key={String(i)}
-              listRowBackground={<Rectangle fill="regularMaterial" />}
+              listRowBackground={listRowBackground()}
               textSelection
               font="caption"
               fontDesign="monospaced"
@@ -111,7 +111,9 @@ function LogDetails() {
             </Text>
           ))
       ) : (
-        <Text foregroundStyle="secondaryLabel">{tx("暂无配对日志", "No pairing logs yet.")}</Text>
+        <Text listRowBackground={listRowBackground()} foregroundStyle="secondaryLabel">
+          {tx("暂无配对日志", "No pairing logs yet.")}
+        </Text>
       )}
     </List>
   )
