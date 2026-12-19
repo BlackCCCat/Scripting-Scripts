@@ -396,7 +396,6 @@ export function AppsPage() {
   /** 刚卸载的直接从列表里拿掉，不用整页重读。 */
   const [removed, setRemoved] = useState<string[]>([]);
   const [message, setMessage] = useState("");
-  /** 多选：分享 App Store 链接，分享完再问要不要卸载（「领取 → 收藏 → 删除」一条龙）。 */
   const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
   const [working, setWorking] = useState("");
@@ -492,7 +491,6 @@ export function AppsPage() {
     }
   }
 
-  /** 直接批量卸载，不经过分享。 */
   async function uninstallPicked() {
     if (working) return;
     const chosen = all.filter((app) => pickedIds.has(app.bundleId));
@@ -523,7 +521,7 @@ export function AppsPage() {
     }
   }
 
-  async function shareAndClean(format: "links" | "text") {
+  async function sharePicked(format: "links" | "text") {
     if (working) return;
     const chosen = all.filter((app) => pickedIds.has(app.bundleId));
     if (chosen.length === 0) return;
@@ -536,40 +534,24 @@ export function AppsPage() {
       );
       const entries = chosen.map(app => ({ name: app.name, link: links.get(app.bundleId) }));
       setWorking("");
-      if (!(await ShareSheet.present([shareText(entries, format)]))) {
-        setMessage(tr("已取消分享，没有卸载任何 App。"));
+      const text = shareText(entries, format);
+      // 仅在分享边界加 BOM，防止系统把整段多行链接识别为单个 URL、将换行编码成 %0A。
+      const item = format === "links" && text.includes("\n") && /^https?:\/\//i.test(text) ? "\uFEFF" + text : text;
+      if (!(await ShareSheet.present([item]))) {
+        setMessage(tr("已取消分享。"));
         return;
       }
-      // 缺失项只分享名称，不进入后续卸载确认。
-      const linked = chosen.filter(app => links.has(app.bundleId));
-      const missing = chosen.length - linked.length;
-      if (!linked.length) {
+      const shared = entries.filter(entry => entry.link).length;
+      const missing = entries.length - shared;
+      if (shared === 0) {
         setMessage(tr("已分享 {0} 个应用的名称，均未获取到链接。", missing));
-        exitSelecting();
-        return;
+      } else {
+        const note = missing > 0 ? tr("已标注 {0} 个未获取到链接的应用。", missing) : "";
+        setMessage(tr("✓ 已分享 {0} 个链接。{1}", shared, note));
       }
-      const removable = linked.filter((app) => !isScriptingItself(app));
-      const skipped = missing > 0 ? tr("已标注 {0} 个未获取到链接的应用，这些应用不会卸载。", missing) : "";
-      if (removable.length === 0) {
-        setMessage(tr("✓ 已分享 {0} 个链接。{1}", linked.length, skipped));
-        exitSelecting();
-        return;
-      }
-      const names = removable.slice(0, 6).map((app) => app.name).join("、") + (removable.length > 6 ? "…" : "");
-      const ok = await Dialog.confirm({
-        title: tr("分享好了。要卸载这 {0} 个吗？", removable.length),
-        message: tr("{0}\n\nApp 和它在本机的数据会一起删除，不能恢复；以后可以用刚分享的链接重新下载。{1}", names, skipped ? `\n${skipped}` : ""),
-        confirmLabel: tr("卸载"),
-      });
-      if (!ok) {
-        setMessage(tr("✓ 已分享 {0} 个链接，没有卸载。{1}", linked.length, skipped));
-        exitSelecting();
-        return;
-      }
-      setMessage(tr("{0}（已分享 {1} 个链接）。{2}", await uninstallMany(removable), linked.length, skipped));
       exitSelecting();
     } catch (error) {
-      setMessage(tr("没做完：{0}", describeError(error)));
+      setMessage(tr("分享失败：{0}", describeError(error)));
     } finally {
       setWorking("");
     }
@@ -684,11 +666,10 @@ export function AppsPage() {
               <HStack spacing={16}>
                 <Menu title={tr("分享（{0}）", picked.length)} systemImage="square.and.arrow.up" disabled={picked.length === 0}>
                   {/* 带分类的那项放前面：发去备忘录、群里时基本都要它 */}
-                  <Button title={tr("清单：按分类 + 名称 + 链接")} systemImage="list.bullet.rectangle" action={() => void shareAndClean("text")} />
-                  <Button title={tr("链接列表（缺失时显示应用名）")} systemImage="link" action={() => void shareAndClean("links")} />
+                  <Button title={tr("清单：按分类 + 名称 + 链接")} systemImage="list.bullet.rectangle" action={() => void sharePicked("text")} />
+                  <Button title={tr("链接列表（缺失时显示应用名）")} systemImage="link" action={() => void sharePicked("links")} />
                 </Menu>
                 <Spacer />
-                {/* 直接卸载，不必先分享——先分享再卸是「换机」那条路，日常清理用不着 */}
                 <Button
                   title={tr("卸载（{0}）", picked.length)}
                   systemImage="trash"
@@ -708,7 +689,7 @@ export function AppsPage() {
           header={<Text>{tr("已选 {0} 个", picked.length)}</Text>}
           footer={
             <Text foregroundStyle="tertiaryLabel">
-              {tr("选择应用后，轻点底部的「分享」。查询时只向 App Store 发送 Bundle ID 和地区。TestFlight 和自签应用可能对应正式版链接。未获取到链接的应用会在末尾列出名称，不参与分享后的卸载。")}</Text>
+              {tr("选择应用后，轻点底部的「分享」。查询时只向 App Store 发送 Bundle ID 和地区。TestFlight 和自签应用可能对应正式版链接。未获取到链接的应用会在末尾列出名称。")}</Text>
           }
         >
           {working ? (

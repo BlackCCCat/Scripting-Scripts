@@ -190,7 +190,7 @@ export function shareText(
     }
     const group = format === "links" ? "" : genreName(link.genre) || tr("其他");
     const lines = groups.get(group) ?? [];
-    lines.push(group ? `${name}  ${link.url}` : link.url);
+    lines.push(format === "links" ? link.url : `${name}  ${link.url}`);
     groups.set(group, lines);
   }
   const sections = Array.from(groups, ([group, lines]) =>
