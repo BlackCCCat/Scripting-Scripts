@@ -29,6 +29,8 @@ jobs:
           persist-credentials: false
       - name: Test release selection and packaging
         run: python3 -B -m unittest discover -s .github/scripts
+      - name: Validate discovery manifest
+        run: python3 -B -c "import sys; sys.path.insert(0, '.github/scripts'); import release; print('Validated', len(release.manifest_projects()), 'scripts')"
       - name: Publish and verify latest
         env:
           GH_TOKEN: ${{ github.token }}

@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "scripts": [
+    { "slug": "blackcccat-ai-dashboard", "path": "AI-Dashboard", "tags": ["ai", "dashboard", "monitor"] },
+    { "slug": "blackcccat-awake", "path": "Awake", "tags": ["macos", "sleep", "utility"] },
+    { "slug": "blackcccat-cais", "path": "CAIS", "tags": ["clipboard", "ocr", "utility"] },
+    { "slug": "blackcccat-calendar-pomodoro", "path": "Calendar-Pomodoro", "tags": ["calendar", "productivity", "timer"] },
+    { "slug": "blackcccat-custom-alarm", "path": "Custom-Alarm", "tags": ["alarm", "holiday", "utility"] },
+    { "slug": "blackcccat-device-toolbox", "path": "Device-Toolbox", "tags": ["device", "diagnostics", "utility"] },
+    { "slug": "blackcccat-filestore", "path": "FileStore", "tags": ["files", "storage", "utility"] },
+    { "slug": "blackcccat-fonts-installer", "path": "Fonts-Installer", "tags": ["fonts", "utility", "system"] },
+    { "slug": "blackcccat-gas-info", "path": "Gas-Info", "tags": ["fuel", "navigation", "utility"] },
+    { "slug": "blackcccat-loopback", "path": "Loopback", "tags": ["developer", "network", "tunnel"] },
+    { "slug": "blackcccat-media-downloader", "path": "Media-Downloader", "tags": ["media", "download", "video"] },
+    { "slug": "blackcccat-memory-days", "path": "Memory-Days", "tags": ["calendar", "widget", "reminder"] },
+    { "slug": "blackcccat-pdfhelper", "path": "PDFHelper", "tags": ["pdf", "documents", "utility"] },
+    { "slug": "blackcccat-package-helper", "path": "Package-Helper", "tags": ["delivery", "messages", "utility"] },
+    { "slug": "blackcccat-password-generator", "path": "Password-Generator", "tags": ["password", "security", "utility"] },
+    { "slug": "blackcccat-photoslide", "path": "PhotoSlide", "tags": ["photos", "albums", "utility"] },
+    { "slug": "blackcccat-regex-tester", "path": "Regex-Tester", "tags": ["regex", "developer", "utility"] },
+    { "slug": "blackcccat-rime-wanxiang-updater", "path": "Rime-Wanxiang-Updater", "tags": ["rime", "input", "utility"] },
+    { "slug": "blackcccat-scripting-rime-keyboard", "path": "Scripting-Rime-Keyboard", "tags": ["keyboard", "rime", "input"] },
+    { "slug": "blackcccat-scriptingport", "path": "ScriptingPort", "tags": ["location", "macos", "utility"] },
+    { "slug": "blackcccat-sleep-tracker", "path": "Sleep-Tracker", "tags": ["sleep", "health", "widget"] },
+    { "slug": "blackcccat-surge-module-manager", "path": "Surge-Module-Manager", "tags": ["surge", "network", "utility"] },
+    { "slug": "blackcccat-sysinfo", "path": "SysInfo", "tags": ["macos", "system", "monitor"] },
+    { "slug": "blackcccat-tg-stickers-keyboard", "path": "TG-Stickers-Keyboard", "tags": ["telegram", "stickers", "keyboard"] },
+    { "slug": "blackcccat-translator", "path": "Translator", "tags": ["translation", "ai", "language"] },
+    { "slug": "blackcccat-wloc", "path": "WLOC", "tags": ["location", "developer", "utility"] },
+    { "slug": "blackcccat-workbuddy2api", "path": "Workbuddy2API", "tags": ["api", "workbuddy", "utility"] },
+    { "slug": "blackcccat-zdict", "path": "ZDict", "tags": ["dictionary", "chinese", "utility"] }
+  ]
+}

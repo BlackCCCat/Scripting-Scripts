@@ -15,18 +15,87 @@ from pathlib import Path
 
 TAG = "latest"
 MARKER = "<!-- scripting-latest-v1 "
-EXCLUDED = {"Archive", "src", "dist"}
+PACKAGE_EXCLUDED = {"Archive", "src", "dist"}
+DISCOVERY_EXCLUDED = PACKAGE_EXCLUDED | {"Reloc-in-Scripting"}
+MANIFEST = Path("scripting-repo.json")
+SLUG_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+TAG_RE = re.compile(r"[a-z0-9-]{1,24}")
+
+
+def unique_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key: {key}")
+        result[key] = value
+    return result
 
 
 def run(*args):
     return subprocess.check_output(args, text=True).strip()
 
 
+def manifest_projects():
+    try:
+        data = json.loads(MANIFEST.read_text(encoding="utf-8"), object_pairs_hook=unique_pairs)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Invalid scripting-repo.json: {exc}") from exc
+    if data.get("schemaVersion") != 1 or not isinstance(data.get("scripts"), list) or not data["scripts"]:
+        raise ValueError("scripting-repo.json must have schemaVersion 1 and a non-empty scripts array")
+
+    result = {}
+    slugs = set()
+    for index, item in enumerate(data["scripts"]):
+        if not isinstance(item, dict):
+            raise ValueError(f"scripts[{index}] must be an object")
+        slug = item.get("slug")
+        name = item.get("path")
+        if not isinstance(slug, str) or not (2 <= len(slug) <= 48) or not SLUG_RE.fullmatch(slug):
+            raise ValueError(f"scripts[{index}] has an invalid slug")
+        if slug in slugs:
+            raise ValueError(f"duplicate slug: {slug}")
+        if not isinstance(name, str) or not name or name.startswith((".", "/")) or "\\" in name or any(part in (".", "..", ".git") for part in Path(name).parts) or any(unicodedata.category(char) in ("Cc", "Cf") for char in name):
+            raise ValueError(f"scripts[{index}] has an invalid path")
+        if name in result:
+            raise ValueError(f"duplicate path: {name}")
+        tags = item.get("tags", [])
+        if not isinstance(tags, list) or len(tags) > 8 or any(not isinstance(tag, str) or not TAG_RE.fullmatch(tag) for tag in tags):
+            raise ValueError(f"invalid tags for {name}")
+        folder = Path(name)
+        if not folder.is_dir() or not (folder / "script.json").is_file():
+            raise ValueError(f"missing script project: {name}")
+        try:
+            metadata = json.loads((folder / "script.json").read_text(encoding="utf-8"), object_pairs_hook=unique_pairs)
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(f"invalid {name}/script.json: {exc}") from exc
+        entry = metadata.get("entry") or "index.tsx"
+        if not isinstance(metadata.get("name"), str) or not metadata["name"].strip():
+            raise ValueError(f"{name}/script.json is missing name")
+        if not isinstance(metadata.get("icon"), str) or not metadata["icon"].strip():
+            raise ValueError(f"{name}/script.json is missing icon")
+        if not isinstance(metadata.get("color"), str) or not metadata["color"].strip():
+            raise ValueError(f"{name}/script.json is missing color")
+        if not re.fullmatch(r"\d+\.\d+\.\d+", str(metadata.get("version", ""))):
+            raise ValueError(f"{name}/script.json has an invalid version")
+        if not isinstance(entry, str) or not (folder / entry).is_file():
+            raise ValueError(f"missing entry for {name}: {entry}")
+        slugs.add(slug)
+        result[name] = None
+
+    discovered = {folder.name for folder in Path(".").iterdir()
+                  if not folder.name.startswith(".") and folder.name not in DISCOVERY_EXCLUDED
+                  and (folder / "script.json").is_file()}
+    if discovered != set(result):
+        raise ValueError(f"Manifest mismatch, missing={sorted(discovered - set(result))}, extra={sorted(set(result) - discovered)}")
+    return result
+
+
 def projects():
+    manifest_projects()
     result = {}
     for folder in sorted(Path(".").iterdir()):
         name = folder.name
-        if name.startswith(".") or name in EXCLUDED or not (folder / "script.json").is_file():
+        if name.startswith(".") or name in PACKAGE_EXCLUDED or not (folder / "script.json").is_file():
             continue
         if folder.is_symlink() or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name):
             raise ValueError(f"Unsupported package name: {name}")

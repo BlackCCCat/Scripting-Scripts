@@ -9,6 +9,13 @@ import release
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_manifest_matches_all_publishable_projects(self):
+        manifest = release.manifest_projects()
+        self.assertEqual(len(manifest), 28)
+        self.assertNotIn("Archive/WLOC-Helper", manifest)
+        self.assertNotIn("Reloc-in-Scripting", manifest)
+        self.assertNotIn("src", manifest)
+
     def test_partial_run_does_not_advance_other_scripts(self):
         trees = {"WLOC": "new", "Loopback": "new"}
         state = {name: {"tree": "old", "digest": "old"} for name in trees}
