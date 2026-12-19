@@ -15,6 +15,7 @@ export default function DurationPicker({
           key={n}
           frame={{ minWidth: 0, maxWidth: Infinity }}
           buttonStyle="plain"
+          contentShape="rect"
           action={() => {
             void run('duration', false, n)
           }}
@@ -26,6 +27,7 @@ export default function DurationPicker({
             frame={{ minWidth: 0, maxWidth: Infinity, minHeight: compact ? 28 : 36 }}
             background={duration === n ? '#4261BC' : 'rgba(0,0,0,0)'}
             clipShape="capsule"
+            contentShape="rect"
           >
             {n === 30 ? '30m' : n ? `${n / 60}h` : '不限'}
           </Text>
