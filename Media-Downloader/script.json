@@ -32,7 +32,7 @@
   "runInApp": true,
   "description": "从分享菜单接收抖音、YouTube 或 m3u8 链接，自动选择对应下载器下载媒体，可保存到相册或导出到文件。",
   "remoteResource": {
-    "url": "https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Media-Downloader",
+    "url": "https://github.com/BlackCCCat/Scripting-Scripts/releases/download/latest/Media-Downloader.scripting",
     "hash": "",
     "autoUpdateInterval": 86400
   }

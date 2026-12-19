@@ -7,7 +7,7 @@
   "intentInputTypes": [],
   "version": "2.3.6",
   "remoteResource": {
-    "url": "https://github.com/BlackCCCat/Scripting-Scripts/tree/main/AI-Dashboard",
+    "url": "https://github.com/BlackCCCat/Scripting-Scripts/releases/download/latest/AI-Dashboard.scripting",
     "hash": "",
     "autoUpdateInterval": 86400
   },

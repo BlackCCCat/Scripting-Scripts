@@ -23,7 +23,7 @@
   },
   "remoteResource": {
     "autoUpdateInterval": 86400,
-    "url": "https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Reloc-in-Scripting",
+    "url": "https://github.com/BlackCCCat/Scripting-Scripts/releases/download/latest/Reloc-in-Scripting.scripting",
     "hash": ""
   }
 }

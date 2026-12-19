@@ -35,7 +35,7 @@
     "it": ""
   },
   "remoteResource": {
-    "url": "https://github.com/BlackCCCat/Scripting-Scripts/tree/main/CAIS",
+    "url": "https://github.com/BlackCCCat/Scripting-Scripts/releases/download/latest/CAIS.scripting",
     "hash": "",
     "autoUpdateInterval": 86400
   },

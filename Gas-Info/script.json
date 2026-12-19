@@ -42,8 +42,8 @@
   ],
   "name" : "今日油价",
   "remoteResource" : {
-    "url" : "https:\/\/github.com\/BlackCCCat\/Scripting-Scripts\/tree\/main\/Gas-Info",
-    "hash" : "dab833fee912b8b8ec0c21ae1a9ba240",
+    "url" : "https://github.com/BlackCCCat/Scripting-Scripts/releases/download/latest/Gas-Info.scripting",
+    "hash" : "",
     "autoUpdateInterval" : 86400
   }
 }

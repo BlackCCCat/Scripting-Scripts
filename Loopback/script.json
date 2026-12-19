@@ -11,7 +11,7 @@
   "color" : "rgba(10, 132, 255, 1)",
   "version" : "2.5.10",
   "remoteResource" : {
-    "url" : "https:\/\/github.com\/ScriptingApp\/scripts\/tree\/main\/Loopback",
+    "url" : "https://github.com/BlackCCCat/Scripting-Scripts/releases/download/latest/Loopback.scripting",
     "hash" : "",
     "autoUpdateInterval" : 86400
   },

@@ -7,5 +7,10 @@
   "entry": "index.tsx",
   "permissions": ["location"],
   "intentInputTypes": ["URLs", "Text"],
+  "remoteResource": {
+    "url": "https://github.com/BlackCCCat/Scripting-Scripts/releases/download/latest/ScriptingPort.scripting",
+    "hash": "",
+    "autoUpdateInterval": 86400
+  },
   "runInApp": true
 }

@@ -25,7 +25,7 @@
   "color": "rgba(238, 92, 98,1)",
   "remoteResource": {
     "autoUpdateInterval": 86400,
-    "url": "https://github.com/BlackCCCat/Scripting-Scripts/tree/main/ZDict",
+    "url": "https://github.com/BlackCCCat/Scripting-Scripts/releases/download/latest/ZDict.scripting",
     "hash": ""
   },
   "description": "汉典",

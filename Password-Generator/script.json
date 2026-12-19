@@ -36,7 +36,7 @@
   "description": "Generate secure passwords with history and keyboard support.",
   "name": "Password Generator",
   "remoteResource": {
-    "url": "https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Password-Generator",
+    "url": "https://github.com/BlackCCCat/Scripting-Scripts/releases/download/latest/Password-Generator.scripting",
     "hash": "",
     "autoUpdateInterval": 86400
   }

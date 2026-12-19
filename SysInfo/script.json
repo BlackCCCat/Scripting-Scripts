@@ -11,7 +11,7 @@
     "email": null
   },
   "remoteResource": {
-    "url": "https://github.com/BlackCCCat/Scripting-Scripts/tree/main/SysInfo",
+    "url": "https://github.com/BlackCCCat/Scripting-Scripts/releases/download/latest/SysInfo.scripting",
     "hash": "",
     "autoUpdateInterval": 86400
   }

@@ -3,7 +3,7 @@
   "permissions": null,
   "version": "3.1.1",
   "remoteResource": {
-    "url": "https://github.com/BlackCCCat/Scripting-Scripts/releases/latest/download/FileStore.zip",
+    "url": "https://github.com/BlackCCCat/Scripting-Scripts/releases/download/latest/FileStore.scripting",
     "hash": "",
     "autoUpdateInterval": 600
   },

@@ -30,7 +30,7 @@
   "description": "Create one-time, daily, and weekly custom alarms with AlarmManager.",
   "runInApp": true,
   "remoteResource": {
-    "url": "https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Custom-Alarm",
+    "url": "https://github.com/BlackCCCat/Scripting-Scripts/releases/download/latest/Custom-Alarm.scripting",
     "hash": "",
     "autoUpdateInterval": 86400
   },

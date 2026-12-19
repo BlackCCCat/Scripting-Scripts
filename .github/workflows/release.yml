@@ -1,0 +1,37 @@
+name: Publish Scripting packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      folders:
+        description: "auto 自动增量，all 全量，或用英文逗号分隔目录名，例如 WLOC,Loopback"
+        type: string
+        default: auto
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: scripting-latest
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test release selection and packaging
+        run: python3 -B -m unittest discover -s .github/scripts
+      - name: Publish and verify latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FOLDERS: ${{ inputs.folders }}
+        run: python3 -B .github/scripts/release.py

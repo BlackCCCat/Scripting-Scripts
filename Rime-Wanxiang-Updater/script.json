@@ -25,7 +25,7 @@
   "description": "万象方案下载更新",
   "color": "rgba(238, 92, 98,1)",
   "remoteResource": {
-    "url": "https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Rime-Wanxiang-Updater",
+    "url": "https://github.com/BlackCCCat/Scripting-Scripts/releases/download/latest/Rime-Wanxiang-Updater.scripting",
     "hash": "",
     "autoUpdateInterval": 86400
   },

@@ -1,0 +1,77 @@
+import json
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+import release
+
+
+class ReleaseTests(unittest.TestCase):
+    def test_partial_run_does_not_advance_other_scripts(self):
+        trees = {"WLOC": "new", "Loopback": "new"}
+        state = {name: {"tree": "old", "digest": "old"} for name in trees}
+        assets = {name + ".scripting": "old" for name in trees}
+        self.assertEqual(release.select("WLOC", trees, state, assets), ["WLOC"])
+        state["WLOC"] = {"tree": "new", "digest": "new"}
+        assets["WLOC.scripting"] = "new"
+        self.assertEqual(release.select("auto", trees, state, assets), ["Loopback"])
+        self.assertEqual(release.select("all", trees, state, assets), sorted(trees))
+        self.assertEqual(release.select("WLOC, Loopback", trees, state, assets), sorted(trees))
+        for invalid in ("Archive", "../WLOC", "WLOC,Unknown", "src"):
+            with self.assertRaises(ValueError):
+                release.select(invalid, trees, state, assets)
+
+    def test_repair_missing_or_corrupt_packages(self):
+        trees = {"A": "tree"}
+        state = {"A": {"tree": "tree", "digest": "abc"}}
+        self.assertEqual(release.select("", trees, state, {"A.scripting": "abc"}), [])
+        for assets in ({}, {"A.scripting": "wrong"}):
+            self.assertEqual(release.select("auto", trees, state, assets), ["A"])
+
+    def test_archive_layout_and_reproducibility(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root / "Demo"
+            script.mkdir()
+            (script / "script.json").write_text('{"version":"1.2.3"}')
+            with self.assertRaises(ValueError):
+                release.package(script, root)
+            (script / "index.tsx").write_text("hello")
+            path, digest = release.package(script, root)
+            with zipfile.ZipFile(path) as z:
+                self.assertEqual(z.namelist(), ["index.tsx", "script.json"])
+                self.assertEqual(json.loads(z.read("script.json"))["version"], "1.2.3")
+            path.unlink()
+            self.assertEqual(release.package(script, root)[1], digest)
+
+    def test_retire_only_managed_assets_and_preserve_multiline_notes(self):
+        record = {"commit": "a" * 40, "tree": "tree", "digest": "sha256:123"}
+        state = {"Archived": record, "Keep": record}
+        body = release.MARKER + json.dumps(state) + " -->"
+        data = {"body": body, "isDraft": False, "assets": [
+            {"name": name + ".scripting", "state": "uploaded", "digest": record["digest"]}
+            for name in ["Archived", "Keep", "Unmanaged"]
+        ]}
+        calls = []
+
+        def command(*args):
+            calls.append(args)
+            if args[:2] == ("gh", "release") and args[2] == "list":
+                return "latest"
+            if args[:2] == ("git", "log"):
+                return "b" * 40 + "\0title\n\nbody one\nbody two\0"
+            return "b" * 40
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(release, "run", command), \
+                patch.object(release, "release", return_value=data), \
+                patch.object(release, "projects", return_value={"Keep": "tree"}), \
+                patch.dict(release.os.environ, GH_REPO="demo/repo", FOLDERS="auto"):
+            release.publish(Path(tmp))
+            notes = (Path(tmp) / "notes.md").read_text()
+            self.assertIn("body one\n  body two", notes)
+            self.assertEqual(release.read_state(notes), {"Keep": record})
+        deletes = [args for args in calls if "delete-asset" in args]
+        self.assertEqual(deletes, [("gh", "release", "delete-asset", "latest",
+                                    "Archived.scripting", "--yes")])

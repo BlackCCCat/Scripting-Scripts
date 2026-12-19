@@ -2,7 +2,7 @@
   "color": "rgba(28, 140, 255,1)",
   "version": "3.0.3",
   "remoteResource": {
-    "url": "https://github.com/BlackCCCat/Scripting-Scripts/tree/main/TG-Stickers-Keyboard",
+    "url": "https://github.com/BlackCCCat/Scripting-Scripts/releases/download/latest/TG-Stickers-Keyboard.scripting",
     "hash": "",
     "autoUpdateInterval": 86400
   },

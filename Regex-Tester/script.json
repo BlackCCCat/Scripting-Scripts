@@ -3,7 +3,7 @@
   "color": "rgba(233, 123, 199,1)",
   "version": "3.0.2",
   "remoteResource": {
-    "url": "https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Regex-Tester",
+    "url": "https://github.com/BlackCCCat/Scripting-Scripts/releases/download/latest/Regex-Tester.scripting",
     "hash": "",
     "autoUpdateInterval": 86400
   },

@@ -12,7 +12,7 @@
   },
   "icon": "heart.text.square.fill",
   "remoteResource": {
-    "url": "https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Memory-Days",
+    "url": "https://github.com/BlackCCCat/Scripting-Scripts/releases/download/latest/Memory-Days.scripting",
     "hash": "",
     "autoUpdateInterval": 86400
   },

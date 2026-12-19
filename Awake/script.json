@@ -36,9 +36,9 @@
   "color" : "#008F86",
   "remoteDefinitionId" : null,
   "remoteResource" : {
-    "url" : "https:\/\/github.com\/BlackCCCat\/Scripting-Scripts\/Awake",
+    "url" : "https://github.com/BlackCCCat/Scripting-Scripts/releases/download/latest/Awake.scripting",
     "autoUpdateInterval" : 3600,
-    "hash" : "5db9e25b11a844f150a90e03237cdd2a"
+    "hash" : ""
   },
   "icon" : "cup.and.saucer.fill",
   "permissions" : [

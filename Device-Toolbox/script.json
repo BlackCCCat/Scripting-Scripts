@@ -7,7 +7,7 @@
   },
   "entry" : "index.tsx",
   "remoteResource" : {
-    "url" : "https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Device-Toolbox",
+    "url" : "https://github.com/BlackCCCat/Scripting-Scripts/releases/download/latest/Device-Toolbox.scripting",
     "autoUpdateInterval" : 3600,
     "hash" : ""
   },

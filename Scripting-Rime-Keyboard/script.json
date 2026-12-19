@@ -9,7 +9,7 @@
   },
   "runInApp": false,
   "remoteResource": {
-    "url": "https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Scripting-Rime-Keyboard",
+    "url": "https://github.com/BlackCCCat/Scripting-Scripts/releases/download/latest/Scripting-Rime-Keyboard.scripting",
     "hash": "",
     "autoUpdateInterval": 86400
   },

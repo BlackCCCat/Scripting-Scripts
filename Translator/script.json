@@ -32,7 +32,7 @@
   },
   "remoteResource": {
     "autoUpdateInterval": 86400,
-    "url": "https://github.com/BlackCCCat/Scripting-Scripts/tree/main/Translator",
+    "url": "https://github.com/BlackCCCat/Scripting-Scripts/releases/download/latest/Translator.scripting",
     "hash": ""
   },
   "iconImage": null,

@@ -33,7 +33,7 @@
   "remoteResource" : {
     "hash" : "",
     "autoUpdateInterval" : 3600,
-    "url" : "https://github.com/BlackCCCat/Scripting-Scripts/tree/main/WLOC"
+    "url" : "https://github.com/BlackCCCat/Scripting-Scripts/releases/download/latest/WLOC.scripting"
   },
   "localizedNames" : {
     "de" : "",

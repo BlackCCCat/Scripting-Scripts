@@ -22,8 +22,8 @@
   "icon" : "calendar.badge.clock",
   "remoteResource" : {
     "autoUpdateInterval" : 86400,
-    "hash" : "612535ca247f47a31e8d083b334029fd",
-    "url" : "https:\/\/github.com\/BlackCCCat\/Scripting-Scripts\/tree\/main\/Calendar-Pomodoro"
+    "hash" : "",
+    "url" : "https://github.com/BlackCCCat/Scripting-Scripts/releases/download/latest/Calendar-Pomodoro.scripting"
   },
   "runInApp" : false,
   "color" : "rgba(252, 124, 93,1)",
