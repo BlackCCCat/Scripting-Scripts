@@ -1,0 +1,10 @@
+// macOS JavaScript for Automation, executed once by osascript.
+// NSComputer resolves the local machine's model and finish using AppKit.
+ObjC.import("AppKit")
+const source = $.NSImage.imageNamed($.NSImageNameComputer)
+const target = $.NSImage.alloc.initWithSize($.NSMakeSize(128, 128))
+target.lockFocus
+source.drawInRect($.NSMakeRect(0, 0, 128, 128))
+target.unlockFocus
+const bitmap = $.NSBitmapImageRep.imageRepWithData(target.TIFFRepresentation)
+ObjC.unwrap(bitmap.representationUsingTypeProperties(4, $({})).base64EncodedStringWithOptions(0))
