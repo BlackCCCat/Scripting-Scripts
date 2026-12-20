@@ -54,6 +54,7 @@ import { MuseAdditionalQuotaCard } from "./MuseAdditionalQuotaCard"
 import { ProviderIconView } from "./ProviderIconView"
 import { CodexResetCardsBadge } from "./CodexResetCardsBadge"
 import type { CodexResetCards } from "../utils/codex_reset_cards"
+import { isNativeMac } from "../utils/platform"
 
 export function AccountQuotaRow(props: {
   account: SubscriptionAccount
@@ -274,20 +275,24 @@ export function AccountQuotaRow(props: {
               {visibleQuotaWindows.map((win) => (
                 <QuotaProgressCard key={win.id} window={win} />
               ))}
-              {hiddenQuotaWindows.length > 0 ? (
+              {hiddenQuotaWindows.length > 0 ? isNativeMac ? (
+                <VStack alignment="leading" spacing={8}>
+                  <Button
+                    title={localize(`${isMoreQuotaExpanded ? "隐藏" : "查看"}其余 ${hiddenQuotaWindows.length} 项配额`)}
+                    systemImage={isMoreQuotaExpanded ? "chevron.up" : "chevron.down"}
+                    buttonStyle="borderless"
+                    action={() => setIsMoreQuotaExpanded((value) => !value)}
+                  />
+                  {isMoreQuotaExpanded ? hiddenQuotaWindows.map((win) => <QuotaProgressCard key={win.id} window={win} />) : null}
+                </VStack>
+              ) : (
                 <DisclosureGroup
                   title={localize(`其余 ${hiddenQuotaWindows.length} 项配额`)}
                   isExpanded={isMoreQuotaExpanded}
                   onChanged={setIsMoreQuotaExpanded}
                 >
-                  <VStack
-                    alignment="leading"
-                    spacing={8}
-                    frame={{ maxWidth: "infinity", alignment: "leading" }}
-                  >
-                    {hiddenQuotaWindows.map((win) => (
-                      <QuotaProgressCard key={win.id} window={win} />
-                    ))}
+                  <VStack alignment="leading" spacing={8} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                    {hiddenQuotaWindows.map((win) => <QuotaProgressCard key={win.id} window={win} />)}
                   </VStack>
                 </DisclosureGroup>
               ) : null}

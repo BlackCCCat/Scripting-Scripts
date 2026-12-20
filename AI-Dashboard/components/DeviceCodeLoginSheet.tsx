@@ -7,6 +7,7 @@ import {
   Image,
   NavigationStack,
   ProgressView,
+  ScrollView,
   Section,
   Text,
   useEffect,
@@ -29,6 +30,8 @@ import {
   adaptiveProminentButtonStyle,
   adaptiveSecondaryButtonStyle,
 } from "../utils/theme"
+import { isNativeMac } from "../utils/platform"
+import { MacCard, MacPageContent } from "./MacPageLayout"
 
 export function DeviceCodeLoginSheet(props: {
   provider: ProviderId
@@ -126,6 +129,38 @@ export function DeviceCodeLoginSheet(props: {
     }
     // 用户在应用内关闭 Safari 窗口后，自动核对一次授权结果
     await handlePollOnce(session)
+  }
+
+  if (isNativeMac) {
+    const macContent = (
+      <ScrollView
+        navigationTitle={localize(`${meta.displayName} ${session?.userCode || isTrueDevice ? "设备码授权" : "网页授权"}`)}
+        toolbar={{ cancellationAction: props.embedded ? undefined : <Button title={localize("关闭")} action={onCancel} /> }}
+      >
+        <MacPageContent>
+          <HStack alignment="center" spacing={12} padding={16} frame={{ maxWidth: "infinity", alignment: "leading" }}
+            background={<ProviderCardBackground provider={provider} />}>
+            <ProviderIconView provider={provider} size={46} />
+            <VStack alignment="leading" spacing={3} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+              <Text font="title2" fontWeight="semibold">{localize(meta.displayName)}</Text>
+              <Text font="caption" foregroundStyle="secondaryLabel" lineLimit={2}>{localize(statusText)}</Text>
+            </VStack>
+          </HStack>
+          {session ? (
+            <MacCard title={localize(session.userCode ? "设备授权码与在线验证" : "网页授权在线验证")}>
+              {session.userCode ? <Text font="title" fontWeight="semibold" monospaced={true} frame={{ maxWidth: "infinity", alignment: "center" }}>{session.userCode}</Text> : null}
+              {session.userCode ? <Button title={localize("复制授权码")} systemImage="doc.on.doc" buttonStyle="bordered" frame={{ maxWidth: "infinity", alignment: "center" }} action={handleCopyCode} /> : null}
+              <Button title={localize(session.userCode ? "打开授权页面" : "打开网页登录")} systemImage="safari" buttonStyle="borderedProminent" frame={{ maxWidth: "infinity", alignment: "center" }} action={handleOpenAuthPage} />
+              <Button title={localize(isPolling ? "正在核对授权结果…" : "已完成授权，立即验证")} systemImage="checkmark.seal.fill" buttonStyle="bordered" frame={{ maxWidth: "infinity", alignment: "center" }} disabled={isPolling} action={() => handlePollOnce()} />
+            </MacCard>
+          ) : (
+            <HStack spacing={10} padding={16} frame={{ maxWidth: "infinity", alignment: "leading" }}><ProgressView progressViewStyle="circular" /><Text foregroundStyle="secondaryLabel" lineLimit={2}>{localize(statusText)}</Text></HStack>
+          )}
+          {errorText ? <Text foregroundStyle="systemRed">{localize(errorText)}</Text> : null}
+        </MacPageContent>
+      </ScrollView>
+    )
+    return props.embedded ? macContent : <NavigationStack>{macContent}</NavigationStack>
   }
 
   const content = (

@@ -1,12 +1,14 @@
 import { useDashboardMetricAnimation } from "../utils/dashboard_metric_animation"
 import {
-  Button, Capsule, Circle, EmptyView, HStack, List, NavigationStack, RoundedRectangle,
+  Button, Capsule, Circle, EmptyView, HStack, List, NavigationStack, RoundedRectangle, ScrollView,
   Section, Spacer, Text, useRef, useState, VStack,
 } from "scripting"
 import { getCodexResetCredits, type CodexResetCards } from "../utils/codex_reset_cards"
 import { getDashboardLanguage, localize } from "../utils/localization"
 import { formatFailureDescription, formatRelativeCountdown } from "../utils/quota_formatting"
 import { QuotaQueryError } from "../providers/_shared/http"
+import { isNativeMac } from "../utils/platform"
+import { MacPageContent } from "./MacPageLayout"
 
 export type RedeemCodexResetCard = (
   creditID: string
@@ -94,6 +96,35 @@ export function CodexResetCardsSheet(props: {
       busy.current = false
       setIsUsingCard(false)
     }
+  }
+
+  if (isNativeMac) {
+    const macContent = (
+      <ScrollView navigationTitle={localize("Codex 重置卡")} toolbar={{ topBarTrailing: <Button title={localize("完成")} disabled={isUsingCard} action={onDismiss} /> }}>
+        <MacPageContent>
+          {cards.availableCount === 0 ? <Text foregroundStyle="secondaryLabel">{localize("暂无可用重置卡")}</Text> : credits.map(({ id, expiresAt, timestamp }, index) => {
+            const remainingMs = timestamp - now
+            const hasDate = Number.isFinite(timestamp)
+            const color = expiresAt === null ? "systemGreen" : hasDate ? expirationColor(remainingMs) : "systemGray"
+            const expirationText = expiresAt === null ? localize("长期有效") : hasDate ? dateFormat.format(timestamp) : localize("到期时间未知")
+            const canUse = onRedeem && id && (!hasDate || remainingMs > 0)
+            return (
+              <HStack key={id ?? `${expiresAt}-${index}`} alignment="center" spacing={10} padding={14} frame={{ maxWidth: "infinity", alignment: "leading" }}
+                background={{ style: "secondarySystemGroupedBackground", shape: { type: "rect", cornerRadius: 14, style: "continuous" } }}>
+                <Circle fill={color} frame={{ width: 9, height: 9 }} accessibilityHidden={true} />
+                <VStack alignment="leading" spacing={3} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                  <Text font="headline">{expirationText}</Text>
+                  {hasDate && expiresAt ? <Text font="subheadline" foregroundStyle="secondaryLabel">{localize(remainingMs <= 0 ? "已到期" : formatRelativeCountdown(expiresAt, "nonResettingAllowance"))}</Text> : null}
+                </VStack>
+                {canUse ? <Button title={localize("使用")} buttonStyle="bordered" disabled={isUsingCard || unavailableIDs.has(id)} action={() => useCredit(id, expirationText)} /> : null}
+              </HStack>
+            )
+          })}
+          {missing > 0 ? <Text foregroundStyle="secondaryLabel">{localize(`${missing} 张重置卡暂无到期明细`)}</Text> : null}
+        </MacPageContent>
+      </ScrollView>
+    )
+    return <NavigationStack>{macContent}</NavigationStack>
   }
 
   return (

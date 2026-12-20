@@ -4,6 +4,7 @@ import {
   Capsule,
   EmptyView,
   FlowLayout,
+  GroupBox,
   HStack,
   Image,
   LabeledContent,
@@ -11,7 +12,9 @@ import {
   NavigationStack,
   Picker,
   Section,
+  ScrollView,
   Text,
+  TextField,
   useMemo,
   useState,
   VirtualNode,
@@ -40,6 +43,8 @@ import { glassCardSurface } from "./GlassCardSurface"
 import { providerCardFill } from "./ProviderCardBackground"
 import type { WidgetStyleSelection } from "../utils/widget_progress_style"
 import { AddAccountSheet } from "./AddAccountSheet"
+import { isNativeMac } from "../utils/platform"
+import { MacPageContent } from "./MacPageLayout"
 
 const providerCardShape = { type: "rect", cornerRadius: 16, style: "continuous" } as const
 const providerCardHorizontalInset = 8
@@ -283,11 +288,78 @@ export function ProviderCatalogView(props: {
       </List>
   )
 
+  const macListContent = (
+    <ScrollView
+      navigationTitle={localize(`供应商目录 (${filtered.length})`)}
+      toolbar={{
+        topBarLeading: isHomeScreen ? tabSwitchMenu : undefined,
+      }}
+    >
+      <MacPageContent>
+        <TextField
+          title={localize("搜索")}
+          prompt={localize("搜索供应商、认证协议或 API 端点")}
+          value={searchText}
+          onChanged={setSearchText}
+          frame={{ maxWidth: "infinity", minHeight: 34 }}
+        />
+        <GroupBox title={localize("分类与排序")}>
+          <VStack alignment="leading" spacing={8} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+            <HStack spacing={10} frame={{ maxWidth: "infinity" }}>
+              <Picker title={localize("排序与分组")} value={sortGroupingMode} onChanged={(val: string) => setSortGroupingMode(val as "alphabet" | "category")} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                <Text tag="alphabet">{localize("首字母快速索引 (A-Z)")}</Text>
+                <Text tag="category">{localize("接入路径分类")}</Text>
+              </Picker>
+              <Picker title={localize("接入路径筛选")} value={selectedCategory} onChanged={(val: string) => setSelectedCategory(val as ProviderRouteCategory | "all")} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                <Text tag="all">{localize(`全部供应商 (${PROVIDERS_CATALOG.length})`)}</Text>
+                <Text tag="direct_api">{localize("直连 API 密钥 / 令牌 (39)")}</Text>
+                <Text tag="gateway">{localize("自建与聚合网关 (5)")}</Text>
+                <Text tag="device_oauth">{localize("OAuth 设备码与轮询 (7)")}</Text>
+                <Text tag="google_oauth">{localize("Google 原生 OAuth (1)")}</Text>
+                <Text tag="web_session">{localize("Web 会话与工作台 (25)")}</Text>
+              </Picker>
+            </HStack>
+            <Text font="caption" foregroundStyle="secondaryLabel">
+              {localize("所有供应商均采用客户端直连，不经过任何第三方中转后端")}
+            </Text>
+          </VStack>
+        </GroupBox>
+
+        {sortGroupingMode === "alphabet" && configured.length > 0 ? (
+          <MacProviderGroup title={localize(isDemoMode ? "演示供应商" : "已配置供应商")}>
+            {configured.flatMap(renderProvider)}
+          </MacProviderGroup>
+        ) : null}
+        {sortGroupingMode === "alphabet" ? groupedAlphabetical.map((group) => (
+          <MacProviderGroup key={group.letter} title={group.letter}>
+            {group.items.flatMap(renderProvider)}
+          </MacProviderGroup>
+        )) : groupedByRoute.map((group) => (
+          <MacProviderGroup key={group.category} title={localize(`${routeCategoryTitle(group.category)} (${group.items.length})`)}>
+            {group.items.flatMap(renderProvider)}
+          </MacProviderGroup>
+        ))}
+      </MacPageContent>
+    </ScrollView>
+  )
+
+  if (isNativeMac) return isHomeScreen ? macListContent : <NavigationStack>{macListContent}</NavigationStack>
   if (isHomeScreen) {
     return listContent
   }
 
   return <NavigationStack>{listContent}</NavigationStack>
+}
+
+function MacProviderGroup(props: { title: string; children: VirtualNode[] }) {
+  return (
+    <VStack alignment="leading" spacing={8} frame={{ maxWidth: "infinity" }}>
+      <Text font="headline" foregroundStyle="secondaryLabel">{props.title}</Text>
+      <VStack alignment="leading" spacing={8} frame={{ maxWidth: "infinity" }}>
+        {props.children}
+      </VStack>
+    </VStack>
+  )
 }
 
 function ProviderCatalogRow(props: {

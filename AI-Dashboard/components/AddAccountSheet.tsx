@@ -13,6 +13,7 @@ import {
   List,
   NavigationStack,
   Picker,
+  ScrollView,
   Section,
   SecureField,
   Spacer,
@@ -63,6 +64,9 @@ import { DeviceCodeLoginSheet } from "./DeviceCodeLoginSheet"
 import { ProviderWidgetPreviewSection, ProviderWidgetStyleSection, useProviderWidgetStyleDraft } from "./ProviderWidgetStyleSection"
 import type { WidgetStyleSelection } from "../utils/widget_progress_style"
 import { validateMuseAccount } from "../providers/muse"
+import { isNativeMac } from "../utils/platform"
+import { MacAddAccountView } from "./MacAddAccountView"
+import { MacPageContent } from "./MacPageLayout"
 
 
 export function AddAccountSheet(props: {
@@ -574,6 +578,48 @@ export function AddAccountSheet(props: {
         navigationTransition={props.navigationTransition}
         onAccountCreated={onAccountCreated}
         onClose={onCancel}
+      />
+    )
+  }
+
+  if (isNativeMac) {
+    return (
+      <MacAddAccountView
+        provider={selectedProviderId}
+        meta={meta}
+        defaultDisplayName={defaultDisplayName}
+        displayName={displayName}
+        setDisplayName={setDisplayName}
+        serverAddress={serverAddress}
+        setServerAddress={setServerAddress}
+        selectedRegion={selectedRegion}
+        setSelectedRegion={setSelectedRegion}
+        rawCredential={rawCredential}
+        setRawCredential={setRawCredential}
+        showPlainCredential={showPlainCredential}
+        setShowPlainCredential={setShowPlainCredential}
+        errorMessage={errorMessage}
+        isPresentingBuiltInBrowser={isPresentingBuiltInBrowser}
+        isValidatingMuse={isValidatingMuse}
+        isGoogleOAuth={isGoogleOAuth}
+        isTraeAuth={isTraeAuth}
+        isCodexAuth={isCodexAuth}
+        supportsDeviceOrPollFlow={supportsDeviceOrPollFlow}
+        isTrueDeviceCode={isTrueDeviceCode}
+        supportsWebViewFlow={supportsWebViewFlow}
+        widgetStyle={widgetStyle}
+        isDeviceLoginPresented={isDeviceLoginPresented}
+        setIsDeviceLoginPresented={setIsDeviceLoginPresented}
+        onCancel={onCancel}
+        onSaveManual={handleSaveManual}
+        onPasteClipboard={handlePasteClipboard}
+        onImportFromKeychain={handleImportFromKeychain}
+        onBuiltInBrowserLogin={handleBuiltInBrowserWebLogin}
+        onGoogleOAuthLogin={handleGoogleOAuthWebLogin}
+        onTraeLogin={handleTraeWebLogin}
+        onCodexLogin={handleCodexWebLogin}
+        onDeviceCompleted={finalizeAccountWithEnvelope}
+        embedded={props.embedded}
       />
     )
   }
@@ -1122,6 +1168,24 @@ export function ProviderPickerSheet(props: {
     })
   }
 
+  if (isNativeMac && selectedProviderForForm) {
+    return (
+      <AddAccountSheet
+        key={`mac-add-form-${selectedProviderForForm.provider}-${selectedProviderForForm.nonce}`}
+        initialProviderId={selectedProviderForForm.provider}
+        defaultSynchronizable={props.defaultSynchronizable}
+        startWithPicker={false}
+        embedded={embedded}
+        isPushed={true}
+        onCancel={() => setSelectedProviderForForm(null)}
+        onAccountCreated={(account, envelope, style) => {
+          onAccountCreated(account, envelope, style)
+          setSelectedProviderForForm(null)
+        }}
+      />
+    )
+  }
+
   const listContent = (
     <List
       navigationTitle={localize(`选择供应商 (${filteredProviders.length})`)}
@@ -1307,6 +1371,54 @@ export function ProviderPickerSheet(props: {
     </List>
   )
 
+  const macListContent = (
+    <ScrollView navigationTitle={localize(`选择供应商 (${filteredProviders.length})`)} toolbar={{
+      cancellationAction: embedded ? undefined : <Button title={localize("关闭")} action={onClose} />,
+    }}>
+      <MacPageContent>
+        <TextField
+          title={localize("搜索")}
+          prompt={localize("搜索 78 家 AI 供应商名称或域名")}
+          value={searchText}
+          onChanged={setSearchText}
+          frame={{ maxWidth: "infinity", minHeight: 34 }}
+        />
+        <Picker title={localize("接入路径筛选")} value={routeFilter} onChanged={(v: string) => setRouteFilter(v as ProviderRouteCategory | "all")} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+          <Text tag="all">{localize("全部路径 (78)")}</Text>
+          <Text tag="direct_api">{localize("直连 API 密钥 (39)")}</Text>
+          <Text tag="gateway">{localize("自建/聚合网关 (5)")}</Text>
+          <Text tag="device_oauth">{localize("OAuth 设备码与轮询 (7)")}</Text>
+          <Text tag="google_oauth">{localize("Google 原生 OAuth (1)")}</Text>
+          <Text tag="web_session">{localize("Web 会话与工作台 (25)")}</Text>
+        </Picker>
+        <VStack alignment="leading" spacing={8} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+          {grouped.flatMap((group) => [
+            <Text key={`mac-letter-${group.letter}`} font="headline" foregroundStyle="secondaryLabel" padding={{ top: 8 }}>{group.letter}</Text>,
+            ...group.items.map((item) => (
+              <Button key={item.id} buttonStyle="plain" action={() => handleAddProvider(item.id)}>
+                <HStack alignment="center" spacing={12} padding={12} frame={{ maxWidth: "infinity", alignment: "leading" }}
+                  {...glassCardSurface(providerCardFill(item.id), 14)}>
+                  <ProviderIconView provider={item.id} size={36} />
+                  <VStack alignment="leading" spacing={3} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                    <HStack spacing={6}>
+                      <Text font="headline" lineLimit={1}>{localize(item.displayName)}</Text>
+                      <Text font="caption2" foregroundStyle="secondaryLabel" padding={{ horizontal: 6, vertical: 1 }} background={<Capsule fill="quaternarySystemFill" />} lineLimit={1}>
+                        {localize(loginMethodBadgeText(item.loginMethod))}
+                      </Text>
+                    </HStack>
+                    <Text font="caption" foregroundStyle="secondaryLabel" lineLimit={2}>{localize(item.endpointSummary)}</Text>
+                  </VStack>
+                  <Image systemName="chevron.right" font="caption" foregroundStyle="secondaryLabel" />
+                </HStack>
+              </Button>
+            )),
+          ])}
+        </VStack>
+      </MacPageContent>
+    </ScrollView>
+  )
+
+  if (isNativeMac) return embedded ? macListContent : <NavigationStack>{macListContent}</NavigationStack>
   if (embedded) {
     return listContent
   }

@@ -23,6 +23,8 @@ import { WidgetPreviewSheet } from "../widgets"
 import { WidgetProgressStylePicker } from "../widgets/components/WidgetProgressStylePicker"
 import { WidgetGuideSheet } from "./WidgetGuideSheet"
 import { ReleaseNotesSheet } from "./ReleaseNotesSheet"
+import { MacSettingsView } from "./MacSettingsView"
+import { isNativeMac } from "../utils/platform"
 
 export function SettingsView(props: {
   settings: DashboardSettings
@@ -60,6 +62,10 @@ export function SettingsView(props: {
     onOpenChangelog,
     onDismiss,
   } = props
+
+  if (isNativeMac) {
+    return <MacSettingsView {...props} />
+  }
 
   const [isClearCacheConfirmPresented, setIsClearCacheConfirmPresented] =
     useState<boolean>(false)

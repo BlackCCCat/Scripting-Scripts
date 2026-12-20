@@ -31,6 +31,7 @@ import { computeAccountOverallQuota, maskIdentity, remainingQuotaColor } from ".
 import { dashboardQuotaColor, useDashboardMetricAnimation } from "../utils/dashboard_metric_animation"
 import { glassCardSurface } from "./GlassCardSurface"
 import { ProviderIconView } from "./ProviderIconView"
+import { isNativeMac } from "../utils/platform"
 
 const neutralCardAccent = "#8E8E93"
 
@@ -251,6 +252,7 @@ export function DashboardOverviewSection(props: DashboardOverviewSectionProps) {
 
       <LazyVGrid
         {...overviewRowProps()}
+        padding={isNativeMac ? { horizontal: 12, vertical: 6 } : undefined}
         columns={[
           { size: { type: "flexible", min: 0 }, spacing: 8 },
           { size: { type: "flexible", min: 0 }, spacing: 8 },
@@ -321,6 +323,7 @@ function AverageQuotaOverview(props: {
   return (
     <Button
       {...overviewRowProps()}
+      padding={isNativeMac ? { horizontal: 12, vertical: 6 } : undefined}
       {...metrics.lifecycle}
       buttonStyle="plain"
       accessibilityHint={localize("编辑账号卡片")}
@@ -416,7 +419,7 @@ function WalletOverview(props: WalletOverviewProps) {
     <VStack
       alignment="leading"
       spacing={4}
-      padding={10}
+      padding={isNativeMac ? { horizontal: 12, vertical: 16 } : 10}
       frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "topLeading" }}
       {...glassCardSurface(backgroundGradient, 14, undefined, metrics.animate("balance"))}
       {...metrics.lifecycle}

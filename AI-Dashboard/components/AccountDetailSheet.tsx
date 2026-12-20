@@ -64,6 +64,8 @@ import { AccountDetailQuotaSection } from "./AccountDetailQuotaSection"
 import { ProviderCardBackground } from "./ProviderCardBackground"
 import { ProviderIconView } from "./ProviderIconView"
 import { DeviceCodeLoginSheet } from "./DeviceCodeLoginSheet"
+import { MacAccountDetailView } from "./MacAccountDetailView"
+import { isNativeMac } from "../utils/platform"
 
 
 function getDemoApiKey(provider: ProviderId): string {
@@ -632,6 +634,55 @@ export function AccountDetailSheet(props: {
       controller.dispose()
       setIsReauthenticating(false)
     }
+  }
+
+  if (isNativeMac) {
+    return (
+      <MacAccountDetailView
+        account={account}
+        meta={meta}
+        snapshot={snapshot}
+        state={state}
+        isDemoMode={isDemoMode}
+        animationsEnabled={props.animationsEnabled}
+        displayName={displayName}
+        setDisplayName={setDisplayName}
+        widgetOrder={widgetOrder}
+        setWidgetOrder={setWidgetOrder}
+        isEnabled={isEnabled}
+        setIsEnabled={setIsEnabled}
+        serverAddress={serverAddress}
+        setServerAddress={setServerAddress}
+        isApiKeyAccount={Boolean(isApiKeyAccount)}
+        apiKeyToDisplay={apiKeyToDisplay}
+        isApiKeyRevealed={isApiKeyRevealed}
+        setIsApiKeyRevealed={setIsApiKeyRevealed}
+        newCredentialInput={newCredentialInput}
+        setNewCredentialInput={setNewCredentialInput}
+        errorMessage={errorMessage}
+        isGoogleOAuth={isGoogleOAuth}
+        isTraeAuth={isTraeAuth}
+        isCodexAuth={isCodexAuth}
+        supportsDeviceOrPollFlow={supportsDeviceOrPollFlow}
+        supportsWebViewFlow={supportsWebViewFlow}
+        isPresentingBuiltInBrowser={isPresentingBuiltInBrowser}
+        isReauthenticating={isReauthenticating}
+        widgetStyle={widgetStyle}
+        isDeviceLoginPresented={isDeviceLoginPresented}
+        setIsDeviceLoginPresented={setIsDeviceLoginPresented}
+        onSave={handleSaveChanges}
+        onCopyApiKey={handleCopyApiKey}
+        onImportFromKeychain={handleImportFromKeychain}
+        onGoogleOAuthRelogin={handleGoogleOAuthRelogin}
+        onTraeRelogin={handleTraeRelogin}
+        onCodexWebRelogin={handleCodexWebRelogin}
+        onBuiltInBrowserRelogin={handleBuiltInBrowserRelogin}
+        onDeviceCompleted={handleEnvelopeUpdated}
+        onClose={onClose}
+        onDelete={() => { onDeleteAccount(account.id); onClose() }}
+        onRefresh={() => { onRefreshAccount(account); onClose() }}
+      />
+    )
   }
 
   const formContent = (

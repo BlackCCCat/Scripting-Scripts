@@ -83,6 +83,7 @@ import { DashboardOverviewSection } from "./DashboardOverviewSection"
 import { ProviderCatalogView } from "./ProviderCatalogView"
 import { useReleaseNotesSheet } from "./ReleaseNotesSheet"
 import { SettingsView } from "./SettingsView"
+import { isNativeMac } from "../utils/platform"
 import {
   CodexResetStatus,
   fetchCodexResetStatus,
@@ -947,6 +948,7 @@ export function DashboardRootView(props: {
       <VStack
         key={acc.id}
         alignment="leading"
+        padding={isNativeMac ? { horizontal: 12, vertical: 6 } : undefined}
         frame={{ maxWidth: "infinity", alignment: "leading" }}
         listRowInsets={0}
         listRowSeparator="hidden"
@@ -1092,15 +1094,13 @@ export function DashboardRootView(props: {
       toolbar={{
         topBarLeading: (
           <HStack spacing={12}>
-            {isHomeScreen ? (
-              renderTabSwitchMenu()
-            ) : (
+            {isHomeScreen ? renderTabSwitchMenu() : !isNativeMac ? (
               <Button
                 title={localize("退出")}
                 systemImage="xmark"
                 action={() => dismiss()}
               />
-            )}
+            ) : null}
             <Button
               title={localize("编辑")}
               systemImage="pencil"
