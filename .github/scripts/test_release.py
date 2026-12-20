@@ -42,6 +42,17 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse(release.release_has_state({"body": "manually edited notes"}))
         self.assertTrue(release.release_has_state({"body": release.MARKER + "{} -->"}))
 
+    def test_recover_state_uses_rolling_tag_as_baseline(self):
+        with patch.object(release, "run", return_value="a" * 40):
+            state = release.recover_state(
+                "demo/repo",
+                {"A": "current-tree", "B": "current-tree"},
+                {"A.scripting": "sha256:a"},
+            )
+        self.assertEqual(state, {
+            "A": {"tree": "", "commit": "a" * 40, "digest": "sha256:a"},
+        })
+
     def test_archive_layout_and_reproducibility(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

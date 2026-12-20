@@ -265,6 +265,25 @@ def update_release_notes(repo, notes):
     run("gh", "api", "-X", "PATCH", f"repos/{repo}/releases/{release_id}", "--input", payload)
 
 
+def recover_state(repo, trees, assets):
+    """Recover the previous packaging baseline from the rolling tag."""
+    try:
+        commit = run("gh", "api", f"repos/{repo}/git/ref/tags/{TAG}", "--jq", ".object.sha")
+    except subprocess.CalledProcessError:
+        return {}
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        return {}
+    return {
+        name: {
+            "tree": "",
+            "commit": commit,
+            "digest": assets[name + ".scripting"],
+        }
+        for name in trees
+        if name + ".scripting" in assets
+    }
+
+
 def verify_release_notes(repo):
     data = json.loads(run("gh", "api", f"repos/{repo}/releases/tags/{TAG}"))
     if not release_has_state(data):
@@ -279,6 +298,7 @@ def publish(output):
     existing = run("gh", "release", "list", "--limit", "1000", "--json", "tagName",
                    "--jq", '.[] | select(.tagName == "latest") | .tagName')
     data = release() if existing else None
+    assets = digests(data) if data else {}
     rebuild_state = False
     if data:
         try:
@@ -288,11 +308,13 @@ def publish(output):
             # description. Rebuild the state once instead of blocking all future
             # releases; this deliberately repackages every current project.
             print(f"Warning: {exc} Rebuilding latest from existing assets.", flush=True)
-            previous = {}
+            previous = recover_state(repo, trees, assets)
+            if previous:
+                baseline = next(iter(previous.values()))["commit"]
+                print(f"Recovered packaging baseline at {baseline[:7]}.", flush=True)
             rebuild_state = True
     else:
         previous = {}
-    assets = digests(data) if data else {}
     selected = select("all" if rebuild_state else os.environ.get("FOLDERS", ""), trees, previous, assets)
     removed = sorted(previous.keys() - trees.keys())
     if not selected and not removed:
