@@ -327,7 +327,11 @@ export function Header({ monitor, onSelect }: { monitor: Monitor; onSelect?: () 
                 systemName="circle.fill"
                 font={8}
                 foregroundStyle={
-                  warning.length ? "systemOrange" : state.paused || !state.sample ? "systemGray" : "systemGreen"
+                  warning.length
+                    ? "systemOrange"
+                    : state.paused || !state.sample
+                      ? "systemGray"
+                      : "systemGreen"
                 }
               />
               <Text font="subheadline" foregroundStyle="secondaryLabel" lineLimit={1}>
@@ -375,19 +379,17 @@ export function SamplingWarning({ monitor, state }: { monitor: Monitor; state: S
   )
 }
 
-export function Dashboard({ monitor }: { monitor: Monitor }) {
+export function Dashboard({ monitor, homeTab = false }: { monitor: Monitor; homeTab?: boolean }) {
   const state = useSnapshot(monitor, layoutInputs)
   useEffect(() => {
     monitor.start()
     return () => monitor.stop()
   }, [monitor])
   return (
-    <NavigationStack>
-      <ScrollView
-        navigationTitle="SysInfo"
-        background={{ light: "#F1F3F7", dark: "systemGroupedBackground" }}
-        toolbar={{ topBarTrailing: <Controls monitor={monitor} /> }}
-      >
+    <NavigationStack
+      background={homeTab ? "systemBackground" : { light: "#F1F3F7", dark: "systemGroupedBackground" }}
+    >
+      <ScrollView navigationTitle="SysInfo" toolbar={{ topBarTrailing: <Controls monitor={monitor} /> }}>
         <VStack spacing={11} padding={{ horizontal: 18, top: 4, bottom: 18 }}>
           <Header monitor={monitor} />
           <SamplingWarning monitor={monitor} state={state} />
