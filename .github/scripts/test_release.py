@@ -37,6 +37,11 @@ class ReleaseTests(unittest.TestCase):
         for assets in ({}, {"A.scripting": "wrong"}):
             self.assertEqual(release.select("auto", trees, state, assets), ["A"])
 
+    def test_missing_release_state_is_detected_for_rebuild(self):
+        self.assertFalse(release.release_has_state({"body": ""}))
+        self.assertFalse(release.release_has_state({"body": "manually edited notes"}))
+        self.assertTrue(release.release_has_state({"body": release.MARKER + "{} -->"}))
+
     def test_archive_layout_and_reproducibility(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -67,6 +72,10 @@ class ReleaseTests(unittest.TestCase):
             calls.append(args)
             if args[:2] == ("gh", "release") and args[2] == "list":
                 return "latest"
+            if args[:2] == ("gh", "api") and "releases/tags/latest" in args[2]:
+                if "--jq" in args:
+                    return "1"
+                return json.dumps({"body": release.MARKER + "{} -->"})
             if args[:2] == ("git", "log"):
                 return "b" * 40 + "\0title\n\nbody one\nbody two\0"
             return "b" * 40

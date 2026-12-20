@@ -246,6 +246,32 @@ def verify_download(url, digest):
         raise RuntimeError(f"Download verification failed: {url}")
 
 
+def release_has_state(data):
+    try:
+        read_state(data.get("body", ""))
+    except (KeyError, TypeError, ValueError):
+        return False
+    return True
+
+
+def update_release_notes(repo, notes):
+    """Update the body through the REST API so multiline notes are not lost."""
+    release_id = run("gh", "api", f"repos/{repo}/releases/tags/{TAG}", "--jq", ".id")
+    payload = notes.with_name("release-patch.json")
+    payload.write_text(json.dumps({
+        "name": "Latest",
+        "body": notes.read_text(encoding="utf-8"),
+    }, ensure_ascii=False), encoding="utf-8")
+    run("gh", "api", "-X", "PATCH", f"repos/{repo}/releases/{release_id}", "--input", payload)
+
+
+def verify_release_notes(repo):
+    data = json.loads(run("gh", "api", f"repos/{repo}/releases/tags/{TAG}"))
+    if not release_has_state(data):
+        raise RuntimeError("latest release notes were not saved with the scripting state marker")
+    return data
+
+
 def publish(output):
     repo = os.environ["GH_REPO"]
     head = run("git", "rev-parse", "HEAD")
@@ -253,9 +279,21 @@ def publish(output):
     existing = run("gh", "release", "list", "--limit", "1000", "--json", "tagName",
                    "--jq", '.[] | select(.tagName == "latest") | .tagName')
     data = release() if existing else None
-    previous = read_state(data["body"]) if data else {}
+    rebuild_state = False
+    if data:
+        try:
+            previous = read_state(data["body"])
+        except ValueError as exc:
+            # The assets are still usable even if somebody cleared the release
+            # description. Rebuild the state once instead of blocking all future
+            # releases; this deliberately repackages every current project.
+            print(f"Warning: {exc} Rebuilding latest from existing assets.", flush=True)
+            previous = {}
+            rebuild_state = True
+    else:
+        previous = {}
     assets = digests(data) if data else {}
-    selected = select(os.environ.get("FOLDERS", ""), trees, previous, assets)
+    selected = select("all" if rebuild_state else os.environ.get("FOLDERS", ""), trees, previous, assets)
     removed = sorted(previous.keys() - trees.keys())
     if not selected and not removed:
         print("Nothing to publish.")
@@ -295,7 +333,8 @@ def publish(output):
     if not draft:
         run("gh", "api", "-X", "PATCH", f"repos/{repo}/git/refs/tags/{TAG}",
             "-f", f"sha={head}", "-F", "force=true")
-    run("gh", "release", "edit", TAG, "--title", "Latest", "--latest", "--notes-file", notes)
+    update_release_notes(repo, notes)
+    retry(lambda: verify_release_notes(repo))
     print(f"Published {len(selected)} packages, retired {len(removed)}.")
 
 
