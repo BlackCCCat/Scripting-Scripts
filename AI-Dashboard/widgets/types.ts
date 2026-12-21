@@ -39,6 +39,8 @@ export type WidgetQuotaItem = {
 
 export type WidgetAccountData = {
   id: string
+  /** Source accounts when two single-quota accounts share a card. */
+  mergedAccountIds?: [string, string]
   provider: ProviderId
   displayName: string
   planName: string

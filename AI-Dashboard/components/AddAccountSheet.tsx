@@ -21,6 +21,7 @@ import {
   TextField,
   useEffect,
   useMemo,
+  useRef,
   useState,
   VStack,
 } from "scripting"
@@ -67,7 +68,8 @@ import { validateMuseAccount } from "../providers/muse"
 import { isNativeMac } from "../utils/platform"
 import { MacAddAccountView } from "./MacAddAccountView"
 import { MacPageContent } from "./MacPageLayout"
-
+import { presentLoginWebView } from "./MacWebViewLoginPage"
+import { authorizeMacAntigravity, authorizeMacCodex, authorizeMacTrae } from "../services/mac_oauth"
 
 export function AddAccountSheet(props: {
   initialProviderId?: ProviderId
@@ -92,7 +94,6 @@ export function AddAccountSheet(props: {
     onAccountCreated,
   } = props
 
-  const isEnglish = getDashboardLanguage() === "en"
   const [isPickingProvider, setIsPickingProvider] =
     useState<boolean>(startWithPicker)
   const [selectedProviderId, setSelectedProviderId] =
@@ -116,6 +117,8 @@ export function AddAccountSheet(props: {
   const [isPresentingBuiltInBrowser, setIsPresentingBuiltInBrowser] =
     useState<boolean>(false)
   const [isValidatingMuse, setIsValidatingMuse] = useState(false)
+  const disposed = useRef(false)
+  useEffect(() => () => { disposed.current = true }, [])
 
   // 子 Sheet 控制：设备码登录
   const [isDeviceLoginPresented, setIsDeviceLoginPresented] =
@@ -206,17 +209,19 @@ export function AddAccountSheet(props: {
   }
 
   const finalizeAccountWithEnvelope = (
-    envelope: ProviderCredentialEnvelope
+    envelope: ProviderCredentialEnvelope,
+    name = displayName,
+    region = selectedRegion,
   ) => {
     const accountId = UUID.string()
     const effectiveRegion = meta.requiresRegion
-      ? selectedRegion
+      ? region
       : envelope.metadata.region
     const isWbGlobal =
       selectedProviderId === "workBuddy" && effectiveRegion === "global"
     const fallbackName = isWbGlobal ? "Workbuddy AI" : defaultDisplayName
     const finalName =
-      displayName.trim() ||
+      name.trim() ||
       (envelope.metadata.displayName
         ? `${fallbackName} (${envelope.metadata.displayName})`
         : fallbackName)
@@ -256,29 +261,53 @@ export function AddAccountSheet(props: {
     }
   }
 
-  const handleSaveManual = async () => {
+  const saveCredential = async (rawInput: string, name: string, region: string) => {
     if (isValidatingMuse) return
     try {
       setErrorMessage(null)
       const envelope = buildCredentialEnvelope({
         provider: selectedProviderId,
-        rawInput: rawCredential,
+        rawInput,
         serverAddress: meta.requiresGatewayAddress ? serverAddress : undefined,
-        region: meta.requiresRegion ? selectedRegion : undefined,
+        region: meta.requiresRegion ? region : undefined,
       })
       if (selectedProviderId === "muse") {
         setIsValidatingMuse(true)
         await validateMuseAccount(envelope)
+        if (disposed.current) return
       }
-      finalizeAccountWithEnvelope(envelope)
+      finalizeAccountWithEnvelope(envelope, name, region)
     } catch (err) {
+      if (disposed.current) return
       setErrorMessage(
         err instanceof Error ? err.message : "凭证校验未通过，请检查输入格式"
       )
       HapticFeedback.notificationError()
     } finally {
-      setIsValidatingMuse(false)
+      if (!disposed.current && selectedProviderId === "muse") setIsValidatingMuse(false)
     }
+  }
+
+  const handleSaveManual = () => saveCredential(rawCredential, displayName, selectedRegion)
+
+  const importMacCredential = async (
+    value: string,
+    metadata?: ProviderCredentialEnvelope["metadata"],
+  ) => {
+    const name = displayName.trim() || metadata?.displayName || ""
+    const region = meta.requiresRegion ? metadata?.region || selectedRegion : selectedRegion
+    setErrorMessage(null)
+    setShowPlainCredential(false)
+    setRawCredential(value)
+    setDisplayName(name)
+    setSelectedRegion(region)
+    // Let the user verify the destination before sending a credential to a custom gateway.
+    if (meta.requiresGatewayAddress) {
+      if (!serverAddress.trim() && metadata?.serverAddress) setServerAddress(metadata.serverAddress)
+      return
+    }
+    // The picker has already confirmed the import. Do not read the previous render's draft.
+    await saveCredential(value, name, region)
   }
 
   /**
@@ -290,11 +319,8 @@ export function AddAccountSheet(props: {
     setErrorMessage(null)
     const controller = new WebViewController({ ephemeral: true })
     try {
-      void controller.loadURL(meta.webSessionProfile.loginURL)
-      await controller.present({
-        navigationTitle: localize(`登录 ${meta.displayName}`),
-        fullscreen: false,
-      })
+      await controller.loadURL(meta.webSessionProfile.loginURL)
+      await presentLoginWebView(controller, localize(`登录 ${meta.displayName}`), meta.webSessionProfile.loginURL)
       const envelope = await extractWebSessionFromController(
         selectedProviderId,
         controller
@@ -317,12 +343,23 @@ export function AddAccountSheet(props: {
   }
 
   /**
-   * Google OAuth 网页授权（适用于 Antigravity 和 Gemini）
+   * Antigravity 的 Google OAuth 网页授权
    */
   const handleGoogleOAuthWebLogin = async () => {
     if (isPresentingBuiltInBrowser) return
     setIsPresentingBuiltInBrowser(true)
     setErrorMessage(null)
+    if (isNativeMac) {
+      try {
+        await authorizeMacAntigravity(finalizeAccountWithEnvelope)
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : "Google 授权登录未完成，请重试")
+        HapticFeedback.notificationError()
+      } finally {
+        setIsPresentingBuiltInBrowser(false)
+      }
+      return
+    }
     const controller = new WebViewController({ ephemeral: false })
     let capturedCode: string | null = null
     controller.shouldAllowRequest = async (req) => {
@@ -345,11 +382,8 @@ export function AddAccountSheet(props: {
 
     try {
       const authUrl = buildAntigravityAuthURL()
-      void controller.loadURL(authUrl)
-      await controller.present({
-        navigationTitle: localize("Google 授权登录"),
-        fullscreen: false,
-      })
+      await controller.loadURL(authUrl)
+      await presentLoginWebView(controller, localize("Google 授权登录"), authUrl)
       if (capturedCode) {
         const tokenResult = await exchangeAntigravityCode(capturedCode)
         const envelope: ProviderCredentialEnvelope = {
@@ -384,6 +418,17 @@ export function AddAccountSheet(props: {
     if (isPresentingBuiltInBrowser) return
     setIsPresentingBuiltInBrowser(true)
     setErrorMessage(null)
+    if (isNativeMac) {
+      try {
+        await authorizeMacTrae(selectedRegion, finalizeAccountWithEnvelope)
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : "Trae 授权登录未完成，请重试")
+        HapticFeedback.notificationError()
+      } finally {
+        setIsPresentingBuiltInBrowser(false)
+      }
+      return
+    }
     const controller = new WebViewController({ ephemeral: false })
     let capturedRefreshToken: string | null = null
     let capturedUid = ""
@@ -414,11 +459,8 @@ export function AddAccountSheet(props: {
 
     const authPlan = buildTraeAuthURL(selectedRegion)
     try {
-      void controller.loadURL(authPlan.url)
-      await controller.present({
-        navigationTitle: localize(`登录 TRAE (${selectedRegion === "global" ? "国际站" : "中国站"})`),
-        fullscreen: false,
-      })
+      await controller.loadURL(authPlan.url)
+      await presentLoginWebView(controller, localize(`登录 TRAE (${selectedRegion === "global" ? "国际站" : "中国站"})`), authPlan.url)
       if (capturedRefreshToken) {
         const exchanged = await exchangeTraeToken(
           capturedRefreshToken,
@@ -459,6 +501,17 @@ export function AddAccountSheet(props: {
     if (isPresentingBuiltInBrowser) return
     setIsPresentingBuiltInBrowser(true)
     setErrorMessage(null)
+    if (isNativeMac) {
+      try {
+        await authorizeMacCodex(finalizeAccountWithEnvelope)
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : "OpenAI 授权登录未完成，请重试")
+        HapticFeedback.notificationError()
+      } finally {
+        setIsPresentingBuiltInBrowser(false)
+      }
+      return
+    }
     const controller = new WebViewController({ ephemeral: false })
     let capturedCode: string | null = null
     const authPlan = buildCodexWebAuthPlan()
@@ -488,11 +541,8 @@ export function AddAccountSheet(props: {
       return "cancel"
     }
     try {
-      void controller.loadURL(authPlan.url)
-      await controller.present({
-        navigationTitle: localize("OpenAI 授权登录"),
-        fullscreen: false,
-      })
+      await controller.loadURL(authPlan.url)
+      await presentLoginWebView(controller, localize("OpenAI 授权登录"), authPlan.url)
       if (callbackError) throw new Error(callbackError)
       if (!capturedCode) {
         throw new Error("未收到 OpenAI 授权回调，账号未添加。请完成网页授权后再关闭窗口，或使用设备码登录")
@@ -547,31 +597,10 @@ export function AddAccountSheet(props: {
     selectedProviderId === "copilot" || selectedProviderId === "kimiCode"
 
   const supportsWebViewFlow = Boolean(meta.webSessionProfile)
-  const hasAnyOnlineFlow =
-    isGoogleOAuth ||
-    isTraeAuth ||
-    isCodexAuth ||
-    supportsDeviceOrPollFlow ||
-    supportsWebViewFlow
-
-  if (isEmbeddedPickerFlow) {
+  if (isEmbeddedPickerFlow || isPickingProvider) {
     return (
       <ProviderPickerSheet
-        selectedId={selectedProviderId}
-        defaultSynchronizable={defaultSynchronizable}
-        embedded={true}
-        zoomNamespace={props.zoomNamespace}
-        navigationTransition={props.navigationTransition}
-        onAccountCreated={onAccountCreated}
-        onClose={onCancel}
-      />
-    )
-  }
-
-  if (isPickingProvider) {
-    return (
-      <ProviderPickerSheet
-        selectedId={hasUserSelectedProvider ? selectedProviderId : null}
+        selectedId={isEmbeddedPickerFlow || hasUserSelectedProvider ? selectedProviderId : null}
         defaultSynchronizable={defaultSynchronizable}
         embedded={props.embedded}
         zoomNamespace={props.zoomNamespace}
@@ -585,7 +614,6 @@ export function AddAccountSheet(props: {
   if (isNativeMac) {
     return (
       <MacAddAccountView
-        provider={selectedProviderId}
         meta={meta}
         defaultDisplayName={defaultDisplayName}
         displayName={displayName}
@@ -613,7 +641,7 @@ export function AddAccountSheet(props: {
         onCancel={onCancel}
         onSaveManual={handleSaveManual}
         onPasteClipboard={handlePasteClipboard}
-        onImportFromKeychain={handleImportFromKeychain}
+        onImportFromKeychain={importMacCredential}
         onBuiltInBrowserLogin={handleBuiltInBrowserWebLogin}
         onGoogleOAuthLogin={handleGoogleOAuthWebLogin}
         onTraeLogin={handleTraeWebLogin}
@@ -623,6 +651,14 @@ export function AddAccountSheet(props: {
       />
     )
   }
+
+  const isEnglish = getDashboardLanguage() === "en"
+  const hasAnyOnlineFlow =
+    isGoogleOAuth ||
+    isTraeAuth ||
+    isCodexAuth ||
+    supportsDeviceOrPollFlow ||
+    supportsWebViewFlow
 
   const formContent = (
     <Form
@@ -1186,7 +1222,52 @@ export function ProviderPickerSheet(props: {
     )
   }
 
-  const listContent = (
+  const listContent = isNativeMac ? (
+    <ScrollView navigationTitle={localize(`选择供应商 (${filteredProviders.length})`)} toolbar={{
+      cancellationAction: embedded ? undefined : <Button title={localize("关闭")} action={onClose} />,
+    }}>
+      <MacPageContent>
+        <TextField
+          title={localize("搜索")}
+          prompt={localize("搜索 78 家 AI 供应商名称或域名")}
+          value={searchText}
+          onChanged={setSearchText}
+          frame={{ maxWidth: "infinity", minHeight: 34 }}
+        />
+        <Picker title={localize("接入路径筛选")} value={routeFilter} onChanged={(v: string) => setRouteFilter(v as ProviderRouteCategory | "all")} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+          <Text tag="all">{localize("全部路径 (78)")}</Text>
+          <Text tag="direct_api">{localize("直连 API 密钥 (39)")}</Text>
+          <Text tag="gateway">{localize("自建/聚合网关 (5)")}</Text>
+          <Text tag="device_oauth">{localize("OAuth 设备码与轮询 (7)")}</Text>
+          <Text tag="google_oauth">{localize("Google 原生 OAuth (1)")}</Text>
+          <Text tag="web_session">{localize("Web 会话与工作台 (25)")}</Text>
+        </Picker>
+        <VStack alignment="leading" spacing={8} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+          {grouped.flatMap((group) => [
+            <Text key={`mac-letter-${group.letter}`} font="headline" foregroundStyle="secondaryLabel" padding={{ top: 8 }}>{group.letter}</Text>,
+            ...group.items.map((item) => (
+              <Button key={item.id} buttonStyle="plain" action={() => handleAddProvider(item.id)}>
+                <HStack alignment="center" spacing={12} padding={12} frame={{ maxWidth: "infinity", alignment: "leading" }}
+                  {...glassCardSurface(providerCardFill(item.id), 14)}>
+                  <ProviderIconView provider={item.id} size={36} />
+                  <VStack alignment="leading" spacing={3} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                    <HStack spacing={6}>
+                      <Text font="headline" lineLimit={1}>{localize(item.displayName)}</Text>
+                      <Text font="caption2" foregroundStyle="secondaryLabel" padding={{ horizontal: 6, vertical: 1 }} background={<Capsule fill="quaternarySystemFill" />} lineLimit={1}>
+                        {localize(loginMethodBadgeText(item.loginMethod))}
+                      </Text>
+                    </HStack>
+                    <Text font="caption" foregroundStyle="secondaryLabel" lineLimit={2}>{localize(item.endpointSummary)}</Text>
+                  </VStack>
+                  <Image systemName="chevron.right" font="caption" foregroundStyle="secondaryLabel" />
+                </HStack>
+              </Button>
+            )),
+          ])}
+        </VStack>
+      </MacPageContent>
+    </ScrollView>
+  ) : (
     <List
       navigationTitle={localize(`选择供应商 (${filteredProviders.length})`)}
       tint="systemIndigo"
@@ -1371,57 +1452,5 @@ export function ProviderPickerSheet(props: {
     </List>
   )
 
-  const macListContent = (
-    <ScrollView navigationTitle={localize(`选择供应商 (${filteredProviders.length})`)} toolbar={{
-      cancellationAction: embedded ? undefined : <Button title={localize("关闭")} action={onClose} />,
-    }}>
-      <MacPageContent>
-        <TextField
-          title={localize("搜索")}
-          prompt={localize("搜索 78 家 AI 供应商名称或域名")}
-          value={searchText}
-          onChanged={setSearchText}
-          frame={{ maxWidth: "infinity", minHeight: 34 }}
-        />
-        <Picker title={localize("接入路径筛选")} value={routeFilter} onChanged={(v: string) => setRouteFilter(v as ProviderRouteCategory | "all")} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-          <Text tag="all">{localize("全部路径 (78)")}</Text>
-          <Text tag="direct_api">{localize("直连 API 密钥 (39)")}</Text>
-          <Text tag="gateway">{localize("自建/聚合网关 (5)")}</Text>
-          <Text tag="device_oauth">{localize("OAuth 设备码与轮询 (7)")}</Text>
-          <Text tag="google_oauth">{localize("Google 原生 OAuth (1)")}</Text>
-          <Text tag="web_session">{localize("Web 会话与工作台 (25)")}</Text>
-        </Picker>
-        <VStack alignment="leading" spacing={8} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-          {grouped.flatMap((group) => [
-            <Text key={`mac-letter-${group.letter}`} font="headline" foregroundStyle="secondaryLabel" padding={{ top: 8 }}>{group.letter}</Text>,
-            ...group.items.map((item) => (
-              <Button key={item.id} buttonStyle="plain" action={() => handleAddProvider(item.id)}>
-                <HStack alignment="center" spacing={12} padding={12} frame={{ maxWidth: "infinity", alignment: "leading" }}
-                  {...glassCardSurface(providerCardFill(item.id), 14)}>
-                  <ProviderIconView provider={item.id} size={36} />
-                  <VStack alignment="leading" spacing={3} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-                    <HStack spacing={6}>
-                      <Text font="headline" lineLimit={1}>{localize(item.displayName)}</Text>
-                      <Text font="caption2" foregroundStyle="secondaryLabel" padding={{ horizontal: 6, vertical: 1 }} background={<Capsule fill="quaternarySystemFill" />} lineLimit={1}>
-                        {localize(loginMethodBadgeText(item.loginMethod))}
-                      </Text>
-                    </HStack>
-                    <Text font="caption" foregroundStyle="secondaryLabel" lineLimit={2}>{localize(item.endpointSummary)}</Text>
-                  </VStack>
-                  <Image systemName="chevron.right" font="caption" foregroundStyle="secondaryLabel" />
-                </HStack>
-              </Button>
-            )),
-          ])}
-        </VStack>
-      </MacPageContent>
-    </ScrollView>
-  )
-
-  if (isNativeMac) return embedded ? macListContent : <NavigationStack>{macListContent}</NavigationStack>
-  if (embedded) {
-    return listContent
-  }
-
-  return <NavigationStack>{listContent}</NavigationStack>
+  return embedded ? listContent : <NavigationStack>{listContent}</NavigationStack>
 }

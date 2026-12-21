@@ -11,30 +11,22 @@ import {
   useState,
   VStack,
 } from "scripting"
-import type { ProviderCredentialEnvelope, ProviderId, ProviderMeta } from "../models/types"
+import type { ProviderCredentialEnvelope, ProviderMeta } from "../models/types"
 import { localize } from "../utils/localization"
 import { loginMethodBadgeText, routeCategoryTitle } from "../utils/theme"
-import type { WidgetStyleSelection } from "../utils/widget_progress_style"
+import type { useProviderWidgetStyleDraft } from "./ProviderWidgetStyleSection"
 import { WidgetProgressStylePicker } from "../widgets/components/WidgetProgressStylePicker"
 import { WidgetPreviewSizePicker, widgetPreviewFrame } from "../widgets/components/WidgetPreviewSizePicker"
-import type { WidgetPreviewFamily } from "../widgets/components/WidgetPreviewSizePicker"
 import { WidgetPreviewCard } from "../widgets/components/WidgetPreviewCard"
 import { WidgetRootView } from "../widgets/WidgetRootView"
 import { makeWidgetStyleSample } from "../widgets/style_sample"
 import { loadDashboardSettings } from "../utils/credential_store"
 import { ProviderIconView } from "./ProviderIconView"
+import { MacKeychainPicker, type MacCredentialImport } from "./MacKeychainPicker"
 import { DeviceCodeLoginSheet } from "./DeviceCodeLoginSheet"
 import { MacCard, MacPageContent } from "./MacPageLayout"
 
-type WidgetStyleDraft = {
-  value: WidgetStyleSelection
-  onChanged: (value: WidgetStyleSelection) => void
-  previewFamily: WidgetPreviewFamily
-  setPreviewFamily: (family: WidgetPreviewFamily) => void
-}
-
 export function MacAddAccountView(props: {
-  provider: ProviderId
   meta: ProviderMeta
   defaultDisplayName: string
   displayName: string
@@ -56,13 +48,13 @@ export function MacAddAccountView(props: {
   supportsDeviceOrPollFlow: boolean
   isTrueDeviceCode: boolean
   supportsWebViewFlow: boolean
-  widgetStyle: WidgetStyleDraft
+  widgetStyle: ReturnType<typeof useProviderWidgetStyleDraft>
   isDeviceLoginPresented: boolean
   setIsDeviceLoginPresented: (value: boolean) => void
   onCancel: () => void
   onSaveManual: () => void
   onPasteClipboard: () => void
-  onImportFromKeychain: () => void
+  onImportFromKeychain: MacCredentialImport
   onBuiltInBrowserLogin: () => void
   onGoogleOAuthLogin: () => void
   onTraeLogin: () => void
@@ -71,7 +63,6 @@ export function MacAddAccountView(props: {
   embedded?: boolean
 }) {
   const {
-    provider,
     meta,
     defaultDisplayName,
     displayName,
@@ -107,6 +98,7 @@ export function MacAddAccountView(props: {
     onDeviceCompleted,
     embedded = false,
   } = props
+  const provider = meta.id
   const [previewSettings] = useState(loadDashboardSettings)
   const previewFrame = widgetPreviewFrame(widgetStyle.previewFamily, 48)
   const previewData = {
@@ -133,7 +125,7 @@ export function MacAddAccountView(props: {
       sheet={{
         isPresented: isDeviceLoginPresented,
         onChanged: setIsDeviceLoginPresented,
-        content: <DeviceCodeLoginSheet provider={provider} region={selectedRegion} onCancel={() => setIsDeviceLoginPresented(false)} onCompleted={(envelope) => { setIsDeviceLoginPresented(false); onDeviceCompleted(envelope) }} />,
+        content: <DeviceCodeLoginSheet provider={provider} region={selectedRegion} embedded={embedded} onCancel={() => setIsDeviceLoginPresented(false)} onCompleted={(envelope) => { setIsDeviceLoginPresented(false); onDeviceCompleted(envelope) }} />,
       }}
     >
       <MacPageContent>
@@ -171,7 +163,7 @@ export function MacAddAccountView(props: {
           </> : null}
           {!isCodexAuth && supportsDeviceOrPollFlow ? authButton(isTrueDeviceCode ? "设备码授权登录" : "网页登录授权", isTrueDeviceCode ? "qrcode.viewfinder" : "person.badge.key.fill", () => setIsDeviceLoginPresented(true)) : null}
           {supportsWebViewFlow ? authButton("网页登录获取凭证", "person.badge.key.fill", onBuiltInBrowserLogin, true, isPresentingBuiltInBrowser) : null}
-          {authButton("从钥匙串导入凭据", "key.fill", onImportFromKeychain, true)}
+          <MacKeychainPicker meta={meta} onImport={onImportFromKeychain} />
         </VStack>)}
 
         {section(localize(meta.credentialLabel), <VStack alignment="leading" spacing={8}>

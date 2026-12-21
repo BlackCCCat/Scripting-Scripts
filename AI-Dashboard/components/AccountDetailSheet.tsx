@@ -66,7 +66,8 @@ import { ProviderIconView } from "./ProviderIconView"
 import { DeviceCodeLoginSheet } from "./DeviceCodeLoginSheet"
 import { MacAccountDetailView } from "./MacAccountDetailView"
 import { isNativeMac } from "../utils/platform"
-
+import { presentLoginWebView } from "./MacWebViewLoginPage"
+import { authorizeMacAntigravity, authorizeMacCodex, authorizeMacTrae } from "../services/mac_oauth"
 
 function getDemoApiKey(provider: ProviderId): string {
   switch (provider) {
@@ -158,7 +159,6 @@ export function AccountDetailSheet(props: {
   } = props
 
   const widgetStyle = useProviderWidgetStyleDraft(account.provider)
-  const isEnglish = getDashboardLanguage() === "en"
   const meta = getProviderMeta(account.provider)
   const existingEnvelope = !isDemoMode
     ? loadEnvelopeFromKeychain(
@@ -279,13 +279,6 @@ export function AccountDetailSheet(props: {
       : state.type === "idle"
         ? undefined
         : state.previous
-
-  const overall = computeAccountOverallQuota(snapshot)
-
-  const fingerprintPreview =
-    existingEnvelope?.metadata.sourceCredentialFingerprint?.slice(0, 16) ??
-    snapshot?.sourceCredentialFingerprint?.slice(0, 16) ??
-    localize("未生成")
 
   const handleSaveChanges = () => {
     try {
@@ -409,6 +402,17 @@ export function AccountDetailSheet(props: {
     if (isPresentingBuiltInBrowser) return
     setIsPresentingBuiltInBrowser(true)
     setErrorMessage(null)
+    if (isNativeMac) {
+      try {
+        await authorizeMacAntigravity(handleEnvelopeUpdated, existingEnvelope?.metadata)
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : "Google 授权登录未完成，请重试")
+        HapticFeedback.notificationError()
+      } finally {
+        setIsPresentingBuiltInBrowser(false)
+      }
+      return
+    }
     const controller = new WebViewController({ ephemeral: false })
     let capturedCode: string | null = null
     controller.shouldAllowRequest = async (req) => {
@@ -431,11 +435,8 @@ export function AccountDetailSheet(props: {
 
     try {
       const authUrl = buildAntigravityAuthURL()
-      void controller.loadURL(authUrl)
-      await controller.present({
-        navigationTitle: localize("Google 授权登录"),
-        fullscreen: false,
-      })
+      await controller.loadURL(authUrl)
+      await presentLoginWebView(controller, localize("Google 授权登录"), authUrl)
       if (capturedCode) {
         const tokenResult = await exchangeAntigravityCode(capturedCode)
         const envelope: ProviderCredentialEnvelope = {
@@ -468,6 +469,18 @@ export function AccountDetailSheet(props: {
     if (isPresentingBuiltInBrowser) return
     setIsPresentingBuiltInBrowser(true)
     setErrorMessage(null)
+    const region = (existingEnvelope?.metadata.region as "china" | "global") || "china"
+    if (isNativeMac) {
+      try {
+        await authorizeMacTrae(region, handleEnvelopeUpdated, existingEnvelope?.metadata)
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : "Trae 授权登录未完成，请重试")
+        HapticFeedback.notificationError()
+      } finally {
+        setIsPresentingBuiltInBrowser(false)
+      }
+      return
+    }
     const controller = new WebViewController({ ephemeral: false })
     let capturedRefreshToken: string | null = null
     let capturedUid = ""
@@ -496,14 +509,10 @@ export function AccountDetailSheet(props: {
       return true
     }
 
-    const region = (existingEnvelope?.metadata.region as "china" | "global") || "china"
     const authPlan = buildTraeAuthURL(region)
     try {
-      void controller.loadURL(authPlan.url)
-      await controller.present({
-        navigationTitle: localize(`登录 TRAE (${region === "global" ? "国际站" : "中国站"})`),
-        fullscreen: false,
-      })
+      await controller.loadURL(authPlan.url)
+      await presentLoginWebView(controller, localize(`登录 TRAE (${region === "global" ? "国际站" : "中国站"})`), authPlan.url)
       if (capturedRefreshToken) {
         const exchanged = await exchangeTraeToken(
           capturedRefreshToken,
@@ -542,6 +551,17 @@ export function AccountDetailSheet(props: {
     if (isPresentingBuiltInBrowser) return
     setIsPresentingBuiltInBrowser(true)
     setErrorMessage(null)
+    if (isNativeMac) {
+      try {
+        await authorizeMacCodex(handleEnvelopeUpdated, existingEnvelope?.metadata)
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : "OpenAI 授权登录未完成，请重试")
+        HapticFeedback.notificationError()
+      } finally {
+        setIsPresentingBuiltInBrowser(false)
+      }
+      return
+    }
     const controller = new WebViewController({ ephemeral: false })
     let capturedCode: string | null = null
     controller.shouldAllowRequest = async (req) => {
@@ -564,11 +584,8 @@ export function AccountDetailSheet(props: {
 
     const authPlan = buildCodexWebAuthPlan()
     try {
-      void controller.loadURL(authPlan.url)
-      await controller.present({
-        navigationTitle: localize("OpenAI 授权登录"),
-        fullscreen: false,
-      })
+      await controller.loadURL(authPlan.url)
+      await presentLoginWebView(controller, localize("OpenAI 授权登录"), authPlan.url)
       if (capturedCode) {
         const tokenResult = await exchangeCodexWebOAuthCode(
           capturedCode,
@@ -613,11 +630,8 @@ export function AccountDetailSheet(props: {
     setErrorMessage(null)
     const controller = new WebViewController({ ephemeral: true })
     try {
-      void controller.loadURL(meta.webSessionProfile.loginURL)
-      await controller.present({
-        navigationTitle: localize(`重新登录 ${meta.displayName}`),
-        fullscreen: false,
-      })
+      await controller.loadURL(meta.webSessionProfile.loginURL)
+      await presentLoginWebView(controller, localize(`重新登录 ${meta.displayName}`), meta.webSessionProfile.loginURL)
       const updatedEnvelope = await extractWebSessionFromController(
         account.provider,
         controller
@@ -642,7 +656,6 @@ export function AccountDetailSheet(props: {
         account={account}
         meta={meta}
         snapshot={snapshot}
-        state={state}
         isDemoMode={isDemoMode}
         animationsEnabled={props.animationsEnabled}
         displayName={displayName}
@@ -672,7 +685,13 @@ export function AccountDetailSheet(props: {
         setIsDeviceLoginPresented={setIsDeviceLoginPresented}
         onSave={handleSaveChanges}
         onCopyApiKey={handleCopyApiKey}
-        onImportFromKeychain={handleImportFromKeychain}
+        onImportFromKeychain={(value, metadata) => {
+          setErrorMessage(null)
+          setNewCredentialInput(value)
+          if (meta.requiresGatewayAddress && metadata?.serverAddress) {
+            setServerAddress(metadata.serverAddress)
+          }
+        }}
         onGoogleOAuthRelogin={handleGoogleOAuthRelogin}
         onTraeRelogin={handleTraeRelogin}
         onCodexWebRelogin={handleCodexWebRelogin}
@@ -681,9 +700,18 @@ export function AccountDetailSheet(props: {
         onClose={onClose}
         onDelete={() => { onDeleteAccount(account.id); onClose() }}
         onRefresh={() => { onRefreshAccount(account); onClose() }}
+        embedded={props.embedded}
       />
     )
   }
+
+  const isEnglish = getDashboardLanguage() === "en"
+  const overall = computeAccountOverallQuota(snapshot)
+
+  const fingerprintPreview =
+    existingEnvelope?.metadata.sourceCredentialFingerprint?.slice(0, 16) ??
+    snapshot?.sourceCredentialFingerprint?.slice(0, 16) ??
+    localize("未生成")
 
   const formContent = (
     <Form

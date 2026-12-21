@@ -3,7 +3,7 @@ import { Text, VStack } from "scripting"
 // Mac Scripting windows measure ScrollView content from its intrinsic width.
 // A stable, expandable canvas keeps fields and buttons aligned instead of
 // letting a narrow child push the remaining controls beyond the window edge.
-export const MAC_PAGE_FRAME = {
+const MAC_PAGE_FRAME = {
   minWidth: 560,
   maxWidth: "infinity",
   idealWidth: 860,

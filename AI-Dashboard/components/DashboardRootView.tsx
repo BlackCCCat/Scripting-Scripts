@@ -1,3 +1,4 @@
+import { moveAccounts, reorderSublistInMasterByItems } from "../utils/account_order"
 import { getDashboardLanguage, localize, setLocalizationPreference } from "../utils/localization"
 import {
   AppEvents,
@@ -110,7 +111,7 @@ const TAB_ITEMS = [
   { id: 2, title: "设置", icon: "gearshape.fill" },
 ] as const
 
-type DashboardHomeRoute =
+type DashboardRoute =
   | { kind: "detail"; account: SubscriptionAccount; zoomSourceID: string }
   | {
       kind: "add"
@@ -121,23 +122,6 @@ type DashboardHomeRoute =
     }
   | { kind: "edit"; zoomSourceID: string }
   | null
-
-function reorderSublistInMasterByItems(
-  master: SubscriptionAccount[],
-  sublist: SubscriptionAccount[],
-  reorderedSublist: SubscriptionAccount[]
-): SubscriptionAccount[] {
-  const subIdSet = new Set(sublist.map((a) => a.id))
-  let subCursor = 0
-  return master.map((item) => {
-    if (subIdSet.has(item.id)) {
-      const replacement = reorderedSublist[subCursor]
-      subCursor++
-      return replacement ?? item
-    }
-    return item
-  })
-}
 
 interface DashboardAccountListSectionProps {
   header: any
@@ -180,25 +164,40 @@ function DashboardAccountListSection(props: DashboardAccountListSectionProps) {
   }, [itemsObservable, onReorder])
 
   const handleMove = (indices: number[], newOffset: number) => {
+    const reordered = moveAccounts(itemsObservable.value, indices, newOffset)
+    if (!reordered) return
     skipNextSync.current = true
-    const current = [...itemsObservable.value]
-    const moving = indices.map((i) => current[i]).filter(Boolean)
-    if (moving.length === 0) return
-    const rest = current.filter((_, i) => !indices.includes(i))
-    const insertAt = Math.max(0, Math.min(rest.length, newOffset))
-    rest.splice(insertAt, 0, ...moving)
-    itemsObservable.setValue(rest)
-    onReorder(rest)
+    itemsObservable.setValue(reordered)
+    onReorder(reordered)
   }
 
+  const content = (
+    <ForEach
+      data={itemsObservable}
+      editActions="move"
+      onMove={handleMove}
+      builder={(acc) => renderRow(acc)}
+    />
+  )
+
   return (
-    <Section header={header}>
-      <ForEach
-        data={itemsObservable}
-        editActions="move"
-        onMove={handleMove}
-        builder={(acc) => renderRow(acc)}
-      />
+    <Section
+      header={isNativeMac ? (
+        <HStack
+          alignment="center"
+          padding={{ horizontal: 12, vertical: 8 }}
+          frame={{ maxWidth: "infinity", alignment: "leading" }}
+        >
+          {header}
+        </HStack>
+      ) : header}
+      listRowInsets={isNativeMac ? 0 : undefined}
+      listRowSeparator={isNativeMac ? "hidden" : undefined}
+      listRowBackground={isNativeMac ? <EmptyView /> : undefined}
+      listSectionSeparator={isNativeMac ? "hidden" : undefined}
+      listSectionSeparatorTint={isNativeMac ? "clear" : undefined}
+    >
+      {content}
     </Section>
   )
 }
@@ -208,6 +207,8 @@ export function DashboardRootView(props: {
   zoomNamespace?: any
 } = {}) {
   const isHomeScreen = props.isHomeScreen ?? false
+  // Keep the Mac window free for Keychain.pick(), which presents its own sheet.
+  const pushAccountPages = isHomeScreen || isNativeMac
   const supportsZoom = Number.parseInt(Device.systemVersion, 10) >= 18
   const homeZoomNamespace =
     isHomeScreen && supportsZoom ? props.zoomNamespace : undefined
@@ -221,7 +222,7 @@ export function DashboardRootView(props: {
       : undefined
 
   const dismiss = Navigation.useDismiss()
-  const [homeRoute, setHomeRoute] = useState<DashboardHomeRoute>(null)
+  const [dashboardRoute, setDashboardRoute] = useState<DashboardRoute>(null)
 
   const [{ tab: activeTab, dashboardVisit, homeTabVisible }, setTabSelection] = useState({
     tab: 0,
@@ -334,8 +335,8 @@ export function DashboardRootView(props: {
     provider?: ProviderId,
     sourceID: string = "dashboard-add-account"
   ) => {
-    if (isHomeScreen) {
-      setHomeRoute({
+    if (pushAccountPages) {
+      setDashboardRoute({
         kind: "add",
         provider,
         startWithPicker: !provider,
@@ -356,7 +357,7 @@ export function DashboardRootView(props: {
     const list = settings.isDemoMode ? demoAccounts : realAccounts
     accountsBeforeEdit.current = list.map((account) => account.id)
     if (isHomeScreen) {
-      setHomeRoute({
+      setDashboardRoute({
         kind: "edit",
         zoomSourceID: sourceID,
       })
@@ -369,8 +370,8 @@ export function DashboardRootView(props: {
     account: SubscriptionAccount,
     sourceID?: string
   ) => {
-    if (isHomeScreen) {
-      setHomeRoute({
+    if (pushAccountPages) {
+      setDashboardRoute({
         kind: "detail",
         account,
         zoomSourceID: sourceID ?? `account-card-${account.id}`,
@@ -411,7 +412,7 @@ export function DashboardRootView(props: {
   const finishEditAccountsSheet = () => {
     accountsBeforeEdit.current = null
     if (isHomeScreen) {
-      setHomeRoute(null)
+      setDashboardRoute(null)
     } else {
       setIsEditSheetPresented(false)
     }
@@ -887,8 +888,12 @@ export function DashboardRootView(props: {
     const nextAccounts = [newAccount, ...latestRealAccounts.values()]
     if (!saveStoredAccounts(nextAccounts)) throw new Error("账号信息保存失败，原登录凭据已保留")
     setRealAccounts(nextAccounts)
+    if (isNativeMac) {
+      setSearchQuery("")
+      setActiveTab(0)
+    }
     setIsAddSheetPresented(false)
-    setHomeRoute(null)
+    setDashboardRoute(null)
 
     const currentSettings = settingsRef.current
     let nextSettings = style ? changeWidgetStyle(currentSettings, newAccount.provider, style) : currentSettings
@@ -928,17 +933,6 @@ export function DashboardRootView(props: {
       setActiveTab(0)
       return
     }
-    if (isHomeScreen) {
-      setHomeRoute({
-        kind: "add",
-        provider,
-        startWithPicker: false,
-        nonce: Date.now(),
-        zoomSourceID: `catalog-add-${provider}`,
-      })
-      setActiveTab(0)
-      return
-    }
     openAddAccountFlow(provider, `catalog-add-${provider}`)
   }
 
@@ -957,7 +951,7 @@ export function DashboardRootView(props: {
           kind: "dragPreview",
           shape: { type: "rect", cornerRadius: 16, style: "continuous" },
         }}
-        trailingSwipeActions={{
+        trailingSwipeActions={isNativeMac ? undefined : {
           allowsFullSwipe: true,
           actions: [
             <Button
@@ -1003,10 +997,10 @@ export function DashboardRootView(props: {
     )
   }
 
-  const renderHomeRouteContent = () => {
-    if (!homeRoute) return <Text> </Text>
-    if (homeRoute.kind === "detail") {
-      const acc = homeRoute.account
+  const renderDashboardRoute = () => {
+    if (!dashboardRoute) return <Text> </Text>
+    if (dashboardRoute.kind === "detail") {
+      const acc = dashboardRoute.account
       return (
         <AccountDetailSheet
           key={acc.id}
@@ -1017,35 +1011,35 @@ export function DashboardRootView(props: {
           codexResetStatus={codexResetStatus}
           embedded={true}
           zoomNamespace={homeZoomNamespace}
-          navigationTransition={homeZoomTransition(homeRoute.zoomSourceID)}
-          onClose={() => setHomeRoute(null)}
+          navigationTransition={homeZoomTransition(dashboardRoute.zoomSourceID)}
+          onClose={() => setDashboardRoute(null)}
           onUpdateAccount={handleAccountUpdated}
           onDeleteAccount={handleDeleteAccount}
           onRefreshAccount={refreshSingleAccount}
         />
       )
     }
-    if (homeRoute.kind === "add") {
+    if (dashboardRoute.kind === "add") {
       return (
         <AddAccountSheet
-          key={homeRoute.nonce}
-          initialProviderId={homeRoute.provider}
+          key={dashboardRoute.nonce}
+          initialProviderId={dashboardRoute.provider}
           defaultSynchronizable={settings.prefersICloudKeychain}
-          startWithPicker={homeRoute.startWithPicker}
+          startWithPicker={dashboardRoute.startWithPicker}
           embedded={true}
           zoomNamespace={homeZoomNamespace}
-          navigationTransition={homeZoomTransition(homeRoute.zoomSourceID)}
-          onCancel={() => setHomeRoute(null)}
+          navigationTransition={homeZoomTransition(dashboardRoute.zoomSourceID)}
+          onCancel={() => setDashboardRoute(null)}
           onAccountCreated={handleAccountCreated}
         />
       )
     }
-    if (homeRoute.kind === "edit") {
+    if (dashboardRoute.kind === "edit") {
       return (
         <AccountOrderEditSheet
           accounts={currentAccounts}
           embedded={true}
-          navigationTransition={homeZoomTransition(homeRoute.zoomSourceID)}
+          navigationTransition={homeZoomTransition(dashboardRoute.zoomSourceID)}
           onReorderAccounts={handleEditAccountsReorder}
           onDeleteAccount={handleDeleteAccount}
           onDismiss={finishEditAccountsSheet}
@@ -1082,9 +1076,11 @@ export function DashboardRootView(props: {
     <List
       navigationTitle={localize("AI 额度看板")}
       tint="systemIndigo"
-      listStyle="insetGroup"
+      listStyle={isNativeMac ? "plain" : "insetGroup"}
       listRowSpacing={10}
       listRowSeparator="hidden"
+      listSectionSeparator={isNativeMac ? "hidden" : undefined}
+      listSectionSeparatorTint={isNativeMac ? "clear" : undefined}
       searchable={{
         value: searchQuery,
         onChanged: setSearchQuery,
@@ -1180,19 +1176,19 @@ export function DashboardRootView(props: {
             ]
       }
       navigationDestination={
-        isHomeScreen
+        pushAccountPages
           ? {
-              isPresented: Boolean(homeRoute),
+              isPresented: Boolean(dashboardRoute),
               onChanged: (open) => {
                 if (!open) {
-                  if (homeRoute?.kind === "edit") {
+                  if (dashboardRoute?.kind === "edit") {
                     cancelEditAccountsSheet()
                   } else {
-                    setHomeRoute(null)
+                    setDashboardRoute(null)
                   }
                 }
               },
-              content: renderHomeRouteContent(),
+              content: renderDashboardRoute(),
             }
           : undefined
       }
@@ -1415,6 +1411,7 @@ export function DashboardRootView(props: {
           configuredAccounts={currentAccounts}
           defaultSynchronizable={settings.prefersICloudKeychain}
           onQuickAddAccount={handleQuickAddFromCatalog}
+          onAccountCreated={handleAccountCreated}
           onDismiss={() => dismiss()}
         />
       </Tab>

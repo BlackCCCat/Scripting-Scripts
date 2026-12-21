@@ -11,9 +11,8 @@ import {
   Toggle,
   useState,
   VStack,
-  VirtualNode,
 } from "scripting"
-import type { DashboardSettings } from "../models/types"
+import type { SettingsViewProps } from "./SettingsView"
 import { isDashboardLanguagePreference, localize } from "../utils/localization"
 import { PROVIDERS_CATALOG } from "../utils/providers_catalog"
 import { changeWidgetStyle } from "../utils/widget_progress_style"
@@ -23,22 +22,7 @@ import { WidgetGuideSheet } from "./WidgetGuideSheet"
 import { ReleaseNotesSheet } from "./ReleaseNotesSheet"
 import { MacPageContent } from "./MacPageLayout"
 
-export function MacSettingsView(props: {
-  settings: DashboardSettings
-  realAccountCount: number
-  demoAccountCount: number
-  isHomeScreen?: boolean
-  tabSwitchMenu?: VirtualNode
-  changelogContent?: string
-  onUpdateSettings: (next: DashboardSettings) => void
-  keychainSyncBusy: boolean
-  keychainSyncProgress: { completed: number; total: number; phase: string } | null
-  keychainSyncError: string | null
-  onSetKeychainSync: (enabled: boolean) => Promise<void>
-  onResetDemoAccounts: () => void
-  onClearSnapshotCache: () => void
-  onOpenChangelog?: () => void
-}) {
+export function MacSettingsView(props: SettingsViewProps) {
   const [previewPresented, setPreviewPresented] = useState(false)
   const [guidePresented, setGuidePresented] = useState(false)
   const [changelogPresented, setChangelogPresented] = useState(false)
@@ -130,8 +114,8 @@ export function MacSettingsView(props: {
 
         {section(localize("缓存维护"), <Button title={localize("清理本地额度快照缓存")} systemImage="trash.slash" role="destructive" action={() => setClearCachePresented(true)} />)}
 
-        {section(localize("开源致谢 · TokenPulse"), <VStack alignment="leading" spacing={8}><HStack spacing={10}><Image systemName="heart.text.square.fill" font="title2" foregroundStyle="systemPink" /><VStack alignment="leading" spacing={2}><Text font="headline">TokenPulse</Text><Text font="caption" foregroundStyle="secondaryLabel">github.com/hqwuzhaoyi/TokenPulse · 46ea63d</Text></VStack></HStack><Button title={localize("查看“TokenPulse”开源仓库")} systemImage="safari" action={async () => { await Safari.present("https://github.com/hqwuzhaoyi/TokenPulse", false) }} /></VStack>)}
-        {section(localize("开源致谢 · Antigravity-Manager"), <VStack alignment="leading" spacing={8}><HStack spacing={10}><Image systemName="bolt.shield.fill" font="title2" foregroundStyle="systemIndigo" /><VStack alignment="leading" spacing={2}><Text font="headline">Antigravity-Manager</Text><Text font="caption" foregroundStyle="secondaryLabel">github.com/lbjlaq/Antigravity-Manager · v4.9.8</Text></VStack></HStack><Button title={localize("查看“Antigravity-Manager”开源仓库")} systemImage="safari" action={async () => { await Safari.present("https://github.com/lbjlaq/Antigravity-Manager", false) }} /></VStack>)}
+        {section(localize("开源致谢 · TokenPulse"), <VStack alignment="leading" spacing={8}><HStack spacing={10}><Image systemName="heart.text.square.fill" font="title2" foregroundStyle="systemPink" /><VStack alignment="leading" spacing={2}><Text font="headline">TokenPulse</Text><Text font="caption" foregroundStyle="secondaryLabel">github.com/hqwuzhaoyi/TokenPulse · 46ea63d</Text></VStack></HStack><Button title={localize("查看“TokenPulse”开源仓库")} systemImage="safari" action={async () => { await Safari.openURL("https://github.com/hqwuzhaoyi/TokenPulse") }} /></VStack>)}
+        {section(localize("开源致谢 · Antigravity-Manager"), <VStack alignment="leading" spacing={8}><HStack spacing={10}><Image systemName="bolt.shield.fill" font="title2" foregroundStyle="systemIndigo" /><VStack alignment="leading" spacing={2}><Text font="headline">Antigravity-Manager</Text><Text font="caption" foregroundStyle="secondaryLabel">github.com/lbjlaq/Antigravity-Manager · v4.9.8</Text></VStack></HStack><Button title={localize("查看“Antigravity-Manager”开源仓库")} systemImage="safari" action={async () => { await Safari.openURL("https://github.com/lbjlaq/Antigravity-Manager") }} /></VStack>)}
       </MacPageContent>
     </ScrollView>
   )

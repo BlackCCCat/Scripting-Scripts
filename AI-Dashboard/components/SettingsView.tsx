@@ -26,7 +26,7 @@ import { ReleaseNotesSheet } from "./ReleaseNotesSheet"
 import { MacSettingsView } from "./MacSettingsView"
 import { isNativeMac } from "../utils/platform"
 
-export function SettingsView(props: {
+export type SettingsViewProps = {
   settings: DashboardSettings
   realAccountCount: number
   demoAccountCount: number
@@ -43,7 +43,11 @@ export function SettingsView(props: {
   onClearSnapshotCache: () => void
   onOpenChangelog?: () => void
   onDismiss: () => void
-}) {
+}
+
+export function SettingsView(props: SettingsViewProps) {
+  if (isNativeMac) return <MacSettingsView {...props} />
+
   const {
     settings,
     realAccountCount,
@@ -62,10 +66,6 @@ export function SettingsView(props: {
     onOpenChangelog,
     onDismiss,
   } = props
-
-  if (isNativeMac) {
-    return <MacSettingsView {...props} />
-  }
 
   const [isClearCacheConfirmPresented, setIsClearCacheConfirmPresented] =
     useState<boolean>(false)

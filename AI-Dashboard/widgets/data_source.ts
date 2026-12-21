@@ -101,7 +101,8 @@ export function selectTopWidgetQuotas(
 export function buildWidgetAccountData(
   acc: SubscriptionAccount,
   snapshot: QuotaSnapshot | null,
-  codexFeedCached?: any
+  codexFeedCached?: any,
+  isRefreshing = isWidgetRefreshing(),
 ): WidgetAccountData {
   const meta = getProviderMeta(acc.provider)
   const isWallet =
@@ -291,7 +292,6 @@ export function buildWidgetAccountData(
   }
 
   // 检查该账号刷新元数据与数据新鲜度
-  const isRefreshing = isWidgetRefreshing()
   const refreshMeta = getWidgetRefreshMetadata(acc.id)
   const statusInfo = getWidgetStatusOrUpdateTime({
     fetchedAtISO: snapshot?.collectedAt,
@@ -431,6 +431,7 @@ function mergeSingleQuotaAccounts(
 
       const batchItem: WidgetAccountData = {
         id: a1.id,
+        mergedAccountIds: a2 ? [a1.id, a2.id] : undefined,
         provider: a1.provider,
         displayName: a1.displayName,
         planName: a1.planName,
@@ -470,10 +471,11 @@ function mergeSingleQuotaAccounts(
 }
 
 /**
- * 读取小组件全局渲染数据
+ * 读取小组件或菜单栏的卡片数据
  * @param forceDemo 是否强制使用演示数据（供小组件效果预览切换）
+ * @param surface 菜单栏独立管理刷新状态，空列表也不回退到演示数据。
  */
-export function loadWidgetRenderData(forceDemo?: boolean): WidgetRenderData {
+export function loadWidgetRenderData(forceDemo?: boolean, surface: "widget" | "menuBar" = "widget"): WidgetRenderData {
   const settings = loadDashboardSettings()
   setLocalizationPreference(settings.languagePreference)
   const useDemo = forceDemo ?? settings.isDemoMode
@@ -497,7 +499,7 @@ export function loadWidgetRenderData(forceDemo?: boolean): WidgetRenderData {
     snapshots = loadStoredSnapshots()
 
     // 如果还没有在应用内添加任何真实账号，优雅回退到演示数据，确保首次预览立即可见
-    if (accounts.length === 0) {
+    if (surface === "widget" && accounts.length === 0) {
       accounts = createDefaultDemoAccounts()
       for (const acc of accounts) {
         snapshots[acc.id] = generateDemoSnapshot(acc.id, acc.provider, acc.region) as any
@@ -516,9 +518,10 @@ export function loadWidgetRenderData(forceDemo?: boolean): WidgetRenderData {
   let totalWalletCNY = 0
 
   // 1. 将所有账号及快照转为小组件数据项
+  const isRefreshing = surface === "widget" && isWidgetRefreshing()
   let accountDataList: WidgetAccountData[] = accounts.map((acc) => {
     const snap = snapshots[acc.id] || null
-    const item = buildWidgetAccountData(acc, snap, codexCache)
+    const item = buildWidgetAccountData(acc, snap, codexCache, isRefreshing)
 
     if (item.wallet) {
       if (/CNY|RMB|¥/i.test(item.wallet.currency)) {
@@ -603,7 +606,7 @@ export function loadWidgetRenderData(forceDemo?: boolean): WidgetRenderData {
   }
 
   let latestCollectedAt: string | undefined = undefined
-  for (const acc of accountDataList) {
+  for (const acc of surface === "menuBar" ? accounts : accountDataList) {
     const snap = snapshots[acc.id]
     if (snap?.collectedAt) {
       if (!latestCollectedAt || snap.collectedAt > latestCollectedAt) {
@@ -623,7 +626,6 @@ export function loadWidgetRenderData(forceDemo?: boolean): WidgetRenderData {
       })
 
   // 检查当前显示账号是否存在刷新异常或超过 6 小时未更新
-  const isRefreshing = isWidgetRefreshing()
   const warningAccount = accountDataList.find((a) => a.isUpdateWarning)
   const defaultStatusText = `更新于 ${lastUpdatedAt}`
   const overallStatusText = isRefreshing

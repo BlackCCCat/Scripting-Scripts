@@ -1,11 +1,14 @@
+import { moveAccounts } from "../utils/account_order"
 import { localize } from "../utils/localization"
 import {
   Button,
   ContentUnavailableView,
   ForEach,
   HStack,
+  Image,
   List,
   NavigationStack,
+  ReorderableForEach,
   ScrollView,
   Section,
   Text,
@@ -41,6 +44,7 @@ export function AccountOrderEditSheet(props: AccountOrderEditSheetProps) {
 
   const accountsObservable = useObservable<SubscriptionAccount[]>(() => accounts)
   const editMode = useObservable(() => EditMode.active())
+  const macActiveAccount = useObservable<SubscriptionAccount | null>(() => null)
   const listOrder = useRef(accounts)
   const actions = useRef({ onReorderAccounts, onDeleteAccount })
   actions.current = { onReorderAccounts, onDeleteAccount }
@@ -71,6 +75,66 @@ export function AccountOrderEditSheet(props: AccountOrderEditSheetProps) {
     if (accounts.length === previous.length && accounts.every((account, i) => account === previous[i])) return
     accountsObservable.setValue(accounts)
   }, [accounts, accountsObservable])
+
+  if (isNativeMac) {
+    const handleMove = (indices: number[], newOffset: number) => {
+      const reordered = moveAccounts(accountsObservable.value, indices, newOffset)
+      if (reordered) accountsObservable.setValue(reordered)
+    }
+    const removeMacAccount = (accountID: string) => {
+      const next = accountsObservable.value.filter((account) => account.id !== accountID)
+      if (next.length !== accountsObservable.value.length) accountsObservable.setValue(next)
+    }
+    const macContent = (
+      <ScrollView
+        navigationTitle={localize("编辑账号卡片")}
+        toolbar={{
+          topBarLeading: props.embedded ? undefined : <Button title={localize("取消")} action={onCancel} />,
+          topBarTrailing: <Button title={localize("完成")} fontWeight="semibold" action={onDismiss} />,
+        }}
+      >
+        <MacPageContent>
+          <Text font="headline">{localize("拖动排序与删除")}</Text>
+          {accountsObservable.value.length === 0 ? (
+            <ContentUnavailableView
+              title={localize("暂无已添加的账号")}
+              systemImage="tray"
+              description={localize("请先在首页添加 AI 供应商账号")}
+            />
+          ) : (
+            <ReorderableForEach
+              active={macActiveAccount}
+              data={accountsObservable.value}
+              onMove={handleMove}
+              builder={(acc) => (
+                <HStack
+                  key={acc.id}
+                  alignment="center"
+                  spacing={10}
+                  padding={12}
+                  frame={{ maxWidth: "infinity", alignment: "leading" }}
+                  contentShape={{ kind: "dragPreview", shape: { type: "rect", cornerRadius: 14, style: "continuous" } }}
+                  background={{ style: "secondarySystemGroupedBackground", shape: { type: "rect", cornerRadius: 14, style: "continuous" } }}
+                >
+                  <ProviderIconView provider={acc.provider} size={34} />
+                  <Text font="headline" frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                    {localizeAccountName(acc.provider, acc.displayName)}
+                  </Text>
+                  <Image systemName="line.3.horizontal" font="body" foregroundStyle="secondaryLabel" accessibilityLabel={localize("长按拖动排序")} />
+                  <Button
+                    title={localize("删除")}
+                    role="destructive"
+                    action={() => removeMacAccount(acc.id)}
+                  />
+                </HStack>
+              )}
+            />
+          )}
+        </MacPageContent>
+      </ScrollView>
+    )
+    return props.embedded ? macContent : <NavigationStack>{macContent}</NavigationStack>
+  }
 
   const content = (
     <List
@@ -149,45 +213,5 @@ export function AccountOrderEditSheet(props: AccountOrderEditSheetProps) {
       </List>
   )
 
-  if (isNativeMac) {
-    const moveAccount = (index: number, offset: number) => {
-      const current = [...accountsObservable.value]
-      const target = index + offset
-      if (target < 0 || target >= current.length) return
-      const [item] = current.splice(index, 1)
-      current.splice(target, 0, item)
-      accountsObservable.setValue(current)
-      onReorderAccounts(current)
-    }
-    const macContent = (
-      <ScrollView
-        navigationTitle={localize("编辑账号卡片")}
-        toolbar={{
-          topBarLeading: props.embedded ? undefined : <Button title={localize("取消")} action={onCancel} />,
-          topBarTrailing: <Button title={localize("完成")} fontWeight="semibold" action={onDismiss} />,
-        }}
-      >
-        <MacPageContent>
-          <Text font="headline">{localize("拖动排序与删除")}</Text>
-          {accountsObservable.value.length === 0 ? <ContentUnavailableView title={localize("暂无已添加的账号")} systemImage="tray" description={localize("请先在首页添加 AI 供应商账号")} /> : accountsObservable.value.map((acc, index) => (
-            <HStack key={acc.id} alignment="center" spacing={10} padding={12} frame={{ maxWidth: "infinity", alignment: "leading" }}
-              background={{ style: "secondarySystemGroupedBackground", shape: { type: "rect", cornerRadius: 14, style: "continuous" } }}>
-              <ProviderIconView provider={acc.provider} size={34} />
-              <Text font="headline" frame={{ maxWidth: "infinity", alignment: "leading" }}>{localizeAccountName(acc.provider, acc.displayName)}</Text>
-              <Button title="↑" accessibilityLabel={localize("上移")} disabled={index === 0} action={() => moveAccount(index, -1)} />
-              <Button title="↓" accessibilityLabel={localize("下移")} disabled={index === accountsObservable.value.length - 1} action={() => moveAccount(index, 1)} />
-              <Button title={localize("删除")} role="destructive" action={() => onDeleteAccount(acc.id)} />
-            </HStack>
-          ))}
-        </MacPageContent>
-      </ScrollView>
-    )
-    return props.embedded ? macContent : <NavigationStack>{macContent}</NavigationStack>
-  }
-
-  if (props.embedded) {
-    return content
-  }
-
-  return <NavigationStack>{content}</NavigationStack>
+  return props.embedded ? content : <NavigationStack>{content}</NavigationStack>
 }

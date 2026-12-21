@@ -29,6 +29,8 @@ export function MediumAccountCard(props: {
   adaptTransparent?: boolean
   preview?: boolean
   standalone?: boolean
+  onRefresh?: () => void
+  refreshDisabled?: boolean
 }) {
   const { account, lastUpdatedAt, heightMode = "normal", showUpdatedAt = false, adaptTransparent = false, standalone = false, preview = false } = props
   const isCompact = heightMode === "compact"
@@ -65,7 +67,7 @@ export function MediumAccountCard(props: {
           ? { top: 6, leading: 11, bottom: 6, trailing: 11 }
           : { top: 9, leading: 13, bottom: 9, trailing: 13 }
       }
-      widgetURL={preview ? undefined : `ai-dashboard://account/${account.id}`}
+      widgetURL={preview || props.onRefresh ? undefined : `ai-dashboard://account/${account.id}`}
     >
       {/* 背景大水印 (尺寸自适应，透明度 0.48) */}
       <HStack
@@ -138,9 +140,15 @@ export function MediumAccountCard(props: {
 
           <Spacer />
 
-          {/* 小组件更新时间与桌面一键刷新 */}
+          {/* 菜单栏使用原生点击事件，桌面小组件使用 App Intent。 */}
           {!preview && showUpdatedAt && (statusText || standalone) ? (
-            <Button intent={RefreshAIDashboardAllIntent(undefined)} buttonStyle="plain" accessibilityLabel={localize("刷新")}>
+            <Button
+              {...(props.onRefresh
+                ? { action: props.onRefresh, disabled: props.refreshDisabled }
+                : { intent: RefreshAIDashboardAllIntent(undefined) })}
+              buttonStyle="plain"
+              accessibilityLabel={localize("刷新")}
+            >
               <HStack alignment="center" spacing={3}>
                 {statusText ? (
                   <Text font={isCompact ? 7 : 8} foregroundStyle={refreshColor} lineLimit={1}

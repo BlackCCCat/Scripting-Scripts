@@ -117,18 +117,29 @@ export function DeviceCodeLoginSheet(props: {
 
   const handleOpenAuthPage = async () => {
     if (!session?.authorizationURL) return
-    if (session.userCode) {
-      await Pasteboard.setString(session.userCode)
-      HapticFeedback.lightImpact()
-    }
-    // 在应用内通过原生 SFSafariViewController 打开授权页面 (App 内 Safari)
     try {
-      await Safari.present(session.authorizationURL, false)
-    } catch {
-      await Safari.openURL(session.authorizationURL)
+      if (session.userCode) {
+        await Pasteboard.setString(session.userCode)
+        HapticFeedback.lightImpact()
+      }
+      // macOS 使用系统浏览器。打开动作立即返回，授权完成后由用户点击“立即验证”。
+      if (isNativeMac) {
+        const opened = await Safari.openURL(session.authorizationURL)
+        if (!opened) throw new Error("系统浏览器未能打开授权页面")
+        setStatusText(session.userCode
+          ? "授权页面已在系统浏览器打开，完成设备码确认后返回此处验证"
+          : "授权页面已在系统浏览器打开，完成登录后返回此处验证")
+        return
+      }
+      try {
+        await Safari.present(session.authorizationURL, false)
+      } catch {
+        await Safari.openURL(session.authorizationURL)
+      }
+      await handlePollOnce(session)
+    } catch (err) {
+      setErrorText(err instanceof Error ? err.message : "无法打开授权页面")
     }
-    // 用户在应用内关闭 Safari 窗口后，自动核对一次授权结果
-    await handlePollOnce(session)
   }
 
   if (isNativeMac) {

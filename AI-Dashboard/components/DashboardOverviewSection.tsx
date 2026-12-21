@@ -219,27 +219,36 @@ export function DashboardOverviewSection(props: DashboardOverviewSectionProps) {
     ? formatShortDateTime(new Date(stats.lastUpdated).toISOString())
     : null
 
-  return (
-    <Section
-      header={
-        <HStack alignment="center" spacing={6}>
-          <Image systemName="gauge.with.dots.needle.67percent" font="caption" foregroundStyle="systemIndigo" />
-          <Text font="subheadline" fontWeight="semibold">{localize("全局额度与资产总览")}</Text>
-          <Spacer minLength={4} />
-          <HStack spacing={4}>
-            <Circle
-              fill={isDemoMode ? "secondaryLabel" : "systemGreen"}
-              frame={{ width: 6, height: 6 }}
-              accessibilityHidden={true}
-            />
-            <Text font="caption2" foregroundStyle="secondaryLabel">
-              {localize(isDemoMode ? "演示数据" : "实时直连")}
-            </Text>
-          </HStack>
-        </HStack>
-      }
-      listSectionSeparator="hidden"
-    >
+  const overviewHeader = (
+    <HStack alignment="center" spacing={6}>
+      <Image systemName="gauge.with.dots.needle.67percent" font="caption" foregroundStyle="systemIndigo" />
+      <Text font="subheadline" fontWeight="semibold">{localize("全局额度与资产总览")}</Text>
+      <Spacer minLength={4} />
+      <HStack spacing={4}>
+        <Circle
+          fill={isDemoMode ? "secondaryLabel" : "systemGreen"}
+          frame={{ width: 6, height: 6 }}
+          accessibilityHidden={true}
+        />
+        <Text font="caption2" foregroundStyle="secondaryLabel">
+          {localize(isDemoMode ? "演示数据" : "实时直连")}
+        </Text>
+      </HStack>
+    </HStack>
+  )
+
+  const chart = stats.chartItems.length > 0 ? (
+    <AccountQuotaChart
+      items={stats.chartItems}
+      average={stats.avgRemainingPercent}
+      protectAccountIdentity={protectAccountIdentity}
+      zoomNamespace={props.zoomNamespace}
+      onSelectAccount={onSelectAccount}
+    />
+  ) : null
+
+  const overviewContent = (
+    <>
       <AverageQuotaOverview
         average={stats.avgRemainingPercent}
         accountCount={accounts.length}
@@ -263,19 +272,43 @@ export function DashboardOverviewSection(props: DashboardOverviewSectionProps) {
         <WalletOverview currency="USD" balance={stats.totalUsd} granted={stats.grantedUsd} />
       </LazyVGrid>
 
-      {stats.chartItems.length > 0 ? (
-        <AccountQuotaChart
-          items={stats.chartItems}
-          average={stats.avgRemainingPercent}
-          protectAccountIdentity={protectAccountIdentity}
-          zoomNamespace={props.zoomNamespace}
-          onSelectAccount={onSelectAccount}
-        />
-      ) : null}
+      {chart && isNativeMac ? (
+        <VStack padding={{ horizontal: 12, vertical: 6 }} frame={{ maxWidth: "infinity" }}>
+          {chart}
+        </VStack>
+      ) : chart}
+    </>
+  )
+
+  if (isNativeMac) {
+    return (
+      <VStack
+        alignment="leading"
+        spacing={0}
+        padding={{ bottom: 4 }}
+        frame={{ maxWidth: "infinity", alignment: "leading" }}
+        listRowInsets={0}
+        listRowSeparator="hidden"
+        listRowBackground={<Rectangle fill="clear" />}
+      >
+        <HStack
+          alignment="center"
+          padding={{ horizontal: 12, vertical: 8 }}
+          frame={{ maxWidth: "infinity", alignment: "leading" }}
+        >
+          {overviewHeader}
+        </HStack>
+        {overviewContent}
+      </VStack>
+    )
+  }
+
+  return (
+    <Section header={overviewHeader} listSectionSeparator="hidden">
+      {overviewContent}
     </Section>
   )
 }
-
 function overviewQuotaGradient(average: number | null, displayed: number) {
   return overviewCardGradient(
     average === null || (average === 0 && displayed === 0)
