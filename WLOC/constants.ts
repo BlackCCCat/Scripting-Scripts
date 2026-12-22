@@ -16,10 +16,10 @@ export const DEFAULT_SPAN = {
   longitudeDelta: 0.02,
 };
 
-/** 位置扰动默认关闭——开着会让定点坐标一直小幅漂移。 */
-export const DEFAULT_JITTER_RADIUS = 0;
+/** 新安装或恢复默认时开启 5 米 GPS 漂移。 */
+export const DEFAULT_JITTER_RADIUS = 5;
 
-/** 扰动半径可选档位（米） */
+/** GPS 漂移半径可选档位（米） */
 export const JITTER_OPTIONS = [0, 3, 5, 10];
 
 /** 默认应用设置 */

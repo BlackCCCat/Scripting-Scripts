@@ -1,7 +1,7 @@
 // 坐标解析与转换：从地图链接（苹果/高德/Google/百度）或纯文本提取经纬度，
 // 并提供 GCJ-02 ↔ WGS-84 互转。移植自 wloc worker 的 parse.js。
 
-import type { ParsedCoord } from "../types";
+import type { Coordinate, ParsedCoord } from "../types";
 import { isInsideChina } from "../constants";
 
 /** 安全解码 URL 组件 */
@@ -311,7 +311,7 @@ export function fromDeviceCoordinate(lat: number, lon: number): { latitude: numb
 export type CoordinateReadout = {
   /** 应用内地图系：中国大陆是 GCJ-02，境外本身就是 WGS-84。 */
   map: { latitude: number; longitude: number };
-  /** 真正下发给设备的 WGS-84。 */
+  /** 未加漂移的 WGS-84 目标坐标。 */
   wgs84: { latitude: number; longitude: number };
   /**
    * 两者是否一致。
@@ -326,9 +326,7 @@ export type CoordinateReadout = {
 /**
  * 取当前点在两套坐标系下的值，给界面展示用。
  *
- * **不带扰动。** `deviceCoordinate()` 在换算之后还会按设置加随机偏移，那个值
- * 每次下发都不一样，显示出来既对不上地图也复制不走，只会让人以为算错了。
- * 这里要回答的是「这个点的真实坐标是多少」，扰动是另一回事。
+ * 选点行显示和复制原始目标坐标。实时漂移行直接使用设备确认的 WGS-84 坐标。
  */
 export function coordinateReadout(lat: number, lon: number): CoordinateReadout {
   const map = { latitude: round6(lat), longitude: round6(lon) };
@@ -341,34 +339,12 @@ export function coordinateReadout(lat: number, lon: number): CoordinateReadout {
   };
 }
 
-/**
- * 「纬度, 经度」，六位小数。
- *
- * 顺序照通行写法（Apple 地图、Google 地图、各类坐标拾取器都是纬在前），
- * 复制出去能直接粘进别处。界面上另有一行小字点明顺序，免得和脚本里
- * 「经度 … 纬度 …」的旧写法打架。
- */
-export function formatLatLng(lat: number, lon: number): string {
-  return `${lat.toFixed(6)}, ${lon.toFixed(6)}`;
+/** 仅比较地图坐标的显示精度，保留原始选点和模拟目标的精度。 */
+export function sameDisplayedPoint(a: Coordinate, b: Coordinate): boolean {
+  return round6(a.latitude) === round6(b.latitude) && round6(a.longitude) === round6(b.longitude);
 }
 
-/**
- * 位置扰动：在半径内随机偏移，让静止时的轨迹更像真机。
- *
- * 半径为 0 时原样返回。面积均匀分布，所以半径取平方根。
- */
-export function applyJitter(
-  lat: number,
-  lon: number,
-  radiusMetres: number,
-): { latitude: number; longitude: number } {
-  if (!radiusMetres || radiusMetres <= 0) return { latitude: lat, longitude: lon };
-
-  const distance = radiusMetres * Math.sqrt(Math.random());
-  const bearing = Math.random() * 2 * Math.PI;
-  const deltaLat = (distance * Math.cos(bearing)) / 111320;
-  const cosLat = Math.cos((lat * Math.PI) / 180);
-  const deltaLon = Math.abs(cosLat) < 1e-6 ? 0 : (distance * Math.sin(bearing)) / (111320 * cosLat);
-
-  return { latitude: lat + deltaLat, longitude: lon + deltaLon };
+/** 显示和复制统一使用「纬度, 经度」，六位小数。 */
+export function formatLatLng(lat: number, lon: number): string {
+  return `${lat.toFixed(6)}, ${lon.toFixed(6)}`;
 }

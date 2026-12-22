@@ -9,6 +9,7 @@ import {
   MapPolyline,
   MapCircle,
   Annotation,
+  Circle,
   Text,
   MapReader,
   MapUserLocationButton,
@@ -21,6 +22,7 @@ import {
   type Point,
 } from "scripting";
 import type { Coordinate, ActiveLocation, MapLayerId, PickTarget } from "../types";
+import type { DriftFix } from "../core/drift";
 import { DEFAULT_SPAN } from "../constants";
 import { loadActiveCache } from "../utils/storage";
 import { fromDeviceCoordinate } from "../utils/coords";
@@ -36,8 +38,8 @@ interface MapPageProps {
   /** 已规划的全部方案，备选画浅色，选中的压在最上层。 */
   routes: Coordinate[][];
   selectedRouteIndex: number;
-  /** 位置扰动半径（米），0 表示关闭——画成圆圈让范围看得见。 */
-  jitterRadius: number;
+  /** 设备已确认的 WGS-84 漂移位置和半径，关闭时为空。 */
+  driftFix: Observable<DriftFix | null>;
   /** 手绘路径的点位，按顺序编号标出来。 */
   drawnPath: Coordinate[];
   layer: Observable<MapLayerId>;
@@ -55,7 +57,7 @@ export function MapPage({
   layer,
   routes,
   selectedRouteIndex,
-  jitterRadius,
+  driftFix,
   drawnPath,
   onCoordChange,
   onPickUnavailable,
@@ -197,6 +199,7 @@ export function MapPage({
   const mapStyle = layerToStyle(layer.value);
 
   const active = activeLoc.value;
+  const fix = driftFix.value;
   const pickedLat = coordLat.value;
   const pickedLng = coordLng.value;
 
@@ -257,17 +260,12 @@ export function MapPage({
               />
             )}
 
-            {/*
-              位置扰动的范围。开了扰动后坐标会在这个圈里随机漂移，
-              画出来才知道「几米」到底是多大一块。
-            */}
-            {jitterRadius > 0 && active ? (
+            {fix && active ? (
               <MapCircle
-                center={{ latitude: active.latitude, longitude: active.longitude }}
-                radius={jitterRadius}
+                center={active}
+                radius={fix.radius}
                 fillColor="rgba(52,199,89,0.18)"
                 strokeColor="systemGreen"
-                /* 虚线圈：这是漂移范围，不是一个实际存在的边界 */
                 strokeStyle={{ lineWidth: 1, dash: [4, 3] }}
               />
             ) : null}
@@ -306,6 +304,19 @@ export function MapPage({
                 systemImage="location.fill"
               />
             )}
+            {fix && active ? (
+              <Annotation
+                coordinate={fromDeviceCoordinate(fix.coordinate.latitude, fix.coordinate.longitude)}
+                anchor="center"
+              >
+                <Circle
+                  fill="systemIndigo"
+                  stroke={{ shapeStyle: "white", strokeStyle: { lineWidth: 2 } }}
+                  frame={{ width: 10, height: 10 }}
+                  allowsHitTesting={false}
+                />
+              </Annotation>
+            ) : null}
           </Map>
         )}
       </MapReader>

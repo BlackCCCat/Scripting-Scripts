@@ -4,7 +4,10 @@ import { attachLoopbackTunnel } from "./loopback";
 import { connectionName, requestLoopback } from "./loopback_access";
 import { debugLog, describeError } from "./debug";
 import { DtxConnection } from "./dtx";
-import { LocationSimulation } from "./location";
+import { LocationSimulation, validateCoordinate } from "./location";
+import { driftCoordinate, nextDrift, type DriftFix, type DriftState } from "./drift";
+import type { Coordinate } from "../types";
+import type { MovementMode } from "./movement";
 
 /** 位置下发的心跳间隔，与 wloc 的 4 秒一致：设备久不收就会把会话收掉。 */
 const KEEPALIVE_INTERVAL = 4000;
@@ -18,7 +21,9 @@ const KEEPALIVE_MAX_MISSES = 4;
 export type StatusReporter = (message: string) => void;
 
 export interface LocationSessionHandle {
-  update(latitude: number, longitude: number): Promise<void>;
+  update(latitude: number, longitude: number, mode?: MovementMode): Promise<void>;
+  setDriftRadius(radius: number): Promise<void>;
+  setKeepAlive(enabled: boolean): void;
   stop(): Promise<void>;
 }
 
@@ -68,34 +73,25 @@ async function openLoopbackLocation(log: StatusReporter) {
   }
 }
 
-export async function startLocationSession(options: {
-  latitude: number;
-  longitude: number;
+interface SessionOptions extends Coordinate {
+  driftRadius?: number;
+  onDrift?: (fix: DriftFix | null) => void;
   /** 是否按心跳持续重发坐标，默认开启。 */
   keepAlive?: boolean;
   onStatus?: StatusReporter;
   onFailure?: (message: string) => void;
-}): Promise<LocationSessionHandle> {
+}
+
+export async function startLocationSession(options: SessionOptions): Promise<LocationSessionHandle> {
   const log = options.onStatus ?? (() => {});
   const channel = await openLoopbackLocation(log);
-
   try {
     log("下发坐标…");
-    await channel.simulation.set(options.latitude, options.longitude);
-    debugLog("dvt", `坐标已下发 ${options.latitude}, ${options.longitude}`);
+    return await createHandle(channel, options);
   } catch (error) {
     await channel.teardown().catch(() => undefined);
     throw error;
   }
-
-  return createHandle({
-    simulation: channel.simulation,
-    teardown: channel.teardown,
-    latitude: options.latitude,
-    longitude: options.longitude,
-    keepAlive: options.keepAlive !== false,
-    onFailure: options.onFailure,
-  });
 }
 
 export async function restoreRealLocation(options: {
@@ -114,17 +110,46 @@ export async function restoreRealLocation(options: {
   }
 }
 
-function createHandle(context: {
-  simulation: LocationSimulation;
-  teardown: () => Promise<void>;
-  latitude: number;
-  longitude: number;
-  keepAlive: boolean;
-  onFailure?: (message: string) => void;
-}): LocationSessionHandle {
-  let latitude = context.latitude;
-  let longitude = context.longitude;
+async function createHandle(
+  channel: Awaited<ReturnType<typeof openLoopbackLocation>>,
+  options: SessionOptions,
+): Promise<LocationSessionHandle> {
+  let center: Coordinate = { latitude: options.latitude, longitude: options.longitude };
+  let radius = options.driftRadius ?? 0;
+  let drift: DriftState | null = null;
   let stopped = false;
+
+  // 首次定位、移动、心跳和修改半径都在同一条串行路径上提交。
+  async function send(target = center, mode?: MovementMode, heartbeat = false) {
+    if (stopped) throw new Error("定位会话已结束");
+    // 在球面换算前拒绝越界输入，避免经度归一化掩盖非法目标。
+    validateCoordinate(target.latitude, target.longitude);
+    // 移动定时器刚发过位置时，心跳只重发，避免叠加一次定点噪声。
+    const now = Date.now();
+    const repeat = heartbeat && drift?.radius === radius && now >= drift.time && now - drift.time < 1000;
+    const candidate = repeat ? drift : nextDrift(drift, radius, mode, now);
+    const point = driftCoordinate(target, candidate);
+    await channel.simulation.set(point.latitude, point.longitude);
+    if (stopped) return;
+    center = target;
+    const changed = candidate !== drift;
+    drift = candidate;
+    if (changed) {
+      try {
+        options.onDrift?.(candidate ? {
+          coordinate: point,
+          radius: candidate.radius,
+          offsetMetres: Math.hypot(candidate.east, candidate.north),
+        } : null);
+      } catch (error) {
+        debugLog("ui", "刷新漂移位置失败", describeError(error));
+      }
+    }
+  }
+
+  await send();
+  debugLog("dvt", "初始坐标已下发");
+
   // DTX 连接同时只允许一个待完成读写，所有调用串成一条链。
   let queue: Promise<unknown> = Promise.resolve();
   let keepalive: ReturnType<typeof setInterval> | null = null;
@@ -136,17 +161,20 @@ function createHandle(context: {
   }
 
   async function shutdown(): Promise<void> {
-    if (keepalive !== null) {
-      clearInterval(keepalive);
-      keepalive = null;
-    }
-    await context.teardown().catch(() => undefined);
+    setKeepAlive(false);
+    await channel.teardown().catch(() => undefined);
 
     // 连接一断，设备侧的模拟就结束了；再催一次定位，免得界面上仍显示旧坐标。
     await nudgeRealLocation();
   }
 
-  if (context.keepAlive) {
+  function setKeepAlive(enabled: boolean) {
+    if (!enabled) {
+      if (keepalive !== null) clearInterval(keepalive);
+      keepalive = null;
+      return;
+    }
+    if (keepalive !== null || stopped) return;
     // 网络切换可能短暂打断心跳，连续失败后再关闭本次定位连接。
     let misses = 0;
     /*
@@ -158,10 +186,12 @@ function createHandle(context: {
       一个坐标在排队，心跳挤在它们后面。
     */
     let beating = false;
-    keepalive = setInterval(() => {
-      if (stopped || beating) return;
+    const timer = setInterval(() => {
+      if (stopped || beating || keepalive !== timer) return;
       beating = true;
-      void enqueue(() => context.simulation.set(latitude, longitude))
+      void enqueue(async () => {
+        if (!stopped && keepalive === timer) await send(center, undefined, true);
+      })
         .then(() => {
           if (misses > 0) {
             debugLog("dvt", `心跳恢复（此前连续失败 ${misses} 次）`);
@@ -169,7 +199,7 @@ function createHandle(context: {
           }
         })
         .catch(async (error) => {
-          if (stopped) return;
+          if (stopped || keepalive !== timer) return;
           misses += 1;
           if (misses < KEEPALIVE_MAX_MISSES) {
             debugLog(
@@ -180,7 +210,7 @@ function createHandle(context: {
           }
           stopped = true;
           await shutdown();
-          context.onFailure?.(
+          options.onFailure?.(
             `定位会话已中断：${error instanceof Error ? error.message : String(error)}`,
           );
         })
@@ -189,32 +219,29 @@ function createHandle(context: {
           beating = false;
         });
     }, KEEPALIVE_INTERVAL);
+    keepalive = timer;
   }
+  setKeepAlive(options.keepAlive !== false);
 
   return {
-    async update(nextLatitude: number, nextLongitude: number): Promise<void> {
-      if (stopped) throw new Error("定位会话已结束");
-      /*
-        **先下发成功，再记进心跳。** 顺序反了后果很重：
-
-        `simulation.set` 自己会校验坐标，越界时抛错。而上一版是先把
-        `latitude/longitude` 写掉再下发——一次坏坐标进了闭包，之后每一拍心跳
-        都拿着它去 set，拍拍必败，`KEEPALIVE_MAX_MISSES` 数满就把整条会话拆了。
-        一次手滑的输入能毁掉一条好好的会话。
-      */
-      await enqueue(() => context.simulation.set(nextLatitude, nextLongitude));
-      latitude = nextLatitude;
-      longitude = nextLongitude;
+    setKeepAlive,
+    update(latitude, longitude, mode) {
+      return enqueue(() => send({ latitude, longitude }, mode));
+    },
+    setDriftRadius(nextRadius) {
+      radius = nextRadius;
+      // 快速切换多档时只应用当前选择。取队列执行时最后一次确认的中心点。
+      return enqueue(async () => {
+        if (stopped || radius !== nextRadius || (drift?.radius ?? 0) === radius) return;
+        await send();
+      });
     },
     async stop(): Promise<void> {
       if (stopped) return;
       stopped = true;
-      if (keepalive !== null) {
-        clearInterval(keepalive);
-        keepalive = null;
-      }
+      setKeepAlive(false);
       try {
-        await enqueue(() => context.simulation.clear());
+        await enqueue(() => channel.simulation.clear());
       } finally {
         await shutdown();
       }

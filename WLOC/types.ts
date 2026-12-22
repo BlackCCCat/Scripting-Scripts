@@ -91,7 +91,7 @@ export interface AppSettings {
   menuCorner: MenuCorner;
   /** 默认地图图层 */
   defaultLayer: MapLayerId;
-  /** 位置扰动半径（米），0 表示关闭 */
+  /** GPS 漂移半径（米），0 表示关闭 */
   jitterRadius: number;
   /** 会话期间是否按心跳持续下发坐标 */
   keepAlive: boolean;

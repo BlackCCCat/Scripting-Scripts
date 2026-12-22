@@ -1,4 +1,4 @@
-// 设置子页：位置扰动、会话心跳、全球搜索服务。
+// 设置子页：GPS 漂移、会话心跳、全球搜索服务。
 //
 // 共同点是「设一次就忘」，而且改错了后果不轻（关掉心跳会掉线、搜索地址填错
 // 境外搜索直接不工作）。收进来一层，既不挡路，也不至于手滑碰到。
@@ -19,10 +19,10 @@ export function SettingsAdvanced({
   return (
     <List navigationTitle="高级" navigationBarTitleDisplayMode="inline" listStyle="insetGroup">
       <Section
-        header={<Text>位置扰动</Text>}
+        header={<Text>GPS 漂移</Text>}
         footer={
-          <Text foregroundStyle="tertiaryLabel">
-            开启后坐标会在该半径内随机漂移，让静止时的轨迹更接近真机。需要精确落点时保持关闭。
+          <Text foregroundStyle="secondaryLabel">
+            位置会在绿圈内缓慢漂移，紫色小圆点表示已下发的位置。收藏和路线保持原样。需要精确落点时请选择关闭。
           </Text>
         }
       >
@@ -40,8 +40,8 @@ export function SettingsAdvanced({
       <Section
         header={<Text>会话心跳</Text>}
         footer={
-          <Text foregroundStyle="tertiaryLabel">
-            模拟位置靠一条到设备的活连接维持，心跳每 4 秒重发一次坐标。关掉可能会让设备在一段时间后自行恢复真实定位。
+          <Text foregroundStyle="secondaryLabel">
+            每 4 秒下发一次坐标。关闭心跳后，定点漂移会暂停，设备也可能自行恢复真实定位。
           </Text>
         }
       >

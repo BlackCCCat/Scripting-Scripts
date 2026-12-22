@@ -59,6 +59,7 @@ import {
   clearSessionID,
 } from "./utils/storage";
 import { MapPage } from "./pages/MapPage";
+import { DriftCoordinates, SimulationStatus, TargetCoordinates } from "./pages/CoordinateRows";
 import { SettingsPage } from "./pages/SettingsPage";
 import { FavoritesPage } from "./pages/FavoritesPage";
 import { DiagnosticsPage } from "./pages/DiagnosticsPage";
@@ -68,8 +69,6 @@ import { MovementPanel, type MovementSelection } from "./pages/MovementPanel";
 import { JoystickPad } from "./pages/JoystickPad";
 import { MessageSheet, type MessageAction, type MessageTone } from "./pages/MessageSheet";
 import {
-  applyJitter,
-  coordinateReadout,
   formatLatLng,
   fromDeviceCoordinate,
   parseAndConvert,
@@ -79,7 +78,8 @@ import { openAppSettings } from "./utils/appSettings";
 import { releaseKeepAlive, retainKeepAlive } from "./utils/keepalive";
 import { debugLog, describeError } from "./core/debug";
 import { restoreRealLocation, startLocationSession, type LocationSessionHandle } from "./core/session";
-import { defaultSpeed, joystickStep, modeInfo, PathWalker, type WalkState } from "./core/movement";
+import type { DriftFix } from "./core/drift";
+import { defaultSpeed, joystickStep, modeInfo, PathWalker, type MovementMode, type WalkState } from "./core/movement";
 import { parseGPX } from "./core/gpx";
 import { distanceBetween } from "./core/geo";
 import { delay, withTimeout } from "./core/stream";
@@ -131,6 +131,7 @@ const RECONNECT_TRIES = 5;
  * 没有可以关闭的模态，也不该调 `Script.exit()`。
  */
 const IS_HOME_TAB = Script.env === "home_screen";
+const USE_CARD_GLASS = parseInt(Device.systemVersion, 10) >= 26;
 
 /** 当前在跑哪种移动。 */
 type MovementKind = "none" | "route" | "joystick";
@@ -189,7 +190,7 @@ export function App({ shared }: AppProps = {}) {
   const movementKindRef = useRef<MovementKind>("none");
   const selectionRef = useRef(selection);
   /**
-   * 最后一次真正下发给设备的地图坐标。掉线重连就回到它。
+   * 最后成功下发的目标点（地图系，不含漂移）。掉线重连就回到它。
    *
    * 以前重连目标是**建会话时**定死的（`connectSession` 的 `reconnectTo` 参数），
    * 于是点过「更新坐标」之后再掉线，会被拉回最初那个点。原生版的做法是每次
@@ -269,6 +270,8 @@ export function App({ shared }: AppProps = {}) {
   const coordLng = useObservable(0);
   const coordReady = useObservable(false);
   const activeLoc = useObservable<ActiveLocation | null>(null);
+  // 仅供地图显示，始终和原始目标、轨迹、收藏及恢复记录分开。
+  const driftFix = useObservable<DriftFix | null>(null);
 
   const layer = useObservable<MapLayerId>(settings.defaultLayer);
 
@@ -385,7 +388,7 @@ export function App({ shared }: AppProps = {}) {
     */
     showMessage(
       "上次的模拟没有正常结束\n" +
-        `最后模拟到 ${record.latitude.toFixed(5)}, ${record.longitude.toFixed(5)}。\n\n` +
+        `最后模拟到 ${formatLatLng(record.latitude, record.longitude)}。\n\n` +
         "设备可能仍保持着这个位置。现在连上去可以把它恢复成真实定位。",
       {
         tone: "info",
@@ -619,7 +622,7 @@ export function App({ shared }: AppProps = {}) {
     const suggested = placeName.trim() || "我的收藏";
     const name = await Dialog.prompt({
       title: "收藏此位置",
-      message: `经度 ${coord.longitude.toFixed(6)}  纬度 ${coord.latitude.toFixed(6)}`,
+      message: `纬度, 经度  ${formatLatLng(coord.latitude, coord.longitude)}`,
       defaultValue: suggested,
       placeholder: "备注名称（如：公司、家）",
       selectAll: true,
@@ -683,12 +686,26 @@ export function App({ shared }: AppProps = {}) {
   }
 
   /** 设置页改一项存一项，不在这里关表单，也不弹提示——否则每敲一个字都要弹。 */
+  function applyDriftRadius(handle: LocationSessionHandle, radius: number) {
+    void handle.setDriftRadius(radius).catch((error) => {
+      if (session.value !== handle || settingsRef.current.jitterRadius !== radius) return;
+      debugLog("dvt", "更新 GPS 漂移失败", describeError(error));
+      fireToast("漂移设置已保存，位置更新失败，请重试「更新坐标」");
+    });
+  }
+
   function handleSettingsChange(next: AppSettings) {
+    const radiusChanged = next.jitterRadius !== settingsRef.current.jitterRadius;
     // 立刻同步 ref，不等重渲染：移动中改了灵动岛样式，下一拍（0.5 秒）就会
     // 经定时器重建卡片，那条路读的是 ref。
     settingsRef.current = next;
     setSettings(next);
     saveSettings(next);
+    const active = session.value;
+    if (active) {
+      active.setKeepAlive(next.keepAlive);
+      if (radiusChanged) applyDriftRadius(active, next.jitterRadius);
+    }
     layer.setValue(next.defaultLayer);
     debugLog("settings", "已保存", JSON.stringify(next));
 
@@ -732,60 +749,10 @@ export function App({ shared }: AppProps = {}) {
     return Navigation.present({ element: <DiagnosticsPage /> });
   }
 
-  /** 地图系坐标 → 真正下发给设备的坐标：先换算坐标系，再按设置加扰动。 */
-  function deviceCoordinate(lat: number, lng: number): Coordinate {
-    const converted = toDeviceCoordinate(lat, lng);
-    return applyJitter(converted.latitude, converted.longitude, settings.jitterRadius);
-  }
-
   function markActive(lat: number, lng: number) {
     const loc: ActiveLocation = { latitude: lat, longitude: lng };
     activeLoc.setValue(loc);
     saveActiveCache(loc);
-  }
-
-  /** 复制一套坐标。给个 toast——不然点完毫无反应，不知道成没成。 */
-  function copyCoord(label: string, lat: number, lng: number) {
-    Pasteboard.setString(formatLatLng(lat, lng));
-    fireToast(`已复制 ${label} 坐标`);
-  }
-
-  /** 卡片里的一行：坐标系名 + 数值 + 复制按钮。 */
-  function coordRow(label: string, point: { latitude: number; longitude: number }) {
-    return (
-      <HStack spacing={8} frame={{ maxWidth: "infinity" }}>
-        <Text font="caption2" foregroundStyle="secondaryLabel" frame={{ width: 52 }}>
-          {label}
-        </Text>
-        <Text font="subheadline" fontDesign="monospaced" foregroundStyle="label">
-          {formatLatLng(point.latitude, point.longitude)}
-        </Text>
-        <Spacer />
-        <Button
-          buttonStyle="borderless"
-          action={() => copyCoord(label, point.latitude, point.longitude)}
-        >
-          <Image systemName="doc.on.doc" foregroundStyle="systemBlue" font="caption" />
-        </Button>
-      </HStack>
-    );
-  }
-
-  /**
-   * 当前点的两套坐标。
-   *
-   * 只在 render 期间调用：里面读了 `coordLat` / `coordLng` 两个 observable，
-   * 挪到别处读就收不到更新了（SKILL 2.6）。
-   */
-  function coordReadoutRows() {
-    const readout = coordinateReadout(coordLat.value, coordLng.value);
-    return (
-      <VStack alignment="leading" spacing={6} frame={{ maxWidth: "infinity" }}>
-        {/* 境外两系相同，只留一行，并按它真实的身份标成 WGS-84 */}
-        {readout.same ? null : coordRow("GCJ-02", readout.map)}
-        {coordRow("WGS-84", readout.wgs84)}
-      </VStack>
-    );
   }
 
   /**
@@ -935,6 +902,7 @@ export function App({ shared }: AppProps = {}) {
     let message = initialMessage;
     debugLog("ui", "会话中断", message);
     session.setValue(null);
+    driftFix.setValue(null);
     /*
       恢复记录故意不删：连接是异常断的，停止指令未必送达，
       下次启动仍要提示用户恢复。
@@ -1007,9 +975,10 @@ export function App({ shared }: AppProps = {}) {
   // ── 移动模拟 ──────────────────────────────────────────────────────
 
   /** 把地图系坐标推给设备，并同步界面上的「正在模拟」标记。 */
-  async function pushCoordinate(handle: LocationSessionHandle, point: Coordinate): Promise<void> {
-    const target = deviceCoordinate(point.latitude, point.longitude);
-    await handle.update(target.latitude, target.longitude);
+  async function pushCoordinate(handle: LocationSessionHandle, point: Coordinate, mode?: MovementMode): Promise<void> {
+    const target = toDeviceCoordinate(point.latitude, point.longitude);
+    await handle.update(target.latitude, target.longitude, mode);
+    if (session.value !== handle) return;
     lastPushed.current = point;
     markActive(point.latitude, point.longitude);
     /*
@@ -1284,6 +1253,7 @@ export function App({ shared }: AppProps = {}) {
     const next = !current.isPaused;
     current.setPaused(next);
     setPaused(next);
+    if (activeLoc.value) void updateLiveActivity(activeLoc.value);
     fireToast(next ? "已暂停" : "继续移动");
   }
 
@@ -1296,11 +1266,14 @@ export function App({ shared }: AppProps = {}) {
   }
 
   async function connectSession(start: Coordinate): Promise<LocationSessionHandle> {
-    const target = deviceCoordinate(start.latitude, start.longitude);
+    const target = toDeviceCoordinate(start.latitude, start.longitude);
+    const radius = settingsRef.current.jitterRadius;
     const handle = await startLocationSession({
       latitude: target.latitude,
       longitude: target.longitude,
       keepAlive: settingsRef.current.keepAlive,
+      driftRadius: radius,
+      onDrift: (fix) => driftFix.setValue(fix),
       onStatus: (message) => {
         debugLog("status", message);
         setStatusMsg(message);
@@ -1329,6 +1302,9 @@ export function App({ shared }: AppProps = {}) {
     }
 
     session.setValue(handle);
+    // 建连期间也可能修改设置。
+    handle.setKeepAlive(settingsRef.current.keepAlive);
+    if (settingsRef.current.jitterRadius !== radius) applyDriftRadius(handle, settingsRef.current.jitterRadius);
     setSessionState("active");
     // 建会话时就下发了 start，重连目标从这一刻起生效。
     lastPushed.current = start;
@@ -1347,7 +1323,7 @@ export function App({ shared }: AppProps = {}) {
     void acquireKeepAlive();
     sessionStartedAt.current = Date.now();
     void startLiveActivity(start);
-    setStatusMsg(`模拟中 · ${start.latitude.toFixed(5)}, ${start.longitude.toFixed(5)}`);
+    setStatusMsg("");
     return handle;
   }
 
@@ -1409,9 +1385,12 @@ export function App({ shared }: AppProps = {}) {
       lastTick = now;
 
       const state = current.advance(elapsed);
-      void pushCoordinate(active, state.coordinate).catch((error) => {
-        debugLog("ui", "移动中下发坐标失败", describeError(error));
-      });
+      // 暂停时保持原始路线进度，定点漂移交回会话心跳。
+      if (!state.paused) {
+        void pushCoordinate(active, state.coordinate, choice.mode).catch((error) => {
+          debugLog("ui", "移动中下发坐标失败", describeError(error));
+        });
+      }
 
       const travelledKm = (state.travelled / 1000).toFixed(2);
       const totalKm = (state.total / 1000).toFixed(2);
@@ -1645,7 +1624,7 @@ export function App({ shared }: AppProps = {}) {
 
       joystickPosition.setValue(next);
       /*
-        「当前坐标」要跟着摇杆走。
+        「当前选点」要跟着摇杆走。
 
         底部卡片显示的是选中点，不同步的话推了半天卡片还停在起点，
         点「更新坐标」会直接把位置拽回出发地。
@@ -1654,7 +1633,7 @@ export function App({ shared }: AppProps = {}) {
       */
       coordLat.setValue(next.latitude);
       coordLng.setValue(next.longitude);
-      void pushCoordinate(active, next).catch((error) => {
+      void pushCoordinate(active, next, choice.mode).catch((error) => {
         debugLog("ui", "摇杆下发坐标失败", describeError(error));
       });
     }, MOVEMENT_TICK_MS);
@@ -1688,6 +1667,7 @@ export function App({ shared }: AppProps = {}) {
     stopMovement();
     const handle = session.value;
     session.setValue(null);
+    driftFix.setValue(null);
     setSessionState("idle");
     setStatusMsg("");
     activeLoc.setValue(null);
@@ -1737,12 +1717,10 @@ export function App({ shared }: AppProps = {}) {
 
     const lat = coordLat.value;
     const lng = coordLng.value;
-    const target = deviceCoordinate(lat, lng);
     try {
-      await handle.update(target.latitude, target.longitude);
-      setStatusMsg(`模拟中 · ${lat.toFixed(5)}, ${lng.toFixed(5)}`);
-      markActive(lat, lng);
-      void updateLiveActivity({ latitude: lat, longitude: lng });
+      await pushCoordinate(handle, { latitude: lat, longitude: lng });
+      if (session.value !== handle) return;
+      if (movementKindRef.current === "none") setStatusMsg("");
       fireToast("坐标已更新");
     } catch (e) {
       showMessage(`更新失败：${e instanceof Error ? e.message : String(e)}`);
@@ -1802,7 +1780,7 @@ export function App({ shared }: AppProps = {}) {
             hasDestination={coordReady.value}
             startLabel={
               routeStart
-                ? `${routeStart.latitude.toFixed(4)}, ${routeStart.longitude.toFixed(4)}`
+                ? formatLatLng(routeStart.latitude, routeStart.longitude)
                 : "当前真实位置"
             }
             drawnCount={drawnPath.length}
@@ -1833,6 +1811,9 @@ export function App({ shared }: AppProps = {}) {
   }
 
   const sheetContent = buildSheetContent(sheetKind.value);
+  const selectedPoint = coordReady.value
+    ? { latitude: coordLat.value, longitude: coordLng.value }
+    : null;
   const loc = activeLoc.value;
 
   const topBtnSize = 24;
@@ -2044,7 +2025,7 @@ export function App({ shared }: AppProps = {}) {
           layer={layer}
           routes={routes.map((item) => item.coordinates)}
           selectedRouteIndex={routeIndex}
-          jitterRadius={settings.jitterRadius}
+          driftFix={driftFix}
           drawnPath={drawnPath}
           onCoordChange={handleCoordChange}
           onPickUnavailable={() => fireToast("地图还没准备好，稍等一下再点")}
@@ -2157,7 +2138,8 @@ export function App({ shared }: AppProps = {}) {
           spacing={12}
           padding={{ top: 16, bottom: 16, leading: 16, trailing: 16 }}
           frame={{ maxWidth: "infinity" }}
-          glassEffect={{ type: "rect", cornerRadius: 24 }}
+          glassEffect={USE_CARD_GLASS ? { type: "rect", cornerRadius: 24 } : undefined}
+          background={USE_CARD_GLASS ? undefined : "regularMaterial"}
           shadow={{ color: "rgba(0,0,0,0.15)", radius: 20, y: -5 }}
           clipShape={{ type: "rect", cornerRadius: 24 }}
         >
@@ -2174,7 +2156,7 @@ export function App({ shared }: AppProps = {}) {
 
           <HStack spacing={8} frame={{ maxWidth: "infinity" }}>
             <Image systemName="mappin.and.ellipse" foregroundStyle="systemRed" font="subheadline" />
-            <Text font="headline" foregroundStyle="label">当前坐标</Text>
+            <Text font="headline" foregroundStyle="label">当前选点</Text>
             <Spacer />
             {/*
               收藏相关的两个入口并排放在标题行。
@@ -2221,23 +2203,10 @@ export function App({ shared }: AppProps = {}) {
             </Button>
           </HStack>
 
-          {/*
-            两套坐标并排列出。
-
-            地图上点出来的是**地图系**（大陆 GCJ-02），而真正下发给设备、
-            别处的 GPS 工具认的是 **WGS-84**，两者在国内差几百米。以前只显示
-            前者，拿去和别的定位工具对账会以为脚本算错了——差值恰恰是对的证明。
-
-            境外两系相同（`gcj02ToWgs84` 原样返回），那时只显示一行，
-            不去无中生有地制造区别。
-
-            `handlePickFromMap` 从整行移到了「精确选点」这个按钮上：行里现在有
-            复制按钮，而 Button 套 Button 在 SwiftUI 里点击目标会打架（SKILL 2.3
-            记的是 List 行内多按钮，同一个道理）。
-          */}
-          {coordReady.value ? (
+          {/* 选点与漂移位置分别显示，重新选点不会改动正在模拟的坐标。 */}
+          {selectedPoint ? (
             <VStack alignment="leading" spacing={6} frame={{ maxWidth: "infinity" }}>
-              {coordReadoutRows()}
+              <TargetCoordinates target={selectedPoint} onFeedback={fireToast} />
               <HStack spacing={8} frame={{ maxWidth: "infinity" }}>
                 <Text font="caption2" foregroundStyle="tertiaryLabel">纬度, 经度</Text>
                 <Spacer />
@@ -2261,6 +2230,10 @@ export function App({ shared }: AppProps = {}) {
               </HStack>
             </Button>
           )}
+
+          {sessionState === "active" && settings.jitterRadius > 0 ? (
+            <DriftCoordinates driftFix={driftFix} onFeedback={fireToast} />
+          ) : null}
 
           {!!statusMsg && (
             <Text font="caption" foregroundStyle={sessionState === "active" ? "systemGreen" : "secondaryLabel"}>
@@ -2404,21 +2377,14 @@ export function App({ shared }: AppProps = {}) {
             )}
           </HStack>
 
-          <HStack spacing={8} frame={{ maxWidth: "infinity" }}>
-            {loc ? (
-              <>
-                <Image systemName="checkmark.circle.fill" foregroundStyle="systemGreen" font="subheadline" />
-                <Text font="subheadline" foregroundStyle="systemGreen">
-                  模拟中 经度 {loc.longitude.toFixed(6)} 纬度 {loc.latitude.toFixed(6)}
-                </Text>
-              </>
-            ) : (
-              <>
-                <Image systemName="location.slash" foregroundStyle="tertiaryLabel" font="subheadline" />
-                <Text font="subheadline" foregroundStyle="tertiaryLabel">当前为真实位置</Text>
-              </>
-            )}
-          </HStack>
+          {sessionState === "active" && loc ? (
+            <SimulationStatus selected={selectedPoint} target={loc} radius={settings.jitterRadius} />
+          ) : sessionState === "idle" ? (
+            <HStack spacing={8} frame={{ maxWidth: "infinity" }}>
+              <Image systemName="location.slash" foregroundStyle="tertiaryLabel" font="subheadline" />
+              <Text font="subheadline" foregroundStyle="tertiaryLabel">当前为真实位置</Text>
+            </HStack>
+          ) : null}
         </VStack>
       </VStack>
     </ZStack>
