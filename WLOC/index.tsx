@@ -2245,11 +2245,15 @@ export function App({ shared }: AppProps = {}) {
             {/* 空闲时把当前方式与速度写在按钮上，省得为看一眼设置还要点进面板 */}
             <Button
               action={() => openSheet("movement")}
-              frame={{ maxWidth: "infinity" }}
-              background={{ style: movementKind === "none" ? "systemGray5" : "systemGreen", shape: "capsule" }}
               tint={movementKind === "none" ? "label" : "white"}
             >
-              <HStack spacing={6} padding={{ vertical: 8, leading: 14, trailing: 16 }}>
+              <HStack
+                spacing={6}
+                padding={{ vertical: 8, leading: 14, trailing: 16 }}
+                frame={{ maxWidth: "infinity" }}
+                background={{ style: movementKind === "none" ? "systemGray5" : "systemGreen", shape: "capsule" }}
+                contentShape="rect"
+              >
                 <Image systemName={modeInfo(selection.mode).systemImage} font="subheadline" />
                 <Text font="subheadline" fontWeight="medium">
                   {movementKind === "none"
@@ -2263,11 +2267,15 @@ export function App({ shared }: AppProps = {}) {
             {movementKind === "route" ? (
               <Button
                 action={togglePaused}
-                frame={{ maxWidth: "infinity" }}
-                background={{ style: paused ? "systemGreen" : "systemOrange", shape: "capsule" }}
                 tint="white"
               >
-                <HStack spacing={6} padding={{ vertical: 8, leading: 12, trailing: 14 }}>
+                <HStack
+                  spacing={6}
+                  padding={{ vertical: 8, leading: 12, trailing: 14 }}
+                  frame={{ maxWidth: "infinity" }}
+                  background={{ style: paused ? "systemGreen" : "systemOrange", shape: "capsule" }}
+                  contentShape="rect"
+                >
                   <Image systemName={paused ? "play.fill" : "pause.fill"} font="subheadline" />
                   <Text font="subheadline" fontWeight="medium">{paused ? "继续" : "暂停"}</Text>
                 </HStack>
@@ -2276,11 +2284,15 @@ export function App({ shared }: AppProps = {}) {
             {movementKind === "route" ? (
               <Button
                 action={reverseMovement}
-                frame={{ maxWidth: "infinity" }}
-                background={{ style: "systemIndigo", shape: "capsule" }}
                 tint="white"
               >
-                <HStack spacing={6} padding={{ vertical: 8, leading: 12, trailing: 14 }}>
+                <HStack
+                  spacing={6}
+                  padding={{ vertical: 8, leading: 12, trailing: 14 }}
+                  frame={{ maxWidth: "infinity" }}
+                  background={{ style: "systemIndigo", shape: "capsule" }}
+                  contentShape="rect"
+                >
                   <Image systemName="arrow.uturn.backward" font="subheadline" />
                   <Text font="subheadline" fontWeight="medium">反向</Text>
                 </HStack>
@@ -2289,11 +2301,15 @@ export function App({ shared }: AppProps = {}) {
             {movementKind !== "none" ? (
               <Button
                 action={finishMovement}
-                frame={{ maxWidth: "infinity" }}
-                background={{ style: "systemRed", shape: "capsule" }}
                 tint="white"
               >
-                <HStack spacing={6} padding={{ vertical: 8, leading: 12, trailing: 14 }}>
+                <HStack
+                  spacing={6}
+                  padding={{ vertical: 8, leading: 12, trailing: 14 }}
+                  frame={{ maxWidth: "infinity" }}
+                  background={{ style: "systemRed", shape: "capsule" }}
+                  contentShape="rect"
+                >
                   <Image systemName="stop.fill" font="subheadline" />
                   <Text font="subheadline" fontWeight="medium">停止</Text>
                 </HStack>
@@ -2306,22 +2322,30 @@ export function App({ shared }: AppProps = {}) {
               <>
                 <Button
                   action={handleUpdateCoord}
-                  frame={{ maxWidth: "infinity" }}
-                  background={{ style: "systemBlue", shape: "capsule" }}
                   tint="white"
                 >
-                  <HStack spacing={6} padding={{ vertical: 10, leading: 16, trailing: 20 }}>
+                  <HStack
+                    spacing={6}
+                    padding={{ vertical: 10, leading: 16, trailing: 20 }}
+                    frame={{ maxWidth: "infinity" }}
+                    background={{ style: "systemBlue", shape: "capsule" }}
+                    contentShape="rect"
+                  >
                     <Image systemName="arrow.triangle.2.circlepath" font="subheadline" />
                     <Text font="subheadline" fontWeight="medium">更新坐标</Text>
                   </HStack>
                 </Button>
                 <Button
                   action={handleStopSession}
-                  frame={{ maxWidth: "infinity" }}
-                  background={{ style: "systemRed", shape: "capsule" }}
                   tint="white"
                 >
-                  <HStack spacing={6} padding={{ vertical: 10, leading: 16, trailing: 20 }}>
+                  <HStack
+                    spacing={6}
+                    padding={{ vertical: 10, leading: 16, trailing: 20 }}
+                    frame={{ maxWidth: "infinity" }}
+                    background={{ style: "systemRed", shape: "capsule" }}
+                    contentShape="rect"
+                  >
                     <Image systemName="location.slash" font="subheadline" />
                     <Text font="subheadline" fontWeight="medium">恢复真实位置</Text>
                   </HStack>
@@ -2332,14 +2356,18 @@ export function App({ shared }: AppProps = {}) {
                 <Button
                   action={handleStartSession}
                   disabled={sessionState === "connecting"}
-                  frame={{ maxWidth: "infinity" }}
-                  background={{
-                    style: sessionState === "connecting" ? "systemGray" : "systemIndigo",
-                    shape: "capsule",
-                  }}
                   tint="white"
                 >
-                  <HStack spacing={6} padding={{ vertical: 10, leading: 16, trailing: 20 }}>
+                  <HStack
+                    spacing={6}
+                    padding={{ vertical: 10, leading: 16, trailing: 20 }}
+                    frame={{ maxWidth: "infinity" }}
+                    background={{
+                      style: sessionState === "connecting" ? "systemGray" : "systemIndigo",
+                      shape: "capsule",
+                    }}
+                    contentShape="rect"
+                  >
                     <Image
                       systemName={sessionState === "connecting" ? "hourglass" : "location.fill"}
                       font="subheadline"
@@ -2362,12 +2390,13 @@ export function App({ shared }: AppProps = {}) {
                       reconnectCancelled.current = true;
                       setStatusMsg("正在取消重连…");
                     }}
-                    background={{ style: "tertiarySystemFill", shape: "capsule" }}
                   >
                     <Text
                       font="subheadline"
                       foregroundStyle="label"
                       padding={{ vertical: 10, leading: 16, trailing: 16 }}
+                      background={{ style: "tertiarySystemFill", shape: "capsule" }}
+                      contentShape="rect"
                     >
                       取消
                     </Text>
