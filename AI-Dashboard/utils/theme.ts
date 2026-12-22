@@ -161,7 +161,7 @@ export function computeAccountOverallQuota(snapshot?: QuotaSnapshot): OverallQuo
   }
 
   // 3. 提取参与整体额度统计的核心目标窗口：
-  // 优先选取具备周/月周期的核心周期配额（例如 Antigravity 的 Gemini 周配额、Claude/GPT 周配额、Gemini 4 Argon，与柱状图完全对齐）
+  // 优先选取周／月配额，与柱状图的统计口径保持一致。
   const cycleWindows = nonUnlimited.filter(
     (w) => w.period === "weekly" || w.period === "monthly"
   )
@@ -363,6 +363,7 @@ export function formatAccountTypeBadge(
   if (rawPlanName && rawPlanName.trim()) {
     const raw = rawPlanName.trim()
 
+    if (provider === "antigravity" && /\bultra\b/i.test(raw)) return "Ultra"
     if (/企业分组/.test(raw)) return "企业分组"
     if (/coding\s*plan/i.test(raw)) return "Coding Plan"
     if (/agent\s*plan/i.test(raw)) return "Agent Plan"

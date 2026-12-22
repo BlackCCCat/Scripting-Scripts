@@ -584,13 +584,6 @@ function getProviderDemoWindows(
             usedPercentage: 32,
             resetsAt: in5Days,
           },
-          {
-            id: "antigravity.argon.weekly",
-            name: "Gemini 4 Argon",
-            period: "weekly",
-            usedPercentage: 10,
-            resetsAt: in5Days,
-          },
         ],
       }
 

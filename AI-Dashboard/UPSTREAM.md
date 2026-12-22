@@ -20,13 +20,13 @@
 
 ### 1.2 Antigravity-Manager
 - **仓库地址**：[github.com/lbjlaq/Antigravity-Manager](https://github.com/lbjlaq/Antigravity-Manager)
-- **对齐 Commit SHA**：`9f8e4f24d61b33fa80b8078d104c942752a5fa0b`
-- **对应版本 Tag**：`v4.9.8`
-- **提交时间**：`2026-10-17 13:44:53 UTC`
-- **对应提交说明**：`chore(release): bump version to 4.9.8 and update changelog`
+- **对齐 Commit SHA**：`0d7ccaf62dbc1e252640c4041af422ad00aecb38`
+- **对应版本 Tag**：`v5.0.8`
+- **提交时间**：`2026-12-21 06:00:04 UTC`
+- **对应提交说明**：`chore(release): bump version to 5.0.8 and update changelog`
 - **本项目的参考范围**：
   1. Google Antigravity 多窗口配额模型（Gemini 5小时/周配额、Claude/GPT 5小时/周配额）。
-  2. Gemini 4 Argon 独立模型配额与锁定周期提取算法。
+  2. 依据订阅类型、账号可用模型和配额摘要识别共享及独立配额池。
   3. 客户端直连 OAuth 刷新与设备流接入。
 
 ---
@@ -38,7 +38,7 @@
 ### 步骤 1：查询上游最新 Commit
 使用 GitHub MCP 或 GitHub API 检查对应仓库自上述对齐基线后的最新提交：
 - **TokenPulse**：对比 `https://api.github.com/repos/hqwuzhaoyi/TokenPulse/commits` 与当前基准 `46ea63d`。
-- **Antigravity-Manager**：对比 `https://api.github.com/repos/lbjlaq/Antigravity-Manager/commits` 与当前基准 `9f8e4f2`。
+- **Antigravity-Manager**：对比 `https://api.github.com/repos/lbjlaq/Antigravity-Manager/commits` 与当前基准 `0d7ccaf`。
 
 ### 步骤 2：比对核心模块差异
 重点比对以下目录的文件变动：

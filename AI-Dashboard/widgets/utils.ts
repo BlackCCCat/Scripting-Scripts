@@ -79,11 +79,11 @@ export function shortenQuotaWindowName(
 
   // Antigravity 特殊处理
   if (provider === "antigravity") {
-    if (/argon/i.test(trimmed)) return "Gemini 4"
-    if (/gemini.*5/i.test(trimmed)) return "Gemini 5h"
-    if (/gemini.*周/i.test(trimmed)) return "Gemini 周"
-    if (/claude.*5/i.test(trimmed)) return "Claude 5h"
-    if (/claude.*周/i.test(trimmed)) return "Claude 周"
+    if (trimmed === "Gemini 5小时") return "Gemini 5h"
+    if (trimmed === "Gemini 周配额") return "Gemini 周"
+    if (trimmed === "Claude / GPT 5小时") return "Claude 5h"
+    if (trimmed === "Claude / GPT 周配额") return "Claude 周"
+    return trimmed.replace(/ 5小时$/, " 5h")
   }
 
   // Codex 特殊处理：5小时额度、周额度、Credits余额

@@ -498,7 +498,7 @@ const ENGLISH: Record<string, string> = {
   "开源致谢 · TokenPulse": "Open-Source Credits · TokenPulse",
   "本脚本基于 TokenPulse 的供应商接入规范与安全设计理念，使用 Scripting 原生组件构建。对齐基线：commit 46ea63d (2026-10-17)。": "This script follows TokenPulse provider integration and security practices and is built with native Scripting components. Reference: commit 46ea63d (2026-10-17).",
   "开源致谢 · Antigravity-Manager": "Open-Source Credits · Antigravity-Manager",
-  "参考该项目实现了 Google Antigravity 多窗口配额提取、Gemini 4 Argon 独立模型解析及客户端直连会话协议。对齐基线：v4.9.8 · commit 9f8e4f2 (2026-10-17)。": "This project informed Google Antigravity quota extraction across multiple windows, separate Gemini 4 Argon model parsing, and the direct client session flow. Reference: v4.9.8 · commit 9f8e4f2 (2026-10-17).",
+  "参考该项目实现了 Google Antigravity 多窗口配额提取、订阅类型与可用配额组识别及客户端直连会话协议。对齐基线：v5.0.8 · commit 0d7ccaf (2026-12-21)。": "This project informed Google Antigravity quota extraction across multiple windows, subscription and quota group detection, and the direct client session flow. Reference: v5.0.8 · commit 0d7ccaf (2026-12-21).",
   "小尺寸 (Small)": "Small",
   "中尺寸 (Medium)": "Medium",
   "大尺寸 (Large)": "Large",

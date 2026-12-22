@@ -228,9 +228,14 @@ export async function queryProviderQuota(
   const collectedAt = new Date().toISOString()
   const tokenBeforeQuery = envelope.accessToken
   const refreshTokenBeforeQuery = envelope.refreshToken
+  const { projectId, tierId, planLabel } = envelope.metadata
   const snapshot = await handler(account.id, envelope, collectedAt)
   if (envelope.provider === "antigravity" &&
-    (envelope.accessToken !== tokenBeforeQuery || envelope.refreshToken !== refreshTokenBeforeQuery)) {
+    (envelope.accessToken !== tokenBeforeQuery ||
+      envelope.refreshToken !== refreshTokenBeforeQuery ||
+      envelope.metadata.projectId !== projectId ||
+      envelope.metadata.tierId !== tierId ||
+      envelope.metadata.planLabel !== planLabel)) {
     updatedCredential = envelope
   }
   snapshot.sourceCredentialFingerprint =

@@ -483,7 +483,7 @@ export function SettingsView(props: SettingsViewProps) {
           header={<Text>{localize("开源致谢 · Antigravity-Manager")}</Text>}
           footer={
             <Text>
-              {localize("参考该项目实现了 Google Antigravity 多窗口配额提取、Gemini 4 Argon 独立模型解析及客户端直连会话协议。对齐基线：v4.9.8 · commit 9f8e4f2 (2026-10-17)。")}</Text>
+              {localize("参考该项目实现了 Google Antigravity 多窗口配额提取、订阅类型与可用配额组识别及客户端直连会话协议。对齐基线：v5.0.8 · commit 0d7ccaf (2026-12-21)。")}</Text>
           }
         >
           <HStack alignment="center" spacing={10}>
@@ -495,7 +495,7 @@ export function SettingsView(props: SettingsViewProps) {
             <VStack alignment="leading" spacing={2}>
               <Text font="headline">Antigravity-Manager</Text>
               <Text font="caption" foregroundStyle="secondaryLabel">
-                github.com/lbjlaq/Antigravity-Manager · v4.9.8
+                github.com/lbjlaq/Antigravity-Manager · v5.0.8
               </Text>
             </VStack>
             <Spacer />

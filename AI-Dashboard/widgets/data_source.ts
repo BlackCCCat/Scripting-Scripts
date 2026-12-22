@@ -26,6 +26,7 @@ import { buildWidgetMetric } from "./metric_data"
 import { getWidgetStatusOrUpdateTime } from "./refresh_planner"
 import {
   computeAccountOverallQuota,
+  formatAccountTypeBadge,
   maskIdentity,
 } from "../utils/theme"
 import type {
@@ -114,7 +115,9 @@ export function buildWidgetAccountData(
 
   let planName = snapshot?.providerPlanName || (isWallet ? "PayG" : "Active")
   if (acc.provider === "workBuddy") planName = "Free"
-  if (acc.provider === "antigravity") planName = "Pro"
+  if (acc.provider === "antigravity" && snapshot?.providerPlanName) {
+    planName = formatAccountTypeBadge(acc.provider, snapshot.providerPlanName)
+  }
   if (acc.provider === "codex" && snapshot?.providerPlanName) {
     if (/pro/i.test(snapshot.providerPlanName)) planName = "Pro"
     else if (/plus/i.test(snapshot.providerPlanName)) planName = "Plus"
