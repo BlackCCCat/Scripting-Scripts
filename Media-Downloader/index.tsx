@@ -6,6 +6,7 @@ import {
   HStack,
   Image,
   Intent,
+  Label,
   List,
   Navigation,
   NavigationStack,
@@ -1035,9 +1036,13 @@ function View() {
           )}
         </Section>
         <DownloadCardRow>
-          <DownloadPanel>
-            <Button title={t.clearHistory} systemImage="trash" role="destructive" buttonStyle="borderless" action={() => void handleClearHistory()} />
-          </DownloadPanel>
+          <Button role="destructive" buttonStyle="plain" action={() => void handleClearHistory()}>
+            <HStack frame={{ maxWidth: "infinity", minHeight: 44 }} contentShape="rect">
+              <DownloadPanel>
+                <Label title={t.clearHistory} systemImage="trash" foregroundStyle="systemRed" />
+              </DownloadPanel>
+            </HStack>
+          </Button>
         </DownloadCardRow>
       </List>
     </NavigationStack>
