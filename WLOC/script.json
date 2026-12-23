@@ -10,7 +10,7 @@
     "localDevVPN",
     "location"
   ],
-  "iconImage" : "https:\/\/raw.githubusercontent.com\/ios151\/-\/main\/wloc-day.png",
+  "iconImage": "https://raw.githubusercontent.com/BlackCCCat/Scripting-Scripts/refs/heads/main/src/wloc.png",
   "color" : "rgba(52, 199, 89,1)",
   "runInApp" : true,
   "contributors" : [
