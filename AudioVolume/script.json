@@ -1,0 +1,25 @@
+{
+  "author" : {
+    "name" : "BlackCCCat",
+    "homepage" : "https://github.com/BlackCCCat",
+    "email" : null
+  },
+  "color" : "systemBlue",
+  "description" : "在 Mac 窗口与菜单栏调节系统、应用和网页音量。需要支持 AppVolume 的 Scripting 官网版。",
+  "entry" : "index.tsx",
+  "icon" : "speaker.wave.2.fill",
+  "name" : "AudioVolume",
+  "permissions" : [
+    "appVolume",
+    "shellExecution",
+    "objcRuntime",
+    "cRuntime",
+    "scriptingAgentRun"
+  ],
+  "remoteResource" : {
+    "url" : "https://github.com/BlackCCCat/Scripting-Scripts/releases/download/latest/AudioVolume.scripting",
+    "hash" : "",
+    "autoUpdateInterval" : 86400
+  },
+  "version" : "2.1.0"
+}
