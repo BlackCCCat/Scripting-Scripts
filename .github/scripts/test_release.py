@@ -11,7 +11,12 @@ import release
 class ReleaseTests(unittest.TestCase):
     def test_manifest_matches_all_publishable_projects(self):
         manifest = release.manifest_projects()
-        self.assertEqual(len(manifest), 28)
+        expected = {
+            path.parent.name for path in Path(".").glob("*/script.json")
+            if not path.parent.name.startswith(".")
+            and path.parent.name not in {"Archive", "src", "dist", "Reloc-in-Scripting"}
+        }
+        self.assertEqual(set(manifest), expected)
         self.assertNotIn("Archive/WLOC-Helper", manifest)
         self.assertNotIn("Reloc-in-Scripting", manifest)
         self.assertNotIn("src", manifest)

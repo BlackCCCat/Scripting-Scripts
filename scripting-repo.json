@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "scripts": [
     { "slug": "blackcccat-ai-dashboard", "path": "AI-Dashboard", "tags": ["ai", "dashboard", "monitor"] },
+    { "slug": "blackcccat-audiovolume", "path": "AudioVolume", "tags": ["macos", "audio", "utility"] },
     { "slug": "blackcccat-awake", "path": "Awake", "tags": ["macos", "sleep", "utility"] },
     { "slug": "blackcccat-cais", "path": "CAIS", "tags": ["clipboard", "ocr", "utility"] },
     { "slug": "blackcccat-calendar-pomodoro", "path": "Calendar-Pomodoro", "tags": ["calendar", "productivity", "timer"] },
