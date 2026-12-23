@@ -1,8 +1,9 @@
+import { getClass, type NSObject } from "AppKit"
+import { scoped } from "../macos/Native"
 import type { DisplayRow } from "../shared/types"
-import { osascript, run } from "../macos/System"
 
-export type AppBadge = {name?: string, icon?: UIImage}
-export type Badges = Record<string, AppBadge>
+export type AppBadge = { name?: string; icon?: UIImage }
+type Badges = Record<string, AppBadge>
 
 function identity(row: DisplayRow) {
   const process = row.processes[0]
@@ -14,84 +15,66 @@ export function badgeKey(row: DisplayRow) {
   return row.browser || row.pid + "/" + (identity(row) || row.id)
 }
 
-export function iconCommand(pids: number[], safariPids: readonly number[] = [], chromePids: readonly number[] = [],
-  bundles: Record<number, string> = {}) {
-  const ids = [...new Set(pids.filter(pid => Number.isInteger(pid) && pid > 0 && pid <= 0x7fffffff))]
-  const registered = ids.map(pid => [pid, bundles[pid]]).filter(([, id]) => typeof id === "string" && /^[a-z0-9.-]+$/i.test(id))
-  // Resolve only audio PIDs. Some helpers are not NSRunningApplications.
-  const query = ids.filter(pid => pid < 100000)
-  const paths = query.length ? "/bin/ps -ww -p " + query.join(",") + " -o pid=,comm=" : "/usr/bin/true"
-  return paths + " | " + osascript(`
-ObjC.import("AppKit");
-const ws = $.NSWorkspace.sharedWorkspace;
-function png(image) {
-  const rep = $.NSBitmapImageRep.alloc
-    .initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(
-      null, 72, 72, 8, 4, true, false, $.NSDeviceRGBColorSpace, 0, 0
-    );
-  $.NSGraphicsContext.saveGraphicsState;
+function thumbnail(image: NSObject) {
+  const small = getClass("NSImage").alloc().initWithSize({ width: 36, height: 36 })
+  small.send("lockFocus")
   try {
-    $.NSGraphicsContext.setCurrentContext($.NSGraphicsContext.graphicsContextWithBitmapImageRep(rep));
-    image.drawInRectFromRectOperationFraction($.NSMakeRect(0, 0, 72, 72), $.NSZeroRect, $.NSCompositeCopy, 1);
+    image.send("drawInRect:", { x: 0, y: 0, width: 36, height: 36 })
   } finally {
-    $.NSGraphicsContext.restoreGraphicsState;
+    small.send("unlockFocus")
   }
-  const data = rep.representationUsingTypeProperties($.NSPNGFileType, $({}));
-  return ObjC.unwrap(data.base64EncodedStringWithOptions(0));
-}
-const safari = new Set(${JSON.stringify(ids.filter(pid => safariPids.includes(pid)))});
-const chrome = new Set(${JSON.stringify(ids.filter(pid => chromePids.includes(pid)))});
-const registered = new Map(${JSON.stringify(registered)});
-const paths = new Map();
-const data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
-const input = ObjC.unwrap($.NSString.alloc.initWithDataEncoding(data,$.NSUTF8StringEncoding)) || "";
-for (const line of input.split("\\n")) {
-  const parts = line.match(/^\\s*(\\d+)\\s+(.+)$/);
-  if (parts) paths.set(Number(parts[1]),parts[2]);
-}
-const result = {}, cache = Object.create(null);
-function outer(path) {
-  const match = path && path.match(/^.*?\\.app(?=\\/|$)/i);
-  return match && match[0];
-}
-function lookup(bundle) {
-  if (!bundle) return;
-  const url = ws.URLForApplicationWithBundleIdentifier(bundle);
-  if (!url.isNil()) return outer(ObjC.unwrap(url.path));
-}
-${JSON.stringify(ids)}.forEach(function(pid) {
-  try {
-    const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(pid);
-    const browser = chrome.has(pid) ? "com.google.Chrome" : safari.has(pid) ? "com.apple.Safari" : "";
-    let path = browser ? lookup(browser) : outer(paths.get(pid));
-    if (!path && !app.isNil() && !app.bundleURL.isNil()) path = outer(ObjC.unwrap(app.bundleURL.path));
-    if (!path) path = lookup(registered.get(pid));
-    if (!path) return;
-    if (!cache[path]) {
-      const name = ObjC.unwrap($.NSFileManager.defaultManager.displayNameAtPath(path)).replace(/\\.app$/i,"");
-      const badge = {name};
-      try { badge.png = png(ws.iconForFile(path)); } catch (_) {}
-      cache[path] = badge;
-    }
-    result[pid] = cache[path];
-  } catch (_) {}
-});
-JSON.stringify(result);`, "JavaScript")
+  const data = Data.fromUint8Array(small.send<Uint8Array>("TIFFRepresentation"))
+  return data ? (UIImage.fromData(data) ?? undefined) : undefined
 }
 
-export async function loadBadges(rows: DisplayRow[]) {
-  const pids = rows.map(row => row.pid)
-  const safari = rows.filter(row => row.browser === "Safari").map(row => row.pid)
-  const chrome = rows.filter(row => row.browser === "Google Chrome").map(row => row.pid)
-  const bundles = Object.fromEntries(rows.map(row => [row.pid, identity(row)]))
-  const badges = JSON.parse(await run(iconCommand(pids, safari, chrome, bundles)))
+// A row is first drawn with its final icon. Keep only a small in-memory
+// working set so re-opening a paused player does not redraw its image.
+const badges = new Map<string, AppBadge>()
+export function loadBadges(rows: DisplayRow[]) {
   const result: Badges = {}
-  for (const row of rows) {
-    const item = badges[row.pid]
-    if (item) result[badgeKey(row)] = {
-      name: row.browser || item.name,
-      icon: item.png ? UIImage.fromBase64String(item.png) ?? undefined : undefined,
-    }
-  }
+  const missing = rows.filter(row => {
+    const key = badgeKey(row)
+    const cached = badges.get(key)
+    if (!cached) return true
+    result[key] = cached
+    return false
+  })
+  if (missing.length) try { fetchBadges(missing, result) } catch {}
   return result
+}
+
+function fetchBadges(rows: DisplayRow[], result: Badges) {
+  scoped(() => {
+    const ws = getClass("NSWorkspace").send<NSObject>("sharedWorkspace")
+    for (const row of rows) {
+      try {
+        const bundle =
+          row.browser === "Safari" ? "com.apple.Safari" : row.browser ? "com.google.Chrome" : identity(row)
+        const app = getClass("NSRunningApplication").send<NSObject | null>(
+          "runningApplicationWithProcessIdentifier:",
+          row.player?.pid ?? row.pid,
+        )
+        const url = bundle && ws.send<NSObject | null>("URLForApplicationWithBundleIdentifier:", bundle)
+        const path = url && url.send<string>("path")
+        const image = path ? ws.send<NSObject>("iconForFile:", path) : app?.send<NSObject>("icon")
+        const name =
+          row.browser ||
+          (path &&
+            getClass("NSFileManager")
+              .send<NSObject>("defaultManager")
+              .send<string>("displayNameAtPath:", path)
+              ?.replace(/\.app$/i, "")) ||
+          app?.send<string>("localizedName")
+        const key = badgeKey(row)
+        const icon = image && thumbnail(image)
+        result[key] = {name, icon}
+        if (icon) {
+          badges.set(key, result[key])
+          if (badges.size > 32) badges.delete(badges.keys().next().value!)
+        }
+      } catch {
+        /* Keep the native fallback symbol for a helper without a bundle. */
+      }
+    }
+  })
 }

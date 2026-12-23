@@ -1,72 +1,10 @@
-import { accessiblePlayer } from "../macos/Accessibility"
-import { access, osascript, run } from "../macos/System"
+import { execute, runningApplication } from "../macos/Native"
+import { accessiblePlayer } from "../macos/PlaybackMenu"
+import { discover } from "../macos/Players"
+import { processes } from "./Sources"
+import { access } from "../macos/System"
 import type { Browser, Candidate, DisplayRow, Page, Player, Source } from "../shared/types"
 import { helperOwner, pageID, pageScript, parsePages } from "./BrowserMedia"
-
-// Inspect only local application dictionaries. No dictionary text is used as
-// executable code. A command must match a supported public playback contract.
-export const classify = String.raw`function classify(xml) {
-  const play = /<command\b[^>]*\bname="play"/i.test(xml);
-  const pause = /<command\b[^>]*\bname="pause"/i.test(xml);
-  const toggle = /<command\b[^>]*\bname="playpause"/i.test(xml);
-  if (play && pause) {
-    if (/<property\b[^>]*\bname="player state"/i.test(xml) &&
-        /<enumerator\b[^>]*\bname="playing"/i.test(xml) &&
-        /<enumerator\b[^>]*\bname="paused"/i.test(xml)) return "state";
-    if (/<property\b[^>]*\bname="playing"/i.test(xml)) {
-      if (/<class(?:-extension)?\b[^>]*(?:extends|name)="document"[^>]*>(?:(?!<\/class)[\s\S])*?<property\b[^>]*name="playing"/i.test(xml))
-        return "document";
-      if (/<class(?:-extension)?\b[^>]*(?:extends|name)="application"[^>]*>(?:(?!<\/class)[\s\S])*?<property\b[^>]*name="playing"/i.test(xml))
-        return "boolean";
-    }
-  }
-  if (toggle) return "toggle";
-}`
-
-export function discoveryScript(known: Candidate[], sources: Source[]) {
-  const active = sources.flatMap(s => s.browser ? [] : s.processes.map(p => [p.pid, s.ownerBundle ?? p.bundleIdentifier]))
-  return String.raw`ObjC.import("AppKit");
-${classify}
-const known = ${JSON.stringify(known.map(({pid, bundle, kind, browser}) => ({pid, bundle, kind, browser})))};
-const active = ${JSON.stringify(active)};
-const apps = $.NSWorkspace.sharedWorkspace.runningApplications;
-const result = [];
-for(let i=0; i<apps.count; i++) {
-  try {
-    const a = apps.objectAtIndex(i);
-    if (Number(a.activationPolicy) !== 0 || a.bundleURL.isNil()) continue;
-    const bundle = ObjC.unwrap(a.bundleIdentifier);
-    if (!/^[A-Za-z0-9][A-Za-z0-9.-]+$/.test(bundle)) continue;
-    const app = {pid:Number(a.processIdentifier), name:ObjC.unwrap(a.localizedName), bundle};
-    const existing = known.find(p => p.pid === app.pid && p.bundle === bundle);
-    if (existing) {
-      result.push(Object.assign(app,existing));
-      continue;
-    }
-    const browser = bundle === "com.google.Chrome" ? "Google Chrome" : bundle === "com.apple.Safari" ? "Safari" : "";
-    if (browser) {
-      result.push(Object.assign(app,{kind:"browser",browser}));
-      continue;
-    }
-    // These players expose named controls even when already paused at launch.
-    // Other apps opt in automatically after appearing as an audio source.
-    const fallback = bundle === "com.waizx.aduoer" || bundle === "com.endel.endel" || active.some(v => v[0] === app.pid || v[1] === bundle);
-    let kind;
-    try {
-      const b = $.NSBundle.bundleWithURL(a.bundleURL);
-      const file = ObjC.unwrap(b.objectForInfoDictionaryKey("OSAScriptingDefinition"));
-      if (file && /^[^/]+\.sdef$/i.test(file)) {
-        const path = ObjC.unwrap(b.resourcePath) + "/" + file;
-        const xml = ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(path,4,null));
-        kind = classify(xml);
-      }
-    } catch (_) {}
-    if (!kind && fallback) kind = "accessibility";
-    if (kind) result.push(Object.assign(app,{kind}));
-  } catch (_) {}
-}
-JSON.stringify(result);`
-}
 
 export function nativeScript(app: Candidate, desired?: boolean) {
   if (!/^[A-Za-z0-9][A-Za-z0-9.-]+$/.test(app.bundle) || app.kind === "browser" || app.kind === "accessibility") throw Error("无效播放器")
@@ -77,18 +15,14 @@ export function nativeScript(app: Candidate, desired?: boolean) {
     if s is paused then return "paused"
     return "idle"` : `if playing${document ? " of front document" : ""} then return "playing"
     return "paused"`
-  // One command per click. Read through a delayed player-state transition
-  // inside this same osascript process, without waiting for the panel poll.
+  // Query delayed state changes outside NSAppleScript to keep the UI responsive.
   const wanted = desired ? "playing" : "paused"
   const check = state ? "player state is " + wanted : "playing" +
     (document ? " of targetDocument" : "") + " is " + (desired ? "true" : "false")
   const command = desired === undefined ? query : app.kind === "toggle" ? 'playpause\n    return "ok"'
     : `${document ? "set targetDocument to front document" : ""}
     ${desired ? "play" : "pause"}${document ? " targetDocument" : ""}
-    repeat with waitTime in {0, 0.06, 0.12, 0.24, 0.42, 0.6}
-      if waitTime > 0 then delay (contents of waitTime)
-      if ${check} then return "${wanted}"
-    end repeat
+    if ${check} then return "${wanted}"
     return "unchanged"`
   return `try
   if application id "${app.bundle}" is not running then return "idle"
@@ -114,8 +48,9 @@ export function browserMessage(browser: Browser, raw: string) {
   return ""
 }
 
-export async function browserStatus(browser: Browser, initial?: string): Promise<Partial<Player>> {
-  const raw = initial ?? await run(osascript(pageScript(browser, undefined, true)), 10)
+export async function browserStatus(app: Candidate, browser: Browser, known?: Page[], active?: () => boolean): Promise<Partial<Player>> {
+  const raw = await execute(pageScript(browser, undefined, true, known, !!active), app,
+    active && {active, partial: !!known})
   const pages = parsePages(browser, raw)
   return {pages, error: browserMessage(browser, raw), playing: pages.length ? pages.some(p => p.playing) : undefined,
     blocked: raw === "blocked" || raw === "denied", pane: raw === "denied" ? "Automation" : undefined}
@@ -145,11 +80,11 @@ export function afterToggle(player: Player, playing: boolean, sources: Source[])
 }
 
 export async function inspect(app: Candidate): Promise<Player> {
-  if (app.browser) return {...app, ...await browserStatus(app.browser)}
+  if (app.browser) return {...app, ...await browserStatus(app, app.browser)}
   const ax = app.kind === "accessibility"
   const toggle = app.kind === "toggle"
   const value = toggle ? await accessiblePlayer(app).catch(() => undefined)
-    : ax ? await accessiblePlayer(app) : await run(osascript(nativeScript(app)))
+    : ax ? await accessiblePlayer(app) : await execute(nativeScript(app), app)
   const playing = value === "playing" ? true : value === "paused" ? false : undefined
   // Optional AX status must never block a native playpause command.
   if (toggle) return {...app, playing}
@@ -160,17 +95,26 @@ export async function inspect(app: Candidate): Promise<Player> {
       : "在系统设置 → 隐私与安全性 → 自动化中允许 Scripting 控制 " + app.name}
 }
 
-type ScanOptions = {reuse?: boolean, retry?: boolean, early?: Map<number, Promise<Partial<Player>>>}
+// Browser rows require a fresh media snapshot, including for paused tabs.
+// Validate the process again here, even if the monitor ran a moment ago.
+export function seedPlayers(recent: Player[], resolve: RunningApps["resolve"]) {
+  return recent.filter(p => {
+    if (p.blocked || (p.playing == null && !p.seenOutput)) return false
+    if (p.browser && (!p.pages?.length || p.error)) return false
+    return resolve(p.bundle)?.pid === p.pid
+  })
+}
 
-// Discovery is needed on open, source changes and occasional rechecks.
-// Other polls read only existing players and skip denied targets.
-export async function scanPlayers(sources: Source[], known: Player[], opening?: (player: Player) => void,
-  {reuse, retry, early}: ScanOptions = {}): Promise<Player[]> {
-  if (!access.shell) return []
-  const apps: Candidate[] = reuse ? known : JSON.parse(await run(osascript(discoveryScript(known, sources), "JavaScript")))
+type ScanOptions = {reuse?: boolean, retry?: boolean}
+export async function scanPlayers(sources: Source[], known: Player[],
+  {reuse, retry}: ScanOptions = {}): Promise<Player[]> {
+  if (!access.ready) return []
+  const apps: Candidate[] = reuse
+    ? known.filter(p => runningApplication(p.bundle)?.pid === p.pid)
+    : discover(sources, known)
   return Promise.all(apps.map(async app => {
     const old = reuse ? app as Player : known.find(p => p.pid === app.pid && p.bundle === app.bundle)
-    if (old?.blocked && !opening && !retry) return old
+    if (old?.blocked && !retry) return old
     let result: Player
     try {
       if (app.kind === "toggle") {
@@ -180,20 +124,21 @@ export async function scanPlayers(sources: Source[], known: Player[], opening?: 
         const probe = seenOutput && (!reuse || retry || !old?.seenOutput || old.playing != null)
         result = {...(probe ? await inspect(app) : app), seenOutput}
       } else {
-        const read = early?.get(app.pid)
-        result = read ? {...app, ...await read} : await inspect(app)
+        result = await inspect(app)
       }
-    } catch { result = app.browser ? {...app, pages: [], playing: undefined} : old ?? app }
+    } catch {
+      result = app.browser ? {...app, pages: [], playing: undefined}
+        : {...app, playing: undefined, seenOutput: undefined}
+    }
     if (old?.intent) {
       const intent = result.playing == null ? validIntent(old.intent, liveStream(app, sources)) : undefined
       result = {...result, intent}
     }
-    opening?.(result)
     return result
   }))
 }
 
-// AppVolume remains the only source of session targets. A paused player
+// Core Audio remains the only source of session targets. A paused player
 // without a live output has transport controls but cannot open a gain session.
 type AppInfo = Pick<Candidate, "name" | "pid" | "bundle">
 type RunningApps = {
@@ -250,8 +195,7 @@ export function primaryPage(pages: Page[]) {
 // A live stream can be silent. Use it only to veto a second play press.
 async function noEndelOutput(player: Player) {
   try {
-    const processes = await AppVolume.getProcesses()
-    return !processes.some(p => p.isRunningOutput && (p.pid === player.pid ||
+    return !processes().some(p => (p.pid === player.pid ||
       (helperOwner(p) || p.bundleIdentifier || p.name) === player.bundle))
   } catch { return false }
 }
@@ -266,7 +210,7 @@ async function controlEndel(player: Player, alive: () => boolean) {
   if (actual.playing === !player.playing) return actual
 
   // Retry play only after an unchanged control, a fresh paused reading
-  // and no output. The AX script checks the PID and state again at press.
+  // and no output. The AX bridge checks the PID and state again at press.
   if (result === "unchanged" && !player.playing && actual.playing === false &&
       alive() && await noEndelOutput(player) && alive()) {
     await accessiblePlayer(player, "paused")
@@ -284,12 +228,12 @@ export async function control(player: Player, page?: Page, alive = () => true) {
   if (page) {
     if (page.browser !== player.browser) throw Error("网页与浏览器不匹配。")
     const playing = !page.playing
-    const raw = await run(osascript(pageScript(page.browser, {page, change: {playing}})))
+    const raw = await execute(pageScript(page.browser, {page, change: {playing}}), player)
     const error = browserMessage(page.browser, raw)
     if (error) throw Error(error)
     if (!raw) throw Error("网页已变化，请重新展开。")
     if (playing) await new Promise<void>(resolve => setTimeout(() => resolve(), 180))
-    const actual = playing ? await run(osascript(pageScript(page.browser, {page, change: {}}, true))) : raw
+    const actual = playing ? await execute(pageScript(page.browser, {page, change: {}}, true), player) : raw
     if (actual.startsWith("{") && JSON.parse(actual).playing === playing) {
       const id = pageID(page)
       let matched = false
@@ -307,7 +251,7 @@ export async function control(player: Player, page?: Page, alive = () => true) {
   if (player.kind === "accessibility" || player.kind === "toggle") {
     if (player.bundle === "com.endel.endel" && player.playing != null) return controlEndel(player, alive)
     if (player.kind === "toggle") {
-      const result = await run(osascript(nativeScript(player, !player.playing)))
+      const result = await execute(nativeScript(player, !player.playing), player)
       if (result === "denied") throw Error("请在系统设置 → 隐私与安全性 → 自动化中授权。")
       if (result !== "ok") throw Error("播放器暂不可用。")
     } else {
@@ -327,8 +271,17 @@ export async function control(player: Player, page?: Page, alive = () => true) {
     }
     throw Error(player.name + " 未确认播放状态变化。")
   }
-  const result = await run(osascript(nativeScript(player, !player.playing)))
+  const result = await execute(nativeScript(player, !player.playing), player)
   if (result === (player.playing ? "paused" : "playing")) return {...player, playing: !player.playing}
-  if (result === "unchanged") throw Error(player.name + " 未确认播放状态变化。")
+  if (result === "unchanged") {
+    for (const delay of [60, 120, 240, 420, 600]) {
+      await new Promise<void>(resolve => setTimeout(resolve, delay))
+      if (!alive()) return
+      const next = await inspect(player)
+      if (next.playing === !player.playing) return next
+      if (next.error) throw Error(next.error)
+    }
+    throw Error(player.name + " 未确认播放状态变化。")
+  }
   throw Error(result === "denied" ? "请在系统设置 → 隐私与安全性 → 自动化中授权。" : "播放器暂不可用。")
 }

@@ -15,12 +15,14 @@ export type Page = Sound & {
   playing: boolean
 }
 
+export type AudioProcess = {objectID: number, pid: number, bundleIdentifier: string | null, name: string}
+
 export type Source = {
   id: string
   name: string
   browser?: Browser
   ownerBundle?: string
-  processes: AppVolume.Process[]
+  processes: AudioProcess[]
   inactive?: boolean
 }
 
@@ -31,6 +33,8 @@ export type Candidate = {
   kind: "browser" | "state" | "document" | "boolean" | "toggle" | "accessibility"
   browser?: Browser
 }
+
+export type BrowserApp = Candidate & {browser: Browser}
 
 export type Player = Candidate & {
   pages?: Page[]
@@ -48,6 +52,7 @@ export type DisplayRow = Source & {pid: number, key: string, player?: Player, du
 export type Pending = {page?: string, playing: boolean}
 
 export type Transport = {
+  checking: boolean
   players: Player[]
   refresh: () => void
   pending: ReadonlyMap<number, Pending>

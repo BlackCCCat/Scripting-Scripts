@@ -1,7 +1,8 @@
+import { execute } from "../macos/Native"
 import { Divider, HStack, Image, ProgressView, Spacer, Text, VStack, useEffect, useMemo, useState } from "scripting"
 import { PlayButton } from "../components/PlayButton"
 import { VolumeControls } from "../components/VolumeControls"
-import { SoundWriter, osascript, percent, run } from "../macos/System"
+import { SoundWriter, percent } from "../macos/System"
 import { adjustPage, PageIcons, pageID, pageScript, parsePages, previewPages } from "../services/BrowserMedia"
 import { browserMessage } from "../services/Playback"
 import type { Adjustment, Browser, Page, Player, Sound, Transport } from "../shared/types"
@@ -59,13 +60,13 @@ export function BrowserPages({browser, compact, player, transport, cache}: {
     let cancelled = false
     let timer: number | undefined
     async function load() {
-      const raw = await run(osascript(pageScript(browser, undefined, false, ids ? known : undefined)), 12)
+      const raw = await execute(pageScript(browser, undefined, false, ids ? known : undefined))
       if (cancelled) return
       const pages = favicons.apply(parsePages(browser, raw))
       setDetails({pages, message: browserMessage(browser, raw) || "未发现可调节的播放器。"})
       const missing = pages.filter(p => !p.icon)
       if (missing.length) timer = setTimeout(async () => {
-        const extra = await run(osascript(pageScript(browser, undefined, false, missing))).catch(() => "")
+        const extra = await execute(pageScript(browser, undefined, false, missing)).catch(() => "")
         if (cancelled || !extra) return
         favicons.apply(parsePages(browser, extra))
         setDetails({pages: favicons.apply(pages)})

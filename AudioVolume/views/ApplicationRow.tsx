@@ -22,10 +22,10 @@ type RowProps = Sound & {
   transport: Transport
   compact: boolean
   appBadge?: AppBadge
-  phase: "original" | "opening" | "active" | "closing"
+  phase: "original" | "opening" | "active" | "waiting"
 }
 
-export function AppVolumeRow({source, transport, compact, appBadge, level, muted, phase}: RowProps) {
+export function ApplicationRow({source, transport, compact, appBadge, level, muted, phase}: RowProps) {
   const [expanded, setExpanded] = useState(false)
   const cache = useRef<PageCache>({}).current
   const {browser, id, player} = source
@@ -44,7 +44,7 @@ export function AppVolumeRow({source, transport, compact, appBadge, level, muted
         background={{style: "tertiarySystemFill", shape: {type: "rect", cornerRadius: 8}}} accessibilityHidden />}
     <Text font={compact ? 13 : 15} fontWeight="semibold" lineLimit={1} help={title}>{title}</Text>
     <Spacer minLength={0} />
-    {(phase === "opening" || phase === "closing") && <ProgressView controlSize="small" />}
+    {(phase === "opening") && <ProgressView controlSize="small" />}
     {browser && <Image systemName={expanded ? "chevron.down" : permission ? "lock.fill" : "chevron.right"} font="callout"
       foregroundStyle="secondaryLabel" frame={{width: 24, height: 24}} />}
   </HStack>
@@ -65,10 +65,12 @@ export function AppVolumeRow({source, transport, compact, appBadge, level, muted
       </Button>}
     </HStack>
     {source.processes.length > 0 && <HStack spacing={6}>
-      <VolumeControls title={title} compact={compact} disabled={phase === "closing"} level={level} muted={muted}
+      <VolumeControls title={title} compact={compact} level={level} muted={muted}
         toggle={() => mixer.change(source, {muted: !mixer.channel(id)?.muted})}
         adjust={value => mixer.change(source, {level: value})} />
-      <Button buttonStyle="borderless" disabled={phase === "original" || phase === "closing"}
+      {phase === "waiting" && <Button buttonStyle="borderless" accessibilityLabel="重试连接" help="静音保护中，重试连接"
+        action={() => mixer.retry(id)}><Image systemName="arrow.clockwise" /></Button>}
+      <Button buttonStyle="borderless" disabled={phase === "original"}
         accessibilityLabel={"恢复 " + title + " 原声"} help="恢复原声并释放会话"
         action={() => void mixer.restore(id)}>
         <Image systemName="arrow.counterclockwise" frame={{width: 24, height: 24}} />

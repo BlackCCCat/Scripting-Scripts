@@ -1,9 +1,9 @@
-import { osascript, run } from "../macos/System"
-import type { Adjustment, Browser, Page, Sound } from "../shared/types"
+import { execute } from "../macos/Native"
+import type { Adjustment, AudioProcess, Browser, Page, Sound } from "../shared/types"
 
 // Electron can expose only the bundle ID of the process producing audio.
 // Keep that process intact and use its owner solely for display and transport.
-export function helperOwner(p: AppVolume.Process) {
+export function helperOwner(p: AudioProcess) {
   const bundle = p.bundleIdentifier || p.name || ""
   return /^([a-z0-9-]+(?:[.][a-z0-9-]+)+)[.]helper(?:[.](?:renderer|gpu|plugin|utility))?$/i.exec(bundle)?.[1]
 }
@@ -121,18 +121,21 @@ export function previewPages(known: Page[], previous: Page[] = []) {
   })
 }
 
-function instruction(browser: Browser, js: string) {
+function instruction(browser: Browser, js: string, tab = "t") {
   const code = JSON.stringify(js)
-  return browser === "Safari" ? "do JavaScript " + code + " in t" : "execute t javascript " + code
+  return browser === "Safari" ? "do JavaScript " + code + " in " + tab : "execute " + tab + " javascript " + code
 }
 
 function validateTab({win, tab}: Page) {
   if (!Number.isSafeInteger(win) || win <= 0 || !Number.isSafeInteger(tab) || tab <= 0) throw Error("无效标签页")
 }
 
-export function pageScript(browser: Browser, target?: {page: Page, change: MediaChange}, statusOnly: boolean | "quick" = false, only?: Page[]) {
-  const quick = statusOnly === "quick"
+export function pageScript(browser: Browser, target?: {page: Page, change: MediaChange}, statusOnly = false, only?: Page[], background = false) {
   if (browser !== "Safari" && browser !== "Google Chrome") throw Error("未知浏览器")
+  // Chrome's tab index shifts when a neighbouring tab closes. Its scripting
+  // dictionary supplies a stable text ID. Safari only exposes the index.
+  const safari = browser === "Safari"
+  const tabRef = (id: number) => safari ? "tab " + id : 'tab id "' + id + '"'
   const cached: string[] = []
   const tabs = only?.map(p => {
     validateTab(p)
@@ -142,10 +145,10 @@ export function pageScript(browser: Browser, target?: {page: Page, change: Media
   })
   const filter = tabs?.join(",")
   const allCached = cached.length > 0 && cached.length === tabs?.length
-  const code = mediaCode(target && {stamp: target.page.stamp, change: target.change}, !!statusOnly, allCached)
+  const code = mediaCode(target && {stamp: target.page.stamp, change: target.change}, statusOnly, allCached)
   const header = `if application "${browser}" is not running then return "offline"
 try
-with timeout of ${quick ? 1 : 3} seconds
+with timeout of ${background ? 1 : 3} seconds
 tell application "${browser}"`
   const footer = `end tell
 end timeout
@@ -158,10 +161,29 @@ end try`
     const {win, tab} = target.page
     validateTab(target.page)
     return `${header}
-    set w to window id ${browser === "Safari" ? win : JSON.stringify(String(win))}
-    ${browser === "Safari" ? "" : 'if mode of w is not "normal" then return ""'}
-    set t to tab ${tab} of w
+    set w to window id ${safari ? win : JSON.stringify(String(win))}
+    ${safari ? "" : 'if mode of w is not "normal" then return ""'}
+    set t to ${tabRef(tab)} of w
     return ${instruction(browser, code)}
+    ${footer}`
+  }
+  // For a single known player, skip enumerating tabs and resolving each
+  // AppleScript reference. Verify the window before reading the current tab.
+  if (background && statusOnly && only?.length === 1) {
+    const {win, tab} = only[0]
+    const window = safari ? "front window" : 'window id "' + win + '"'
+    return `${header}
+    try
+      ${safari ? 'if id of front window is not ' + win + ' then return ""' :
+        'if mode of ' + window + ' is not "normal" then return ""'}
+      set v to ${instruction(browser, code, tabRef(tab) + " of " + window)}
+      if v is missing value or v is "" then return ""
+      if v contains linefeed or v contains return then return ""
+      return "${win}:${tab}:" & v
+    on error msg number n
+      if n is -1728 then return ""
+      error msg number n
+    end try
     ${footer}`
   }
   const read = cached.length && !allCached && !statusOnly
@@ -173,33 +195,37 @@ end try`
     : "set v to " + instruction(browser, code)
   return `${header}
     set rows to ""
+    set restrictedWindow to false
     set failures to 0
     set successes to 0
     if (count of windows) is 0 then return ""
-    repeat with w in ${browser === "Safari" ? "{front window}" : "windows"}
-      ${browser === "Safari" ? "" : 'if mode of w is "normal" then'}
+    repeat with w in ${safari ? "{front window}" : "windows"}
+      ${safari ? "" : 'if mode of w is "normal" then'}
       set wi to id of w
-      set tabCount to count of tabs of w
-      ${quick ? 'if tabCount > 8 then return "defer"' : ""}
-      repeat with ti from 1 to tabCount
-        ${filter ? 'if {' + filter + '} contains ((wi as text) & ":" & (ti as text)) then' : ""}
+      repeat with ${safari ? "ti" : "idx"} from 1 to (count of tabs of w)
         try
-          set t to tab ti of w
+          ${safari ? "" : "set ti to id of tab idx of w"}
+          ${filter ? 'if {' + filter + '} contains ((wi as text) & ":" & (ti as text)) then' : ""}
+          set t to ${safari ? "tab ti" : "tab id ti"} of w
           ${read}
           set successes to successes + 1
           if v is not missing value and v is not "" then
             if v does not contain linefeed and v does not contain return then set rows to rows & wi & ":" & ti & ":" & v & linefeed
           end if
+          ${filter ? "end if" : ""}
         on error errMsg number errNum
-          if errNum is 8 or errNum is 12 or errMsg contains "JavaScript" then return "blocked"
+          if errNum is 8 or errNum is 12 or errMsg contains "JavaScript" then
+            set restrictedWindow to true
+            if errNum is 8 or errNum is 12 then exit repeat
+          end if
           if errNum is -1743 then return "denied"
           if errNum is -1712 then error number errNum
           set failures to failures + 1
         end try
-        ${filter ? "end if" : ""}
       end repeat
-      ${browser === "Safari" ? "" : "end if"}
+      ${safari ? "" : "end if"}
     end repeat
+    if restrictedWindow and rows is "" then return "blocked"
     if successes is 0 and failures > 0 then return "failed"
     return rows
   ${footer}`
@@ -222,7 +248,7 @@ export function parsePages(browser: Browser, response: string) {
 }
 
 export async function adjustPage(page: Page, change: Adjustment): Promise<Sound> {
-  const result = await run(osascript(pageScript(page.browser, {page, change})))
+  const result = await execute(pageScript(page.browser, {page, change}))
   const s = JSON.parse(result)
   if (!Number.isInteger(s.level) || s.level < 0 || s.level > 100 || typeof s.muted !== "boolean")
     throw Error("网页状态已变化")

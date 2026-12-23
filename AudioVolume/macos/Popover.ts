@@ -29,6 +29,8 @@ export function preparePopover(initialHeight: number) {
       const tokens: NSObject[] = []
       let timer: number | undefined
       let disposed = false
+      let shown!: (didShow: boolean) => void
+      const visible = new Promise<boolean>(resolve => { shown = resolve })
 
       function stopObserving() {
         for (const token of tokens.splice(0)) center.send("removeObserver:", token)
@@ -80,6 +82,7 @@ export function preparePopover(initialHeight: number) {
                 if (size.height !== target) pop.send("setContentSize:", {width: size.width, height: target})
                 if (name === "NSPopoverDidShowNotification") {
                   popover = pop
+                  shown(true)
                   stopObserving()
                 }
               })
@@ -88,9 +91,10 @@ export function preparePopover(initialHeight: number) {
         tokens.push(token)
       }
       return {
-        mount, resize,
+        mount, resize, visible,
         dispose() {
           disposed = true
+          shown(false)
           if (timer != null) clearTimeout(timer)
           try { scope.run(stopObserving) } finally {
             try { mount.dispose() } finally { scope.dispose() }

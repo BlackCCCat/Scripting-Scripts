@@ -1,20 +1,34 @@
 import { Button, Image, MacMenuBar, MacMenuBarStatus, Script, useEffect } from "scripting"
+import { browsers } from "./hooks/usePlayback"
+import { checkAccess } from "./macos/Native"
 import { panelHeight, preparePopover } from "./macos/Popover"
 import { access } from "./macos/System"
 import { mixer } from "./services/AudioMixer"
-import { mixerRows, MixerView, prepareMixer } from "./views/MixerView"
+import { MixerView, prepareMixer } from "./views/MixerView"
 
 let presenting = false
+let mounted = false
+
+function monitor() {
+  if (mounted && !presenting && access.ready) browsers.start()
+}
+
+function shutdown() {
+  mounted = false
+  browsers.stop()
+  void mixer.shutdown()
+}
 
 async function presentMixer() {
   if (presenting) return
   presenting = true
+  browsers.pause()
   try {
     const props = await prepareMixer()
-    const rows = mixerRows(props.opening.players)
-    const warning = mixer.notice || mixer.issue || !access.shell || !access.objc || props.opening.players.some(p => p.blocked)
+    const rows = props.initialRows
+    const warning = mixer.issue || !access.ready
     const height = panelHeight(rows, !!warning)
-    const panel = access.objc ? preparePopover(height) : undefined
+    const panel = access.ready ? preparePopover(height) : undefined
     try {
       await MacMenuBar.present(<MixerView compact {...props} panel={panel} />, {width: 352, height})
     } finally {
@@ -23,16 +37,22 @@ async function presentMixer() {
   } finally {
     mixer.hide()
     presenting = false
+    monitor()
   }
 }
 
 function Status() {
-  useEffect(() => () => { void mixer.shutdown() }, [])
+  useEffect(() => {
+    mounted = true
+    void checkAccess().then(monitor)
+    return shutdown
+  }, [])
   return <Button buttonStyle="plain" accessibilityLabel="AudioVolume"
+    onHover={inside => browsers.hover(inside)}
     action={() => void presentMixer().catch(console.error)}>
     <Image systemName={Script.metadata.icon} />
   </Button>
 }
 
-Script.onError(() => void mixer.shutdown())
-MacMenuBarStatus.present(<Status />).catch(console.error)
+Script.onError(shutdown)
+MacMenuBarStatus.present(<Status />).catch(e => { shutdown(); console.error(e) })

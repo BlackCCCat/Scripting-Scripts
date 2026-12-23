@@ -1,25 +1,24 @@
 import {
-  Button, Divider, GeometryReader, HStack, Image, NativeView, ProgressView, ScrollView, Spacer, Text,
+  Button, Divider, GeometryReader, HStack, Image, NativeView, ScrollView, Spacer, Text,
   VStack, useEffect, useMemo, useState,
 } from "scripting"
 import { preparePlayback, usePlayback } from "../hooks/usePlayback"
-import { checkAccess, openPrivacy, readOutput, runningApplication, runningBrowsers } from "../macos/Native"
+import { readOutput } from "../macos/Device"
+import { checkAccess, openPrivacy, runningApplication, runningBrowsers } from "../macos/Native"
 import { menuHeight, panelHeight, type preparePopover } from "../macos/Popover"
 import { access } from "../macos/System"
-import { badgeKey, loadBadges, type Badges } from "../services/AppIcons"
+import { badgeKey, loadBadges } from "../services/AppIcons"
 import { mixer } from "../services/AudioMixer"
 import { displayRows } from "../services/Playback"
 import type { Player } from "../shared/types"
-import { AppVolumeRow } from "./AppVolumeRow"
+import { ApplicationRow } from "./ApplicationRow"
 import { SystemVolume } from "./SystemVolume"
 
-let menuBadges: Badges = {}
-
-export function mixerRows(players: Player[]) {
+function mixerRows(players: Player[]) {
   const sources = mixer.rows
   const hasBrowser = sources.some(s => s.browser) || players.some(p => p.browser)
   return displayRows(sources, players, {
-    browsers: hasBrowser ? runningBrowsers() : undefined,
+    browsers: hasBrowser ? runningBrowsers() ?? [] : undefined,
     resolve: runningApplication,
     controlled: id => !!mixer.channel(id),
   })
@@ -27,10 +26,11 @@ export function mixerRows(players: Player[]) {
 
 export async function prepareMixer() {
   await checkAccess()
-  const [opening, initial] = await Promise.all([
-    mixer.show().then(() => preparePlayback(mixer.rows)), readOutput(),
-  ])
-  return {initial, opening}
+  await mixer.show()
+  const initial = readOutput()
+  const sourceSnapshot = mixer.rows
+  const opening = preparePlayback()
+  return {initial, opening, sourceSnapshot, initialRows: mixerRows(opening)}
 }
 
 // The content stack, unlike the ScrollView viewport, shrinks on collapse.
@@ -46,37 +46,24 @@ type ViewProps = Awaited<ReturnType<typeof prepareMixer>> & {
   panel?: ReturnType<typeof preparePopover>
 }
 
-export function MixerView({compact = false, panel, initial, opening}: ViewProps) {
+export function MixerView({compact = false, panel, initial, opening, sourceSnapshot, initialRows}: ViewProps) {
   const [, update] = useState(0)
   useEffect(() => mixer.subscribe(() => update(v => v + 1)), [])
   const sources = mixer.rows
-  const transport = usePlayback(sources, opening)
-  const rows = useMemo(() => mixerRows(transport.players), [sources, transport.players])
-  const [badges, setBadges] = useState<Badges>(menuBadges)
-  useEffect(() => {
-    if (!access.shell) return
-    let cancelled = false
-    const missing = rows.filter(row => !badges[badgeKey(row)])
-    if (!missing.length) return
-    void loadBadges(missing).then(images => {
-      if (cancelled) return
-      const next = {...badges, ...images}
-      if (compact) menuBadges = Object.fromEntries(rows.map(badgeKey).filter(key => next[key]).map(key => [key, next[key]]))
-      setBadges(next)
-    }).catch(() => {})
-    return () => { cancelled = true }
-  }, [access.shell, rows.map(badgeKey).join(",")])
+  const transport = usePlayback(sources, opening, panel?.visible)
+  const rows = useMemo(() => sources === sourceSnapshot && transport.players === opening
+    ? initialRows : mixerRows(transport.players), [sources, transport.players])
+  const badges = useMemo(() => access.ready ? loadBadges(rows) : {}, [rows])
   const [ignored, dismiss] = useState(false)
   const denied = ignored ? undefined : transport.players.find(p => p.blocked)
-  const scriptHint = !access.shell ? "系统音量和播放控制需要 Shell 执行" : !access.objc ? "菜单栏自动调整高度需要动态 Objective-C 调用" : ""
-  const hint = ignored ? "" : scriptHint
-  const problem = mixer.notice || mixer.issue || transport.error
+  const hint = ignored || access.ready ? "" : "需要动态 Objective-C 调用和原生 C 函数"
+  const problem = mixer.issue || transport.error
   const warning = problem || hint || denied?.error
   const pane = mixer.needsCapture ? "ScreenCapture" : !problem && !hint ? denied?.pane : undefined
   const retry = async () => {
     await checkAccess(true)
     dismiss(false)
-    mixer.clearNotice()
+    mixer.clearIssue()
     transport.clear()
     transport.refresh()
     await mixer.show()
@@ -104,22 +91,22 @@ export function MixerView({compact = false, panel, initial, opening}: ViewProps)
           const c = mixer.channel(row.id)
           return <VStack key={row.key} spacing={0}>
             {compact && index > 0 && <Divider />}
-            <AppVolumeRow source={row} transport={transport}
+            <ApplicationRow source={row} transport={transport}
               appBadge={badges[badgeKey(row)]} compact={compact}
               level={c?.level ?? 100} muted={c?.muted ?? false}
-              phase={!c ? "original" : c.closing ? "closing" : c.session ? "active" : "opening"} />
+              phase={!c ? "original" : c.waiting !== undefined ? "waiting" : c.ready ? "active" : "opening"} />
           </VStack>
         })}
       </VStack>
-    </ScrollView> : compact || warning ? null : <VStack spacing={8} padding={{horizontal: inset}}
+    </ScrollView> : compact || warning || transport.checking ? null : <VStack spacing={8} padding={{horizontal: inset}}
       frame={{maxWidth: "infinity", maxHeight: "infinity"}}>
-      {mixer.loading ? <ProgressView /> : <VStack spacing={10}>
+      <VStack spacing={10}>
         <Image systemName="waveform" font={36} foregroundStyle="secondaryLabel" accessibilityHidden />
         <Text font="headline">暂无应用播放声音</Text>
         <Text font="callout" multilineTextAlignment="center" foregroundStyle="secondaryLabel">
           通过默认输出设备播放音乐或视频后，即可单独调节。
         </Text>
-      </VStack>}
+      </VStack>
     </VStack>}
     {!!warning && <HStack spacing={8} padding={{horizontal: inset, vertical: 8}}>
       <Image systemName={pane || hint || denied ? "lock.fill" : "exclamationmark.triangle.fill"} foregroundStyle="systemOrange" />
@@ -130,7 +117,7 @@ export function MixerView({compact = false, panel, initial, opening}: ViewProps)
       <Button buttonStyle="plain" accessibilityLabel={mixer.issue ? "重新检查权限" : "关闭提示"} action={() => {
         if (mixer.issue) return void retry()
         if (!problem) dismiss(true)
-        mixer.clearNotice()
+        mixer.clearIssue()
         transport.clear()
       }}>
         <Image systemName={mixer.issue ? "arrow.clockwise" : "xmark.circle.fill"} foregroundStyle="secondaryLabel" />

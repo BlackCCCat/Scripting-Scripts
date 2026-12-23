@@ -1,74 +1,121 @@
-import { createObjectScope, getClass, objectOut, type NSObject } from "AppKit"
+import { NSURL, createObjectScope, getClass, objectOut, type NSObject } from "AppKit"
 import { Script } from "scripting"
-import type { Adjustment, Browser, Candidate, PrivacyPane } from "../shared/types"
-import { access, currentDevice, parseSound, systemSound } from "./System"
+import type { BrowserApp, Candidate, PrivacyPane } from "../shared/types"
+import { access } from "./System"
 
-export async function openPrivacy(pane: PrivacyPane) {
-  const url = "x-apple.systempreferences:com.apple.preference.security?Privacy_" + pane
-  if (!await Safari.openURL(url).catch(() => false))
-    await Safari.openURL("x-apple.systempreferences:com.apple.preference.security").catch(() => false)
+export function openPrivacy(pane: PrivacyPane) {
+  if (!access.ready) return
+  const base = "x-apple.systempreferences:com.apple.preference.security"
+  try {
+    scoped(() => {
+      const workspace = getClass("NSWorkspace").send<NSObject>("sharedWorkspace")
+      for (const url of [base + "?Privacy_" + pane, base]) {
+        const target = NSURL.URLWithString(url)
+        if (target && workspace.send<boolean>("openURL:", target)) break
+      }
+    })
+  } catch { /* The panel also displays the manual path to System Settings. */ }
 }
 
-// A working Shell can be missing from requestAccess's returned list.
-let checkedAt = 0
 export async function checkAccess(force = false) {
-  if (!force && access.shell && access.objc && Date.now() - checkedAt < 15000) return
-  const grants: string[] = await Script.requestAccess(["appVolume", "shellExecution", "objcRuntime"]).catch(() => [])
-  access.objc = grants.includes("objcRuntime")
-  access.shell = grants.includes("shellExecution") || await Shell.run("/usr/bin/true", {timeout: 2})
-    .then(r => r.exitCode === 0, () => false)
-  checkedAt = Date.now()
+  if (access.ready && !force) return
+  const grants: string[] = await Script.requestAccess(["objcRuntime", "cRuntime"]).catch(() => [])
+  access.ready = grants.includes("objcRuntime") && grants.includes("cRuntime")
 }
 
-function scoped<T>(fn: () => T) {
+export function scoped<T>(fn: () => T) {
   const scope = createObjectScope()
-  try { return scope.run(fn) } finally { scope.dispose() }
+  try {
+    return scope.run(fn)
+  } finally {
+    scope.dispose()
+  }
 }
 
-export function runningApplication(bundle: string) {
-  if (!access.objc) return undefined
+export function runningApplication(bundle: string, unique = false) {
+  if (!access.ready) return undefined
   try {
     return scoped(() => {
-      const list = getClass("NSRunningApplication").send<NSObject | NSObject[]>("runningApplicationsWithBundleIdentifier:", bundle)
-      if (!(Array.isArray(list) ? list.length : list.send<number>("count"))) return null
+      const list = getClass("NSRunningApplication").send<NSObject | NSObject[]>(
+        "runningApplicationsWithBundleIdentifier:",
+        bundle,
+      )
+      const count = Array.isArray(list) ? list.length : list.send<number>("count")
+      if (!count || (unique && count !== 1)) return null
       const app = Array.isArray(list) ? list[0] : list.send<NSObject>("firstObject")
       if (app.send<boolean>("isTerminated")) return null
-      return {bundle, pid: app.send<number>("processIdentifier"), name: app.send<string>("localizedName") || bundle}
+      return {
+        bundle,
+        pid: app.send<number>("processIdentifier"),
+        name: app.send<string>("localizedName") || bundle,
+      }
     })
   } catch {}
 }
 
-type BrowserApp = Candidate & {browser: Browser}
 export function runningBrowsers(): BrowserApp[] | undefined {
   const result: BrowserApp[] = []
   for (const browser of ["Safari", "Google Chrome"] as const) {
     const app = runningApplication(browser === "Safari" ? "com.apple.Safari" : "com.google.Chrome")
     if (app === undefined) return undefined
-    if (app) result.push({...app, name: browser, browser, kind: "browser"})
+    if (app) result.push({ ...app, name: browser, browser, kind: "browser" })
   }
   return result
 }
 
-export function appleScript(source: string) {
+// Reuse the full and targeted read-only scripts for each browser.
+// Every execution still queries the browser. Never cache control commands.
+type Query = {pid: number, source: string, script: NSObject, scope: ReturnType<typeof createObjectScope>}
+const queries = new Map<string, Query>()
+export function releaseQueries(pid?: number) {
+  for (const [key, query] of queries) {
+    if (pid != null && query.pid !== pid) continue
+    queries.delete(key)
+    try { query.scope.dispose() } catch { /* The host may already have disposed the view. */ }
+  }
+}
+
+function cachedQuery(target: Candidate, source: string, partial: boolean) {
+  const key = target.bundle + (partial ? ":known" : ":all")
+  const old = queries.get(key)
+  if (old && old.pid === target.pid && old.source === source) return old
+  if (old) {
+    queries.delete(key)
+    old.scope.dispose()
+  }
+  const scope = createObjectScope()
+  try {
+    const query = scope.run(() => ({
+      scope, source, pid: target.pid, script: getClass("NSAppleScript").alloc().initWithSource(source),
+    }))
+    queries.set(key, query)
+    return query
+  } catch (e) {
+    scope.dispose()
+    throw e
+  }
+}
+
+function appleScript(source: string, compiled?: NSObject) {
   return scoped(() => {
-    const script = getClass("NSAppleScript").alloc().initWithSource(source)
-    const result = script.send<NSObject>("executeAndReturnError:", objectOut("NSDictionary"))
-    return result.send<string>("stringValue")
+    const script = compiled ?? getClass("NSAppleScript").alloc().initWithSource(source)
+    const error = objectOut("NSDictionary")
+    const result = script.send<NSObject | null>("executeAndReturnError:", error)
+    if (!result) return error.read()?.NSAppleScriptErrorNumber === -1743 ? "denied" : "failed"
+    return result.send<string>("stringValue") ?? ""
   })
 }
 
-// Keep hardware writes serialized in SoundWriter. Avoid launching osascript
-// every two seconds just to read the output level and mute flag.
-export async function outputSound(change: Adjustment = {}) {
-  if (access.objc && change.level == null && change.muted == null) try {
-    return parseSound(appleScript(
-      'set v to get volume settings\nreturn (output volume of v as text) & "," & (output muted of v as text)'))
-  } catch { /* Unsupported routes can still work through the shell. */ }
-  return systemSound(change)
+// Yield before crossing the synchronous Apple event bridge so the pending
+// control can paint. The generated scripts impose their own event timeouts.
+export async function execute(source: string, target?: Candidate, background?: {active: () => boolean, partial: boolean}) {
+  if (!access.ready) throw Error("需要原生运行时权限")
+  await new Promise<void>((resolve) => setTimeout(resolve, 0))
+  if (background && !background.active()) return "idle"
+  if (target && runningApplication(target.bundle, true)?.pid !== target.pid) return "idle"
+  if (background && target?.browser) {
+    const query = cachedQuery(target, source, background.partial)
+    return query.scope.run(() => appleScript(source, query.script))
+  }
+  return appleScript(source)
 }
-
-export async function readOutput() {
-  const [device, sound] = await Promise.all([currentDevice(), outputSound().catch(() => null)])
-  return {device, sound}
-}
-export type Output = Awaited<ReturnType<typeof readOutput>>

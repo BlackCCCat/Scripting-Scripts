@@ -1,41 +1,10 @@
 import type { Adjustment, Sound } from "../shared/types"
 
-export const access = {shell: true, objc: false}
-
-export async function run(command: string, timeout = 4) {
-  if (!access.shell) throw Error("请在 Scripting 的脚本权限中允许 Shell 执行。")
-  const r = await Shell.run(command, {timeout}).catch(e => {
-    if (e?.code === "SCRIPT_API_ACCESS_DENIED") access.shell = false
-    throw e
-  })
-  if (r.timedOut || r.cancelled) throw Error("操作超时，请重试。")
-  if (r.exitCode !== 0) throw Error("无法执行系统命令。")
-  return r.output.trim()
-}
-
-export function osascript(source: string, language: "AppleScript" | "JavaScript" = "AppleScript") {
-  return "/usr/bin/osascript -l " + language + " -e '" + source.replace(/'/g, "'\\''") + "'"
-}
+export const access = {ready: false}
 
 export function percent(n: number) {
   if (!Number.isFinite(n)) throw Error("音量无效")
   return Math.round(Math.max(0, Math.min(n, 100)))
-}
-
-// Only send the property that changed. Read back the device's own rounded value.
-export async function systemSound(change: Adjustment): Promise<Sound> {
-  const script = []
-  if (change.level != null) script.push("set volume output volume " + percent(change.level))
-  if (change.muted != null) script.push("set volume " + (change.muted ? "with" : "without") + " output muted")
-  script.push("set v to get volume settings", "return {output volume of v, output muted of v}")
-  const result = await run("/usr/bin/osascript " + script.map(line => "-e '" + line + "'").join(" "))
-  return parseSound(result)
-}
-
-export function parseSound(result: string) {
-  const match = result.match(/^(\d+),\s*(true|false)$/)
-  if (!match || +match[1] > 100) throw Error("此设备不支持系统音量调节。")
-  return {level: +match[1], muted: match[2] === "true"}
 }
 
 // Maintain one in-flight command and merge any later slider and mute events.
@@ -44,7 +13,6 @@ export class SoundWriter {
   private running?: Promise<void>
   constructor(private apply: (patch: Adjustment) => Promise<Sound>,
               private report: (sound: Sound | null) => void) {}
-  get busy() { return !!this.running }
   change(patch: Adjustment) {
     this.pending = {...this.pending, ...patch}
     if (!this.running) this.running = this.drain()
@@ -92,7 +60,13 @@ export function describeOutput(port?: {portType: string, portName: string}) {
   return {icon, label: transport && !name.includes(transport) ? transport + " · " + name : name}
 }
 
-export async function currentDevice() {
-  try { return describeOutput((await SharedAudioSession.currentRoute).outputs[0]) }
-  catch { return describeOutput() }
+export type OutputSnapshot = {
+  id: number
+  device: ReturnType<typeof describeOutput>
+  sound: (Sound & {canMute: boolean}) | null
+}
+
+export function sameOutput(a: OutputSnapshot, b: OutputSnapshot) {
+  return a.id === b.id && a.device.icon === b.device.icon && a.device.label === b.device.label &&
+    a.sound?.level === b.sound?.level && a.sound?.muted === b.sound?.muted && a.sound?.canMute === b.sound?.canMute
 }
