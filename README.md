@@ -31,6 +31,7 @@
 | [Device Toolbox](./Device-Toolbox/) | 开发者通道管本机：设备信息、电池健康、主屏布局、应用管理、配置描述文件、签名诊断、实时性能、硬件规格、通话录音提示音，修改自[设备工具箱](https://github.com/ios151/Scripting/tree/main/设备工具箱)，移除了内置的通道连接，需使用[Loopback](./Loopback/)辅助进行正常使用，**回环仍需自行解决** | [一键安装](https://scripting.fun/import_scripts?urls=%5B%22https%3A%2F%2Fgithub.com%2FBlackCCCat%2FScripting-Scripts%2Freleases%2Fdownload%2Flatest%2FDevice-Toolbox.scripting%22%5D) |
 | [Awake](./Awake/) | Mac休眠管理工具，可在iOS端进行控制；由于 macOS 系统限制，合盖运行需要管理员授权安装一个可选的本地辅助服务，仅用于管理系统休眠策略，不联网、不收集个人数据、不保存管理员密码，源码可查，支持卸载。不安装也可正常使用其他功能。| [一键安装](https://scripting.fun/import_scripts?urls=%5B%22https%3A%2F%2Fgithub.com%2FBlackCCCat%2FScripting-Scripts%2Freleases%2Fdownload%2Flatest%2FAwake.scripting%22%5D) |
 | [SysInfo](./SysInfo/) | Mac系统信息查看工具，可在菜单栏展示，结合 Scripting 原生 API、Shell.run 和 Python 调用 macOS 底层接口采集数据，通过原生 UI 卡片和实时趋势图展示，点击可查看详细信息。涵盖 CPU、GPU、内存、网络、存储、磁盘读写、电池、显示器、温度、风扇、功耗、进程、逐核负载、系统负载、交换空间和屏幕亮度，共 16 项指标。 | [一键安装](https://scripting.fun/import_scripts?urls=%5B%22https%3A%2F%2Fgithub.com%2FBlackCCCat%2FScripting-Scripts%2Freleases%2Fdownload%2Flatest%2FSysInfo.scripting%22%5D) |
+| [AudioVolume](./AudioVolume/) | 在 Mac 菜单栏或独立窗口里调节系统、应用和网页的音量。 | [一键安装](https://scripting.fun/import_scripts?urls=%5B%22https%3A%2F%2Fgithub.com%2FBlackCCCat%2FScripting-Scripts%2Freleases%2Fdownload%2Flatest%2FAudioVolume.scripting%22%5D) |
 
 **本项目由Codex、Gemini完成**
 
