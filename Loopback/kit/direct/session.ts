@@ -49,7 +49,7 @@ const VIRTUAL_INTERFACE_PREFIX = /^(utun|ipsec|awdl|llw|nan|anpi|lo|pdp_ip)/;
 function isUsableIPv4(address: string): boolean {
   const parts = address.split(".");
   if (parts.length !== 4 || !parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)) return false;
-  return address !== "0.0.0.0" && !address.startsWith("127.");
+  return address !== "0.0.0.0" && !address.startsWith("127.") && !address.startsWith("169.254.");
 }
 
 function interfaceRank(name: string): number {
@@ -79,6 +79,47 @@ export function directCandidateInterfaces(): DirectInterfaceCandidate[] {
     }
   }
   return found.sort((a, b) => interfaceRank(a.name) - interfaceRank(b.name) || a.name.localeCompare(b.name));
+}
+
+export type ConnectionRoute =
+  | { kind: "rp" }
+  | { kind: "direct" }
+  | { kind: "error"; message: string };
+
+/**
+ * Decide whether a new connection uses RP loopback or Lockdownd Direct.
+ * Only auto-switches when Proxy App is selected and the private toggle is on.
+ */
+export function resolveConnectionRoute(options: {
+  lockdownSelected: boolean;
+  source: "builtIn" | "proxyApp";
+  autoDirect: boolean;
+  hasLockdownRecord: boolean;
+}): ConnectionRoute {
+  if (options.lockdownSelected) return { kind: "direct" };
+  if (options.source !== "proxyApp" || !options.autoDirect) return { kind: "rp" };
+  if (typeof Device === "undefined" || typeof Device.networkInterfaces !== "function") return { kind: "rp" };
+  const interfaces = directCandidateInterfaces();
+  if (interfaces.some((item) => item.name === "en0")) return { kind: "rp" };
+  if (!interfaces.length) {
+    return {
+      kind: "error",
+      message: tx(
+        "当前未连接 Wi-Fi，且未检测到个人热点。请连接 Wi-Fi 或开启个人热点后重试。",
+        "Wi-Fi is disconnected and no Personal Hotspot was detected. Connect to Wi-Fi or turn on Personal Hotspot, then retry.",
+      ),
+    };
+  }
+  if (!options.hasLockdownRecord) {
+    return {
+      kind: "error",
+      message: tx(
+        "当前未连接 Wi-Fi，已切换为 Lockdownd 直连，但尚未导入有效的 Lockdownd 配对记录。请先在回环中导入记录或连接 Wi-Fi。",
+        "Wi-Fi is disconnected. Lockdownd Direct requires a valid Lockdownd pairing record. Import one in Loopback or connect to Wi-Fi.",
+      ),
+    };
+  }
+  return { kind: "direct" };
 }
 
 export function directVerifyMissing(): string[] {

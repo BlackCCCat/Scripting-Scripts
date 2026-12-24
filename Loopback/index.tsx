@@ -49,9 +49,14 @@ function openPage(): void {
 export function App({ pairingOnly = false }: { pairingOnly?: boolean } = {}) {
   const dismiss = Navigation.useDismiss();
   const { active, busy, preparing, preflight, sdk, refresh } = useSession();
+  const [link, setLink] = useState<LinkKind>("unknown");
+  useEffect(() => (pairingOnly ? undefined : watchLink(setLink)), [pairingOnly]);
   const directActive = active?.backend === "python" && active.engine === "lockdown";
+  const autoRoute = !pairingOnly && !active && !lockdownPreview() ? deviceHub.currentRoute() : null;
+  const autoDirect = autoRoute !== null && autoRoute.kind !== "rp";
+  const routeError = autoRoute?.kind === "error" ? autoRoute.message : "";
   // A live session opened by an explicit RSD client always stays visible and disconnectable.
-  const directMode = !pairingOnly && (directActive || (!active && lockdownPreview()));
+  const directMode = !pairingOnly && (directActive || (!active && (lockdownPreview() || autoDirect)));
   const backend = directMode ? undefined : deviceHub.backend;
   const python = backend === "python";
   const bridged = directActive || backend !== "native";
@@ -65,9 +70,7 @@ export function App({ pairingOnly = false }: { pairingOnly?: boolean } = {}) {
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [occupied, setOccupied] = useState("");
-  const [link, setLink] = useState<LinkKind>("unknown");
 
-  useEffect(() => (directMode ? undefined : watchLink(setLink)), [directMode]);
   useEffect(() => {
     if (!directMode) setOccupied(holderText(readHolder(), selfName()));
     else setDirectReport(null);
@@ -88,7 +91,7 @@ export function App({ pairingOnly = false }: { pairingOnly?: boolean } = {}) {
   }, [pairingOnly, python, preparing, installing, setupError]);
 
   function retryPackages() {
-    if (lockdownPreview() || connectionLocked()) return;
+    if (directMode || connectionLocked()) return;
     setError("");
     void (backend === "sdk" ? checkSdk() : checkPython()).catch(() => undefined);
   }
@@ -184,12 +187,18 @@ export function App({ pairingOnly = false }: { pairingOnly?: boolean } = {}) {
   const canMeasure = usable && active?.backend === "python";
   const notice =
     error ||
+    routeError ||
     (directMode
       ? !active
-        ? tx(
-            "使用 Wi-Fi 或个人热点直连，无需 VPN。其他脚本未连接时仍沿用已保存的 RSD 设置。",
-            "Connects over Wi-Fi or Personal Hotspot without VPN. Other scripts still use saved RSD settings when idle.",
-          )
+        ? autoDirect
+          ? tx(
+              "未连接 Wi-Fi，已自动切换为 Lockdownd 直连。连接 Wi-Fi 后恢复代理工具回环。",
+              "Wi-Fi is disconnected; switched to Lockdownd Direct. Reconnect Wi-Fi to use Proxy App.",
+            )
+          : tx(
+              "使用 Wi-Fi 或个人热点直连，无需 VPN。其他脚本未连接时仍沿用已保存的 RSD 设置。",
+              "Connects over Wi-Fi or Personal Hotspot without VPN. Other scripts still use saved RSD settings when idle.",
+            )
         : ""
       : !active && (occupied || linkHint(link)));
   const pairStatus = directMode
@@ -222,7 +231,7 @@ export function App({ pairingOnly = false }: { pairingOnly?: boolean } = {}) {
           direct={directMode}
           connected={!!active}
           paired={paired}
-          disabled={locked || (!active && paired && unavailable)}
+          disabled={locked || (!active && paired && (unavailable || !!routeError))}
           working={working}
           verified={verified}
           engine={backend ? backendTitle(backend) : connectionMethodTitle(method)}
@@ -301,7 +310,7 @@ export function App({ pairingOnly = false }: { pairingOnly?: boolean } = {}) {
           />
           <Button
             buttonStyle="plain"
-            disabled={locked || !!active || !paired || verifyUnavailable}
+            disabled={locked || !!active || !paired || verifyUnavailable || !!routeError}
             action={() => connect("verify")}
           >
             <Line

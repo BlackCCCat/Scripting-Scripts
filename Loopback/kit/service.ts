@@ -7,6 +7,7 @@ import { developerImage } from "./developerImage";
 import { DdiError } from "./ddi";
 import type { PageCoordinator } from "./presentation";
 import { missingBackend } from "./backend";
+import { directTunnelMissing } from "./direct/session";
 import { VpnUnsupportedError } from "./apiSupport";
 import { unsupportedReply } from "./serviceResult";
 
@@ -88,7 +89,13 @@ export async function serveLoopback(message: ScriptSession.Value, request: Scrip
       return { status: "error", ready: false, message: "Specify one RSD service name or port" };
     }
   }
-  const missing = deviceHub.current ? [] : missingBackend(deviceHub.backend);
+  const route = deviceHub.current || command === "status" ? null : deviceHub.currentRoute();
+  const missing =
+    deviceHub.current || route?.kind === "error"
+      ? []
+      : route?.kind === "direct"
+        ? directTunnelMissing()
+        : missingBackend(deviceHub.backend);
   if (missing.length) return unsupportedReply(command, missing);
   if (command === "openLocationChannel" && request.caller.name.trim() !== "WLOC") {
     return { status: "error", message: "This compatibility command is reserved for WLOC" };
@@ -99,9 +106,15 @@ export async function serveLoopback(message: ScriptSession.Value, request: Scrip
       return { status: "error", ready: false, message: tx("隧道会话已结束", "Tunnel session expired") };
     }
     if (command === "status") return status();
-    if (!deviceHub.connected && !loadPairing()) {
-      if (command !== "ensureTunnel" || !await pages.waitForPairing()) {
-        return { status: "not_paired", ready: false, message: tx("请先在回环中完成配对。", "Complete pairing in Loopback first.") };
+    if (!deviceHub.connected) {
+      const pendingRoute = route ?? deviceHub.currentRoute();
+      if (pendingRoute.kind === "error") {
+        return { status: "error", ready: false, message: pendingRoute.message };
+      }
+      if (pendingRoute.kind === "rp" && !loadPairing()) {
+        if (command !== "ensureTunnel" || !await pages.waitForPairing()) {
+          return { status: "not_paired", ready: false, message: tx("请先在回环中完成配对。", "Complete pairing in Loopback first.") };
+        }
       }
     }
     const previous = deviceHub.current;

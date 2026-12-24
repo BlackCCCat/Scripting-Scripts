@@ -15,9 +15,19 @@ export type ConnectionMethod = TunnelSource | "lockdown";
 
 // A manual UI preference only. Other scripts still expect exactly two RP sources.
 const PREVIEW_KEY = "loopback.lockdown.preview";
+const AUTO_DIRECT_KEY = "loopback.autoDirect.withoutWifi";
 
 export function lockdownPreview(): boolean {
   return typeof Storage !== "undefined" && Storage.get(PREVIEW_KEY) === true;
+}
+
+/** Defaults to true: when using Proxy App without Wi-Fi, automatically try Lockdownd Direct. */
+export function autoDirectWithoutWifi(): boolean {
+  return typeof Storage === "undefined" || Storage.get(AUTO_DIRECT_KEY) !== false;
+}
+
+export function setAutoDirectWithoutWifi(enabled: boolean): void {
+  if (typeof Storage !== "undefined") Storage.set(AUTO_DIRECT_KEY, enabled);
 }
 
 export function connectionMethodTitle(method: ConnectionMethod): string {

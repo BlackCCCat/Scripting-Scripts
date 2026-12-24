@@ -32,8 +32,9 @@ const modeTitle = (mode: PairingMode) => (mode === "rp" ? "RP Pairing" : "Lockdo
 export function PairingPage({ onChanged, onClose }: { onChanged: () => void; onClose?: () => void }) {
   const { busy, active } = useSession();
   const directConnected = active?.backend === "python" && active.engine === "lockdown";
+  const autoDirect = !onClose && !active && !lockdownPreview() && deviceHub.currentRoute().kind !== "rp";
   // Cold-start pairing requests and an existing RP tunnel always concern RP.
-  const preview = !onClose && (directConnected || (!active && lockdownPreview()));
+  const preview = !onClose && (directConnected || (!active && (lockdownPreview() || autoDirect)));
   const [mode, setMode] = useState<PairingMode>(preview ? "lockdown" : "rp");
   const [status, setStatus] = useState<{ message: string; error: boolean } | null>(null);
   const [pending, setPending] = useState(false);

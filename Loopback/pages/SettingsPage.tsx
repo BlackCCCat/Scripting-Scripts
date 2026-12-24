@@ -11,10 +11,12 @@ import { canManageVPN } from "../kit/backend";
 import { connectionLocked, Row, useSession } from "./TunnelState";
 import {
   DEFAULT_HOST,
+  autoDirectWithoutWifi,
   connectionMethodTitle,
   loadConnectionSettings,
   lockdownPreview,
   selectConnectionMethod,
+  setAutoDirectWithoutWifi,
   pairingPort,
   savePairingPort,
   saveConnectionSettings,
@@ -33,6 +35,7 @@ export function SettingsPage({ onChanged }: { onChanged: () => void }) {
   const [methodError, setMethodError] = useState("");
   const [portError, setPortError] = useState("");
   const [settings, setSettings] = useState<ConnectionSettings>(() => loadConnectionSettings());
+  const [autoDirect, setAutoDirect] = useState(() => autoDirectWithoutWifi());
   const [note, setNote] = useState("");
   const [echo, setEcho] = useState(() => debugEcho());
   const [count, setCount] = useState(() => debugLogCount());
@@ -97,7 +100,12 @@ export function SettingsPage({ onChanged }: { onChanged: () => void }) {
                       "This version requires an external VPN for loopback.",
                     )
                   : settings.source === "proxyApp"
-                    ? tx("请先在代理工具中开启回环。", "Enable loopback in your proxy app.")
+                    ? autoDirect
+                      ? tx(
+                          "连接 Wi-Fi 时使用代理工具回环；无 Wi-Fi 时自动尝试 Lockdownd 直连（需开启个人热点并导入 Lockdownd 记录）。",
+                          "Uses Proxy App on Wi-Fi, or Lockdownd Direct without Wi-Fi (requires Personal Hotspot and a Lockdownd record).",
+                        )
+                      : tx("请先在代理工具中开启回环。", "Enable loopback in your proxy app.")
                     : tx(
                         "按需启动本机开发 VPN，可能请求授权并替换外部 VPN。断开隧道不会停止 VPN。",
                         "LocalDevVPN may request permission and replace an external VPN. Disconnecting leaves the VPN running.",
@@ -135,6 +143,19 @@ export function SettingsPage({ onChanged }: { onChanged: () => void }) {
           <Text font="footnote" foregroundStyle="systemRed">
             {methodError}
           </Text>
+        ) : null}
+        {!preview && settings.source === "proxyApp" ? (
+          <Toggle
+            title={tx("无 Wi-Fi 时自动直连", "Direct Mode Without Wi-Fi")}
+            disabled={disabled}
+            value={autoDirect}
+            onChanged={(on: boolean) => {
+              if (connectionLocked()) return;
+              setAutoDirectWithoutWifi(on);
+              setAutoDirect(on);
+              onChanged();
+            }}
+          />
         ) : null}
         {!preview ? (
           <HStack>

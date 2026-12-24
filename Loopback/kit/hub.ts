@@ -9,7 +9,14 @@
 // 各功能页进来都会顺手建会话，首页靠 subscribe 跟着刷新「已连接 / 未连接」，
 // 不然从功能页回来，首页还显示进去之前的状态。
 
-import { openDirectTunnel, verifyLockdownOnce, type LockdownVerifyResult } from "./direct/session";
+import {
+  openDirectTunnel,
+  resolveConnectionRoute,
+  verifyLockdownOnce,
+  type ConnectionRoute,
+  type LockdownVerifyResult,
+} from "./direct/session";
+import { lockdownSummary } from "./pairingFiles";
 import { backendTitle, candidates, skipEngine, selectedBackend, missingBackend, type Backend } from "./backend";
 import type { Tunnel } from "./bridge";
 import { ended } from "./python";
@@ -20,7 +27,7 @@ import { HOLDER_RENEW_MS, claimHolder, holderText, readHolder, releaseHolder, se
 import { withLinkHint } from "./network";
 import { tx } from "../core/i18n";
 import { DeviceSession, TransportError, type StatusReporter } from "./session";
-import { loadConnectionSettings } from "./settings";
+import { autoDirectWithoutWifi, loadConnectionSettings } from "./settings";
 import { VPNPreparationError } from "./vpn";
 
 type ConnectionListener = (connected: boolean) => void;
@@ -118,6 +125,29 @@ class DeviceHub {
     releaseHolder(selfName());
   }
 
+  currentRoute(): ConnectionRoute {
+    const archive = lockdownSummary();
+    return resolveConnectionRoute({
+      lockdownSelected: false,
+      source: loadConnectionSettings().source,
+      autoDirect: autoDirectWithoutWifi(),
+      hasLockdownRecord: !!archive && !archive.unreadable,
+    });
+  }
+
+  private async openDirectSession(log: StatusReporter, signal?: AbortSignal): Promise<Session> {
+    this.openingDirect = true;
+    this.notify();
+    try {
+      const session = await openDirectTunnel({ signal, onStep: log });
+      this.setSession(session);
+      return session;
+    } finally {
+      this.openingDirect = false;
+      this.notify();
+    }
+  }
+
   get(log: StatusReporter = () => {}, preferred?: Backend): Promise<Session> {
     return this.enqueue(async () => {
       await this.checkCurrent();
@@ -126,6 +156,11 @@ class DeviceHub {
           throw new Error("请先断开当前隧道 / Disconnect the current tunnel first");
         }
         return this.session;
+      }
+      if (!preferred) {
+        const route = this.currentRoute();
+        if (route.kind === "error") throw new Error(route.message);
+        if (route.kind === "direct") return this.openDirectSession(log);
       }
       return this.open(log, preferred);
     });
@@ -138,16 +173,7 @@ class DeviceHub {
         if (this.isDirect) return this.session;
         throw new Error("请先断开当前隧道 / Disconnect the current tunnel first");
       }
-      this.openingDirect = true;
-      this.notify();
-      try {
-        const session = await openDirectTunnel({ signal, onStep: log });
-        this.setSession(session);
-        return session;
-      } finally {
-        this.openingDirect = false;
-        this.notify();
-      }
+      return this.openDirectSession(log, signal);
     });
   }
 
