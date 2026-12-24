@@ -18,7 +18,7 @@ export type Sample = { bytes: number; connectMs: number; exchangeMs: number; ser
 export type Tunnel = {
   // Legacy SDK discriminator for authenticated localhost channels.
   backend: "python"
-  engine: "python" | "wasm" | "sdk"
+  engine: "python" | "wasm" | "sdk" | "lockdown"
   services: Map<string, number>
   info: TunnelInfo
   id: string

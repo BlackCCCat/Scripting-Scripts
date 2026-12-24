@@ -22,7 +22,15 @@ export function useSession() {
     };
   }, []);
   const state = snapshot();
-  return { ...state, sdk: sdkSetup(), busy: state.busy || deviceHub.busy || sdkBusy(), active: deviceHub.current, refresh };
+  return {
+    ...state,
+    sdk: sdkSetup(),
+    busy: state.busy || deviceHub.busy || sdkBusy(),
+    verifying: deviceHub.verifying,
+    direct: deviceHub.isDirect,
+    active: deviceHub.current,
+    refresh,
+  };
 }
 export const run = (action: () => Promise<unknown>) => {
   void serial(action).catch(() => undefined);

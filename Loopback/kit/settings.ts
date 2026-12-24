@@ -6,10 +6,37 @@
 // 老版本存在本脚本私有域里，第一次读到会搬过去，搬完把私有那份删掉——
 // 留着的话，哪天共享域被清了又会被它顶回旧值。
 
+import { tx } from "../core/i18n";
 import { canManageVPN } from "./backend";
 import { SHARED_KEYS, readShared, writeShared } from "../core/shared";
 
 export type TunnelSource = "builtIn" | "proxyApp";
+export type ConnectionMethod = TunnelSource | "lockdown";
+
+// A manual UI preference only. Other scripts still expect exactly two RP sources.
+const PREVIEW_KEY = "loopback.lockdown.preview";
+
+export function lockdownPreview(): boolean {
+  return typeof Storage !== "undefined" && Storage.get(PREVIEW_KEY) === true;
+}
+
+export function connectionMethodTitle(method: ConnectionMethod): string {
+  if (method === "lockdown") return tx("Lockdownd 直连", "Lockdownd Direct");
+  return method === "proxyApp" ? tx("外部代理回环", "External VPN") : tx("Scripting 回环", "Scripting");
+}
+
+export function selectConnectionMethod(method: ConnectionMethod): boolean {
+  if (method === "lockdown") return Storage.set(PREVIEW_KEY, true) !== false;
+  if (method !== "proxyApp" && (method !== "builtIn" || !canManageVPN())) return false;
+  // Another client may have changed the shared address while preview was open.
+  const settings = loadConnectionSettings();
+  if (method !== settings.source) {
+    saveConnectionSettings({ ...settings, source: method });
+    if (loadConnectionSettings().source !== method) return false;
+  }
+  Storage.remove(PREVIEW_KEY);
+  return true;
+}
 
 export interface ConnectionSettings {
   /** builtIn：用 Scripting 自己的 VPN 提供回环；proxyApp：回环由代理工具提供。 */

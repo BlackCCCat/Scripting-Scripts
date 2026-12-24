@@ -8,6 +8,16 @@ The script stores pairing credentials **only in its own Keychain**. It never ret
 
 Run Loopback manually from Scripting or launch it via `Script.run` to open its pairing UI. If a pairing already exists, the same page shows the current record and connection controls. The UI supports PIN pairing and importing/exporting pairing files.
 
+The pairing page opens on **RP Pairing** or **Lockdownd** according to the selected connection method. Changing the record tab does not change how Loopback connects. Pairing requests from other scripts open RP by default. All four RSD engines and public commands continue to use RP.
+
+Loopback checks the entire file offline before asking to replace a record. RP requires a host identifier, a device UDID, a device IRK, and a matching Ed25519 key pair. Import signs and verifies a local message and checks the optional host IRK. Older files missing required fields cannot be reimported. Existing records are unchanged.
+
+Lockdownd supports import, a record summary and removal. Loopback checks certificate format, validity dates and the host private key. When a root certificate is present, it also verifies the root, host and device signatures and checks the optional root private key. Without the root certificate the issuer cannot be verified. Offline checks cannot confirm device trust. Direct connections remain unavailable.
+
+A composite XML or binary plist (up to 2 MB) for one device can update either record or both. Failure in either part or conflicting device identifiers blocks all writes. Each record has a separate private Keychain item. RP exports exclude Lockdownd data.
+
+**Connection Settings → Connection Method → Lockdownd Direct** is a preview for managing records only. Connecting and verifying device trust are unavailable. The script remembers this selection privately and retains the RSD engine, loopback source, address and port. Explicit RSD requests from other scripts still use those settings and may start the VPN. An active RSD session takes precedence on the home page. Disconnect to return to the preview.
+
 **Pair on This Device** is experimental. It requires Python in Scripting and uses only the standard library. Enable Developer Mode, disconnect any existing tunnel, and select Pair Device → Pair on This Device. When the six-digit PIN appears, go to Settings → Privacy & Security → Developer Mode and select Pair with Scripting Loopback. Some versions list this under Developer → Pairing. Enter your device passcode and the PIN when prompted.
 
 Pairing temporarily uses the selected keep-alive mode even when tunnel keep-alive is off. The default is coarse location without reading coordinates, with audio as a fallback. The PIN appears on the pairing page and Dynamic Island. If Live Activities are unavailable, Loopback tries a notification. Cancelling, leaving the page, completing the handshake or reaching the three-minute timeout stops publication and clears the PIN. The Keychain record changes only after the connection is verified. You can also import an existing record.
@@ -29,7 +39,7 @@ The language picker is at the bottom of the home page. System Default selects Ch
 
 ## VPN preparation
 
-Choose a tunnel source in Connection Settings:
+Choose **Connection Settings → Connection Method** for the RP tunnel:
 
 - **Scripting**: before creating a new device session, Loopback checks LocalDevVPN, enables it if needed, starts Scripting's VPN when disconnected, and waits up to 30 seconds for LocalDevVPN readiness. First use may require VPN permission. Starting Scripting's VPN may replace an external VPN.
 - **External VPN**: Loopback does not start, stop, or reconfigure Scripting's VPN. Configure local reflection in your external VPN tool yourself.

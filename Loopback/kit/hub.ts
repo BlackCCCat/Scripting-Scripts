@@ -9,6 +9,7 @@
 // 各功能页进来都会顺手建会话，首页靠 subscribe 跟着刷新「已连接 / 未连接」，
 // 不然从功能页回来，首页还显示进去之前的状态。
 
+import { openDirectTunnel, verifyLockdownOnce, type LockdownVerifyResult } from "./direct/session";
 import { backendTitle, candidates, skipEngine, selectedBackend, missingBackend, type Backend } from "./backend";
 import type { Tunnel } from "./bridge";
 import { ended } from "./python";
@@ -32,11 +33,23 @@ class DeviceHub {
   private queue = Promise.resolve();
 
   get current() { return this.session; }
-  get busy() { return this.pending > 0; }
+  get busy() { return this.pending > 0 || this.verifyingDirect; }
+  get verifying() { return this.verifyingDirect; }
   private opening?: Backend;
-  get backend() {
+  private openingDirect = false;
+  private verifyingDirect = false;
+  get isDirect() {
+    return (this.session?.backend === "python" && this.session.engine === "lockdown") || this.openingDirect;
+  }
+  get transport(): Backend | "lockdown" {
     if (this.session?.backend === "python") return this.session.engine;
+    if (this.openingDirect) return "lockdown";
     return this.session?.backend ?? this.opening ?? selectedBackend();
+  }
+  get backend(): Backend {
+    if (this.session?.backend === "python" && this.session.engine !== "lockdown") return this.session.engine;
+    if (this.session?.backend === "native") return "native";
+    return this.opening ?? selectedBackend();
   }
 
   private notify() {
@@ -109,10 +122,53 @@ class DeviceHub {
     return this.enqueue(async () => {
       await this.checkCurrent();
       if (this.session) {
-        if (preferred && this.backend !== preferred) throw new Error("请先断开当前隧道 / Disconnect the current tunnel first");
+        if (preferred && (this.isDirect || this.backend !== preferred)) {
+          throw new Error("请先断开当前隧道 / Disconnect the current tunnel first");
+        }
         return this.session;
       }
       return this.open(log, preferred);
+    });
+  }
+
+  openDirect(log: StatusReporter = () => {}, signal?: AbortSignal): Promise<Session> {
+    return this.enqueue(async () => {
+      await this.checkCurrent();
+      if (this.session) {
+        if (this.isDirect) return this.session;
+        throw new Error("请先断开当前隧道 / Disconnect the current tunnel first");
+      }
+      this.openingDirect = true;
+      this.notify();
+      try {
+        const session = await openDirectTunnel({ signal, onStep: log });
+        this.setSession(session);
+        return session;
+      } finally {
+        this.openingDirect = false;
+        this.notify();
+      }
+    });
+  }
+
+  verifyDirect(options: {
+    signal?: AbortSignal;
+    timeoutMs?: number;
+    onStep?: (result: LockdownVerifyResult) => void;
+  } = {}): Promise<LockdownVerifyResult> {
+    return this.enqueue(async () => {
+      await this.checkCurrent();
+      if (this.session) {
+        throw new Error("请先断开当前隧道 / Disconnect the current tunnel first");
+      }
+      this.verifyingDirect = true;
+      this.notify();
+      try {
+        return await verifyLockdownOnce(options);
+      } finally {
+        this.verifyingDirect = false;
+        this.notify();
+      }
     });
   }
 
@@ -126,7 +182,7 @@ class DeviceHub {
   }
 
   async getNative(log: StatusReporter = () => {}) {
-    if (this.backend !== "native") throw new Error("此操作需要原生 RSD / Native RSD required");
+    if (this.isDirect || this.backend !== "native") throw new Error("此操作需要原生 RSD / Native RSD required");
     const session = await this.get(log, "native");
     if (session.backend !== "native") throw new Error("Native RSD unavailable");
     return session;

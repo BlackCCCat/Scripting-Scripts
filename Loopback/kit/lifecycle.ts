@@ -59,7 +59,7 @@ export function monitorTunnel(pages: PageCoordinator) {
     return !background && (home ? tabVisible : pages.visible && !minimized);
   }
   function occupied() {
-    return work > 0 || snapshot().busy || developerImage.working;
+    return work > 0 || snapshot().busy || developerImage.working || deviceHub.verifying;
   }
   function sync() {
     const session = deviceHub.current;

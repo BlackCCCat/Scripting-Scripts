@@ -1,8 +1,9 @@
 import { Button, Circle, HStack, Image, NavigationLink, Picker, Script, Spacer, Text, VStack, type VirtualNode } from "scripting";
 import { language, setLanguage, tx } from "../core/i18n";
 import { backendTitle, mode, setMode } from "../kit/backend";
+import { formatInterfaceKind, type LockdownStageOutcome, type LockdownVerifyResult } from "../kit/direct/session";
 import { LINK_LABEL, needsAttention, type LinkKind } from "../kit/network";
-import { accent, detail, glass, Line, surface } from "./Glass";
+import { accent, Action, detail, glass, Line, Panel, success, surface } from "./Glass";
 import { connectionLocked } from "./TunnelState";
 
 export function homeToolbar(dismiss: () => void) {
@@ -78,6 +79,7 @@ export function LanguagePicker({ refresh }: RefreshProps) {
 export type ConnectionAction = "keep" | "verify" | "disconnect";
 
 type StatusProps = {
+  direct?: boolean;
   connected: boolean;
   paired: boolean;
   disabled: boolean;
@@ -89,7 +91,18 @@ type StatusProps = {
   connect: (action: ConnectionAction) => void;
 };
 
-export function ConnectionHeader({ connected, paired, disabled, working, verified, engine, link, pairing, connect }: StatusProps) {
+export function ConnectionHeader({
+  direct = false,
+  connected,
+  paired,
+  disabled,
+  working,
+  verified,
+  engine,
+  link,
+  pairing,
+  connect,
+}: StatusProps) {
   const pair = !connected && !paired;
   const disconnect = working ? working === "disconnect" : connected;
   const state =
@@ -110,14 +123,27 @@ export function ConnectionHeader({ connected, paired, disabled, working, verifie
     connected || working
       ? engine
       : pair
-        ? tx("先配对这台设备", "Pair this device first")
+        ? direct
+          ? tx("先导入 Lockdownd 记录", "Import a Lockdownd record first")
+          : tx("先配对这台设备", "Pair this device first")
         : verified
-          ? tx("测试连接已断开", "Test connection closed")
-          : tx("配对记录已就绪", "Pairing ready");
-  const action = pair ? tx("本机配对", "Pair Device") : disconnect ? tx("断开连接", "Disconnect") : tx("连接并保持", "Connect");
+          ? direct
+            ? tx("独立会话已关闭", "Direct session closed")
+            : tx("测试连接已断开", "Test connection closed")
+          : direct
+            ? engine
+            : tx("配对记录已就绪", "Pairing ready");
+  const action = pair
+    ? direct
+      ? tx("导入记录", "Import Record")
+      : tx("本机配对", "Pair Device")
+    : disconnect
+      ? tx("断开连接", "Disconnect")
+      : tx("连接并保持", "Connect");
   // Keep the interactive surface itself fixed, including when the label changes.
   const control = (
     <Text
+      opacity={disabled ? 0.6 : 1}
       font="callout"
       fontWeight="semibold"
       lineLimit={1}
@@ -132,7 +158,9 @@ export function ConnectionHeader({ connected, paired, disabled, working, verifie
               shape: "capsule" as const,
             },
           }
-        : { background: { style: disconnect ? ("regularMaterial" as const) : ("systemBlue" as const), shape: "capsule" as const } })}
+        : {
+            background: { style: disconnect ? ("regularMaterial" as const) : ("systemBlue" as const), shape: "capsule" as const },
+          })}
     >
       {action}
     </Text>
@@ -178,6 +206,78 @@ export function ConnectionHeader({ connected, paired, disabled, working, verifie
   );
 }
 
+function stageValue(stage: LockdownStageOutcome) {
+  if (stage.status === "passed") return { text: tx("通过", "Passed"), color: success };
+  if (stage.status === "failed") return { text: tx("失败", "Failed"), color: "systemRed" as const };
+  if (stage.status === "skipped") return { text: tx("跳过", "Skipped"), color: detail };
+  return { text: tx("进行中…", "Pending…"), color: accent };
+}
+
+function stageIcon(stage: LockdownStageOutcome) {
+  if (stage.status === "passed") return "checkmark.circle.fill";
+  if (stage.status === "failed") return "xmark.circle.fill";
+  if (stage.status === "skipped") return "minus.circle";
+  return "hourglass";
+}
+
+export function LockdownVerifyPanel({
+  result,
+  running,
+  onCancel,
+}: {
+  result: LockdownVerifyResult;
+  running: boolean;
+  onCancel: () => void;
+}) {
+  const rows: [string, LockdownStageOutcome][] = [
+    [tx("文件离线校验", "Offline Check"), result.stages.offline],
+    [tx("设备信任确认", "Device Trust"), result.stages.trust],
+    [tx("授权只读操作", "Read-Only Query"), result.stages.readOnly],
+    [tx("会话关闭", "Session Close"), result.stages.close],
+  ];
+  const unauthNote =
+    result.unauthorizedBlocked === true
+      ? tx("未授权对照：已拒绝", "Unauthorized control: blocked")
+      : result.unauthorizedBlocked === false
+        ? tx("未授权对照：未拒绝", "Unauthorized control: not blocked")
+        : "";
+  const footerParts = [
+    result.interfaceKind ? formatInterfaceKind(result.interfaceKind) : "",
+    unauthNote,
+    !running && result.elapsedMs > 0 ? `${result.elapsedMs} ms` : "",
+  ].filter(Boolean);
+  return (
+    <Panel
+      controls={running}
+      header={<Text>{tx("独立验证结果", "Direct Verification")}</Text>}
+      footer={footerParts.length ? <Text>{footerParts.join(" · ")}</Text> : undefined}
+    >
+      {rows.map(([label, stage]) => {
+        const value = stageValue(stage);
+        return (
+          <VStack key={label} alignment="leading" spacing={3}>
+            <Line
+              icon={stageIcon(stage)}
+              color={value.color}
+              label={label}
+              value={value.text}
+              valueColor={value.color}
+            />
+            {stage.detail && stage.status !== "pending" ? (
+              <Text font="caption" foregroundStyle={stage.status === "failed" ? "systemRed" : detail}>
+                {stage.detail}
+              </Text>
+            ) : null}
+          </VStack>
+        );
+      })}
+      {running ? (
+        <Action label={tx("取消验证", "Cancel Verification")} icon="xmark.circle" destructive action={onCancel} />
+      ) : null}
+    </Panel>
+  );
+}
+
 export function QuickLink({
   icon,
   label,
@@ -201,7 +301,11 @@ export function QuickLink({
         {...surface(!disabled)}
       >
         <HStack>
-          <Image systemName={icon} font="title2" foregroundStyle={disabled ? detail : icon === "speedometer" ? "systemIndigo" : accent} />
+          <Image
+            systemName={icon}
+            font="title2"
+            foregroundStyle={disabled ? detail : icon === "speedometer" ? "systemIndigo" : accent}
+          />
           <Spacer />
           <Image systemName={disabled ? "lock.fill" : "chevron.right"} font="caption" foregroundStyle={detail} />
         </HStack>

@@ -16,7 +16,7 @@ export interface LocalLink {
 
 // All in-process transports share the RSD parser, channel authentication,
 // active-channel tracking, check-in and AFC tests.
-export async function localTunnel(engine: "wasm" | "sdk", link: LocalLink): Promise<Tunnel> {
+export async function localTunnel(engine: "wasm" | "sdk" | "lockdown", link: LocalLink): Promise<Tunnel> {
   const bridge = channels(link.connect)
   void link.finished.then(bridge.close, bridge.close)
   const services = new Map<string, number>()

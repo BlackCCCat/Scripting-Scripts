@@ -18,7 +18,7 @@ function status() {
     status: loadPairing() ? "paired" : "not_paired", ready: false, backend: deviceHub.backend === "native" ? "native" : "python", engine: deviceHub.backend,
   };
   return {
-    status: "tunnel_open", ready: true, backend: active.backend, engine: deviceHub.backend, sessionId: active.id,
+    status: "tunnel_open", ready: true, backend: active.backend, engine: deviceHub.transport, sessionId: active.id,
     serviceCount: active.services.size, locationAvailable: active.services.has(LOCATION),
     ...(active.backend === "python" ? { plistChannel: true, serverAddress: active.info.serverAddress, rsdPort: active.info.serverRSDPort } : {}),
   };
@@ -27,7 +27,7 @@ function status() {
 export async function serveLoopback(message: ScriptSession.Value, request: ScriptSession.ServiceRequest, pages: PageCoordinator): Promise<ScriptSession.Value> {
   if (!message || typeof message !== "object" || Array.isArray(message)) throw new Error("Expected a command object");
   const { command, sessionId } = message;
-  if (command === "ensureDeveloperImage" && (deviceHub.backend !== "native" || missingBackend().length)) {
+  if (command === "ensureDeveloperImage" && (deviceHub.isDirect || deviceHub.backend !== "native" || missingBackend().length)) {
     await developerImage.refresh();
     return { ...unsupportedReply(command, ["Native RSD"]), cache: developerImage.state,
       message: tx("挂载开发者镜像需要切换到原生 RSD。", "Switch to native RSD to install the developer image.") };
@@ -88,7 +88,7 @@ export async function serveLoopback(message: ScriptSession.Value, request: Scrip
       return { status: "error", ready: false, message: "Specify one RSD service name or port" };
     }
   }
-  const missing = missingBackend(deviceHub.backend);
+  const missing = deviceHub.current ? [] : missingBackend(deviceHub.backend);
   if (missing.length) return unsupportedReply(command, missing);
   if (command === "openLocationChannel" && request.caller.name.trim() !== "WLOC") {
     return { status: "error", message: "This compatibility command is reserved for WLOC" };
@@ -131,7 +131,7 @@ export async function serveLoopback(message: ScriptSession.Value, request: Scrip
     const plistAuth = command === "openServiceChannel" && message.auth === "plist";
     const channel = await session.openChannel(name, plistAuth);
     return { status: command === "openLocationChannel" ? "location_channel" : "service_channel",
-      backend: session.backend, engine: deviceHub.backend, sessionId: session.id, ...(plistAuth ? { auth: "plist" } : {}), ...channel };
+      backend: session.backend, engine: deviceHub.transport, sessionId: session.id, ...(plistAuth ? { auth: "plist" } : {}), ...channel };
   } catch (error) {
     if (error instanceof VpnUnsupportedError) return unsupportedReply(command, error.missing);
     return { status: "error", ready: false, message: error instanceof Error ? error.message : describeError(error) };

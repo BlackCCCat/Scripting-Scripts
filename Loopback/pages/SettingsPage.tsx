@@ -1,8 +1,8 @@
-// 连接设置：隧道来源、对端地址。写共享域，改一处所有脚本都跟着改。
+// 仅 RP 回环来源和地址共享。Lockdownd 预览保留原有回环设置。
 // 页尾仅管理连接日志，配对日志在配对页单独管理。
 
 import { Button, HStack, Picker, Text, TextField, Toggle, useState } from "scripting";
-import { Action, Page, Panel, secondaryButton } from "./Glass";
+import { Action, Line, Page, Panel, secondaryButton } from "./Glass";
 import { clearDebugLog, debugEcho, debugLogCount, debugLogText, setDebugEcho } from "../core/debug";
 import { IdleSettingsSection } from "./IdleSettings";
 import { copyWithFeedback } from "./common";
@@ -11,7 +11,10 @@ import { canManageVPN } from "../kit/backend";
 import { connectionLocked, Row, useSession } from "./TunnelState";
 import {
   DEFAULT_HOST,
+  connectionMethodTitle,
   loadConnectionSettings,
+  lockdownPreview,
+  selectConnectionMethod,
   pairingPort,
   savePairingPort,
   saveConnectionSettings,
@@ -22,26 +25,40 @@ export function SettingsPage({ onChanged }: { onChanged: () => void }) {
   const { active, busy } = useSession();
   const disabled = !!active || busy;
   const supportsVPN = canManageVPN();
-  const sourceTitle = tx("隧道来源", "Tunnel Source");
+  const methodTitle = tx("连接方式", "Connection Method");
+  const preview = lockdownPreview();
   const addressTitle = tx("对端地址", "Remote Address");
   const portTitle = tx("配对服务端口", "Pairing Service Port");
   const [port, setPort] = useState(pairingPort);
+  const [methodError, setMethodError] = useState("");
   const [portError, setPortError] = useState("");
   const [settings, setSettings] = useState<ConnectionSettings>(() => loadConnectionSettings());
   const [note, setNote] = useState("");
   const [echo, setEcho] = useState(() => debugEcho());
   const [count, setCount] = useState(() => debugLogCount());
 
-  function update(patch: Partial<ConnectionSettings>) {
-    if (connectionLocked() || (patch.source === "builtIn" && !canManageVPN())) return;
-    const next = { ...settings, ...patch };
+  function changeMethod(value: string) {
+    if (connectionLocked() || (value !== "builtIn" && value !== "proxyApp" && value !== "lockdown")) return;
+    if (!selectConnectionMethod(value)) {
+      setMethodError(tx("无法保存连接方式，请重试。", "Could not save the connection method. Try again."));
+      return;
+    }
+    setMethodError("");
+    setSettings(loadConnectionSettings());
+    setPortError("");
+    onChanged();
+  }
+
+  function editHost(host: string) {
+    if (connectionLocked() || lockdownPreview()) return;
+    const next = { ...settings, host };
     setSettings(next);
     saveConnectionSettings(next);
     onChanged();
   }
 
   async function editPort() {
-    if (connectionLocked()) return;
+    if (connectionLocked() || lockdownPreview()) return;
     const input = await Dialog.prompt({
       title: portTitle,
       message: tx("默认端口为 49152。", "The default port is 49152."),
@@ -49,7 +66,7 @@ export function SettingsPage({ onChanged }: { onChanged: () => void }) {
       keyboardType: "numberPad",
       selectAll: true,
     });
-    if (input === null || connectionLocked()) return;
+    if (input === null || connectionLocked() || lockdownPreview()) return;
     const next = Number(input);
     if (!/^\d{1,5}$/.test(input.trim()) || next < 1 || next > 65535) {
       setPortError(tx("请输入 1 到 65535 之间的端口号。", "Enter a port from 1 to 65535."));
@@ -65,58 +82,74 @@ export function SettingsPage({ onChanged }: { onChanged: () => void }) {
     <Page title={tx("连接设置", "Connection Settings")}>
       <Panel
         controls
-        header={<Text>{sourceTitle}</Text>}
         footer={
           <Text>
             {disabled
-              ? tx(
-                  "断开隧道并等待操作完成后，可修改来源、地址和端口。",
-                  "Disconnect and wait for pending operations to finish before editing.",
-                )
-              : !supportsVPN
-                ? tx("此版本无法管理 Scripting VPN，请用外部 VPN 提供回环。", "This version requires an external VPN for loopback.")
-                : settings.source === "proxyApp"
+              ? tx("断开连接并等待操作完成后可修改设置。", "Disconnect and wait for pending operations to finish before editing.")
+              : preview
+                ? tx(
+                    "通过 Wi-Fi 或个人热点直连 lockdownd，无需 VPN 或代理回环。其他脚本未主动连接时仍沿用已保存的 RSD 设置。",
+                    "Connects directly to lockdownd over Wi-Fi or Personal Hotspot without VPN or proxy loopback. Other scripts still use saved RSD settings when idle.",
+                  )
+                : !supportsVPN
                   ? tx(
-                      "请先在代理工具中开启回环。所有连接方式共用此设置。",
-                      "Enable loopback in your proxy app. All methods share these settings.",
+                      "此版本无法管理 Scripting VPN，请用外部 VPN 提供回环。",
+                      "This version requires an external VPN for loopback.",
                     )
-                  : tx(
-                      "按需启动本机开发 VPN，可能请求授权并替换外部 VPN。断开隧道不会停止 VPN。",
-                      "LocalDevVPN may request permission and replace an external VPN. Disconnecting leaves the VPN running.",
-                    )}
-            {!disabled ? tx(` 留空或无效时使用 ${DEFAULT_HOST}。`, ` Empty or invalid addresses default to ${DEFAULT_HOST}.`) : ""}
+                  : settings.source === "proxyApp"
+                    ? tx("请先在代理工具中开启回环。", "Enable loopback in your proxy app.")
+                    : tx(
+                        "按需启动本机开发 VPN，可能请求授权并替换外部 VPN。断开隧道不会停止 VPN。",
+                        "LocalDevVPN may request permission and replace an external VPN. Disconnecting leaves the VPN running.",
+                      )}
+            {!disabled && !preview
+              ? tx(` 留空或无效时使用 ${DEFAULT_HOST}。`, ` Empty or invalid addresses default to ${DEFAULT_HOST}.`)
+              : ""}
           </Text>
         }
       >
-        <Picker
-          title={sourceTitle}
-          pickerStyle="segmented"
-          disabled={disabled}
-          value={settings.source}
-          onChanged={(value: string) => update({ source: value === "proxyApp" ? "proxyApp" : "builtIn" })}
-        >
-          <Text tag="builtIn" disabled={!supportsVPN}>
-            {tx("Scripting 自身", "Scripting")}
-          </Text>
-          <Text tag="proxyApp">{tx("代理工具提供", "External VPN")}</Text>
-        </Picker>
-        <HStack>
-          <Text>{addressTitle}</Text>
-          <TextField
-            multilineTextAlignment="trailing"
-            title={addressTitle}
+        <Line icon="network" label={methodTitle}>
+          <Picker
+            title={methodTitle}
+            pickerStyle="menu"
             labelsHidden
             disabled={disabled}
-            value={settings.host}
-            prompt={DEFAULT_HOST}
-            keyboardType="numbersAndPunctuation"
-            onChanged={(value: string) => update({ host: value })}
-          />
-        </HStack>
-        <Button buttonStyle={secondaryButton} disabled={disabled} action={editPort}>
-          <Row label={portTitle} value={String(port)} color="systemBlue" />
-        </Button>
-        {portError ? (
+            value={preview ? "lockdown" : settings.source}
+            onChanged={changeMethod}
+          >
+            <Text tag="builtIn" disabled={!supportsVPN}>
+              {connectionMethodTitle("builtIn")}
+            </Text>
+            <Text tag="proxyApp">{connectionMethodTitle("proxyApp")}</Text>
+            <Text tag="lockdown">{connectionMethodTitle("lockdown")}</Text>
+          </Picker>
+        </Line>
+        {methodError ? (
+          <Text font="footnote" foregroundStyle="systemRed">
+            {methodError}
+          </Text>
+        ) : null}
+        {!preview ? (
+          <HStack>
+            <Text>{addressTitle}</Text>
+            <TextField
+              multilineTextAlignment="trailing"
+              title={addressTitle}
+              labelsHidden
+              disabled={disabled}
+              value={settings.host}
+              prompt={DEFAULT_HOST}
+              keyboardType="numbersAndPunctuation"
+              onChanged={editHost}
+            />
+          </HStack>
+        ) : null}
+        {!preview ? (
+          <Button buttonStyle={secondaryButton} disabled={disabled} action={editPort}>
+            <Row label={portTitle} value={String(port)} color="systemBlue" />
+          </Button>
+        ) : null}
+        {!preview && portError ? (
           <Text font="footnote" foregroundStyle="systemRed">
             {portError}
           </Text>

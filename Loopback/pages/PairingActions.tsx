@@ -1,11 +1,11 @@
-import { Button, Divider, HStack, Spacer, Text, VStack, useEffect, useRef, useState } from "scripting"
+import { Button, Divider, HStack, Image, Spacer, Text, VStack, useEffect, useRef, useState } from "scripting"
 import { tx } from "../core/i18n"
 import { canPairLocally } from "../core/pairingPublisher"
 import { trackPairing } from "../kit/pairingStatus"
 import { pairDevice } from "../kit/pairDevice"
 import { loadIdleSettings } from "../kit/idle"
 import { pairingDisplayName } from "../core/bonjour"
-import { accent, glass, Panel, secondaryButton, primaryButton } from "./Glass"
+import { accent, detail, glass, Panel, secondaryButton, primaryButton } from "./Glass"
 import { copyWithFeedback } from "./common"
 import { run } from "./TunnelState"
 
@@ -106,18 +106,22 @@ export function PairingActions({ busy, connected, onSaved }: Props) {
         )
       : tx("配对期间临时使用后台音频保活。", "Pairing temporarily uses background audio.")
   return (
-    <Panel controls footer={<Text>{hint}</Text>}>
-      <VStack alignment="leading" spacing={12} padding={{ vertical: 12 }}>
-        <Text font="title3" fontWeight="semibold">
-          {tx("配对这台设备", "Pair This Device")}
-        </Text>
-        <Text font="subheadline" foregroundStyle="secondaryLabel">
-          {tx("先在系统设置中开启开发者模式。", "Enable Developer Mode in Settings first.")}
-        </Text>
-        <Button disabled={disabled} action={start} buttonStyle={primaryButton}>
-          <Text frame={{ maxWidth: "infinity", minHeight: 32 }}>{tx("本机配对", "Pair on This Device")}</Text>
-        </Button>
-      </VStack>
-    </Panel>
+    <VStack alignment="center" spacing={10} frame={{ maxWidth: "infinity" }} padding={{ vertical: 8 }}>
+      <Text font="title3" fontWeight="semibold">
+        {tx("配对这台设备", "Pair This Device")}
+      </Text>
+      <Text font="subheadline" foregroundStyle="secondaryLabel" multilineTextAlignment="center">
+        {tx("先在系统设置中开启开发者模式。", "Enable Developer Mode in Settings first.")}
+      </Text>
+      <Button disabled={disabled} action={start} buttonStyle={primaryButton}>
+        <HStack spacing={8} frame={{ width: 280, minHeight: 46, alignment: "center" }} contentShape="capsule">
+          <Image systemName="link" accessibilityHidden />
+          <Text>{tx("本机配对", "Pair on This Device")}</Text>
+        </HStack>
+      </Button>
+      <Text font="footnote" foregroundStyle={detail} multilineTextAlignment="center" frame={{ maxWidth: "infinity" }}>
+        {hint}
+      </Text>
+    </VStack>
   )
 }

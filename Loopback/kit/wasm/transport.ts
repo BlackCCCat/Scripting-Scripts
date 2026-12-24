@@ -88,20 +88,33 @@ async function negotiate(link: ByteStream, reader: BufferedReader) {
   return { serverAddress: String(serverAddress), serverRSDPort: Number(serverRSDPort), address: String(address), mtu: Number(mtu) }
 }
 
-export async function transport(ip: Stack, host: string, port: number, key: Uint8Array) {
+export function attachIpv6(
+  ip: Stack,
+  link: ByteStream,
+  reader: BufferedReader,
+  params: { address: string; serverAddress: string; serverRSDPort: number; mtu: number; tls: string; cipher: string },
+) {
   const offset = ip.buffer()
   // A socket allocation may grow memory and detach all existing JS views.
   const io = () => new Uint8Array(ip.memory.buffer, offset, 65536)
+  const pair = utf8(params.address + " " + params.serverAddress)
+  const seed = crypto.getRandomValues(new Uint32Array(3))
+  io().set(pair)
+  if (!ip.init(pair.length, params.mtu, seed[0], seed[1])) throw new Error("Invalid CDTunnel IPv6 endpoints")
+  return {
+    ...drive(ip, io, link, reader, params.mtu, seed[2]),
+    mtu: params.mtu,
+    info: { serverAddress: params.serverAddress, serverRSDPort: params.serverRSDPort, tls: params.tls, cipher: params.cipher },
+  }
+}
+
+export async function transport(ip: Stack, host: string, port: number, key: Uint8Array) {
   const link = await secure(host, port, key)
   const reader = new BufferedReader(link)
   try {
     const { serverAddress, serverRSDPort, address, mtu } =
       await withTimeout(negotiate(link, reader), 10000, "CDTunnel negotiation timeout")
-    const pair = utf8(address + " " + serverAddress)
-    const seed = crypto.getRandomValues(new Uint32Array(3))
-    io().set(pair)
-    if (!ip.init(pair.length, mtu, seed[0], seed[1])) throw new Error("Invalid CDTunnel IPv6 endpoints")
-    return { ...drive(ip, io, link, reader, mtu, seed[2]), mtu, info: { serverAddress, serverRSDPort, tls: "TLSv1.2", cipher } }
+    return attachIpv6(ip, link, reader, { address, serverAddress, serverRSDPort, mtu, tls: "TLSv1.2", cipher })
   } catch (error) { await link.close(); throw error }
 }
 

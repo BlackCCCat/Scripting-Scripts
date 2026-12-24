@@ -4,16 +4,18 @@
 // .mobiledevicepairing（plist，字段 identifier / private_key / public_key / alt_irk）。
 // 也可以由脚本自己配对（见 pair_setup.ts）：广播一个可配对主机，用 PIN 走 SRP。
 
+import { ED25519_PKCS8_PREFIX } from "./crypto_utils";
 import { tx } from "./i18n";
-import { fromBase64, fromHex, toHex } from "./bytes";
-import { decodeBplist, encodeBplist, isBplist, type PlistValue } from "./bplist";
+import { fromBase64, fromHex, toHex, toBase64 } from "./bytes";
+import { encodeBplist, isBplist, type PlistValue } from "./bplist";
+import { decodePlist, isPlistDict, type PlistDict } from "../kit/plist";
 
 export interface PairingRecord {
   /** 主机标识，pair-verify 的签名里要原样带上。 */
   identifier: string;
   /** Ed25519 私钥种子，32 字节。 */
   privateKey: Uint8Array;
-  /** Ed25519 公钥，32 字节；仅用于界面核对。 */
+  /** Ed25519 公钥，32 字节；导入时用于验签。 */
   publicKey: Uint8Array;
   /** 设备身份解析密钥，用来校验 Bonjour 服务公告里的 authTag 是不是这台设备。 */
   altIrk: Uint8Array;
@@ -78,12 +80,7 @@ export function savePairing(record: PairingRecord): void {
 }
 
 
-/**
- * 删。
- *
- * 默认**只删本脚本的**：共享域那份别的脚本可能正用着，顺手抹掉等于替人家做主。
- * 要连共享的一起删，调用方显式传 `shared: true`，并且该在界面上问清楚。
- */
+/** 只移除当前和旧版 RP 记录，Lockdownd 独立保存。 */
 export function deletePairing(): void {
   Keychain.remove(KEYCHAIN_KEY);
   Keychain.remove(LEGACY_KEYCHAIN_KEY);
@@ -151,68 +148,31 @@ function readLegacy(): PairingRecord | null {
 
 // ── 解析导入的文件 ──────────────────────────────────────────────────────────
 
-/**
- * 从导入的私钥里取出 32 字节种子。
- *
- * 三种形态，**不能一律取末尾**：
- *
- * - 32 字节：本身就是种子。
- * - 64 字节：libsodium / NaCl 的约定是 `种子32 ‖ 公钥32`，要取**前** 32。
- *   取末尾会拿到公钥——拿公钥当私钥去签名必然失败，而报出来的是
- *   「设备拒绝了配对」，根本看不出是解析错了。
- * - 其他 >32（PKCS#8 / DER 外壳，如 `302e...0420` 前缀）：种子在尾部，取末尾。
- */
-function seed32(bytes: Uint8Array): Uint8Array {
+// Accept a raw seed, a libsodium seed + public key, or the exact RFC 8410 PKCS#8 encoding.
+function seed32(bytes: Uint8Array, publicKey: Uint8Array): Uint8Array {
   if (bytes.length === 32) return bytes;
-  if (bytes.length === 64) return bytes.subarray(0, 32);
-  if (bytes.length > 32) return bytes.subarray(bytes.length - 32);
-  throw new Error(`私钥只有 ${bytes.length} 字节，无法取出 32 字节种子`);
+  if (bytes.length === 64 && publicKey.length === 32 && publicKey.every((b, i) => b === bytes[i + 32]))
+    return bytes.subarray(0, 32);
+  if (bytes.length === 48 && ED25519_PKCS8_PREFIX.every((b, i) => b === bytes[i])) return bytes.subarray(16);
+  throw new Error(tx("RP 私钥格式无效。", "Invalid RP private key format."));
 }
 
 function asBytes(value: PlistValue | undefined): Uint8Array | null {
   if (value instanceof Uint8Array) return value;
+  if (Array.isArray(value) && value.length <= 64 &&
+      value.every(b => typeof b === "number" && Number.isInteger(b) && b >= 0 && b <= 255))
+    return new Uint8Array(value as number[]);
   if (typeof value !== "string") return null;
-  const text = value.trim();
-  if (!text) return null;
-  if (/^[0-9a-fA-F]+$/.test(text) && text.length % 2 === 0) return fromHex(text);
-  try {
-    return fromBase64(text);
-  } catch {
-    return null;
-  }
+  const text = value.trim().replace(/^<([0-9a-fA-F]+)>$/, "$1");
+  if (!text || text.length > 128) return null;
+  if (/^(?:[0-9a-fA-F]{2})+$/.test(text)) return fromHex(text);
+  const bytes = fromBase64(text);
+  const encoded = toBase64(bytes);
+  return text === encoded || text === encoded.replace(/=+$/, "") ? bytes : null;
 }
 
 function asString(value: PlistValue | undefined): string {
   return typeof value === "string" ? value.trim() : "";
-}
-
-/**
- * XML 实体反转义。
- *
- * 原先读取时不还原，设备名里带 `&` 或 `<` 的记录读回来就是 `A&lt;B`。
- * 别处导出的记录同样会中招——标准的 plist 序列化该转义的都会转义。
- */
-function xmlUnescape(value: string): string {
-  return value
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    // &amp; 必须最后换，否则 "&amp;lt;" 会被还原成 "<"
-    .replace(/&amp;/g, "&");
-}
-
-/** 从扁平 plist XML 里取出 key → 值。`<data>` 保持原文，交给 asBytes 解。 */
-function parseXmlPlistDict(xml: string): Record<string, string> {
-  const result: Record<string, string> = {};
-  const pattern = /<key>([\s\S]*?)<\/key>\s*<(string|data|integer|real)>([\s\S]*?)<\/\2>/g;
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(xml)) !== null) {
-    const raw = match[3].trim();
-    // base64 里不会有 XML 实体，只对文本字段反转义。
-    result[xmlUnescape(match[1].trim())] = match[2] === "data" ? raw : xmlUnescape(raw);
-  }
-  return result;
 }
 
 function pick(dict: Record<string, PlistValue>, keys: string[]): PlistValue | undefined {
@@ -223,61 +183,74 @@ function pick(dict: Record<string, PlistValue>, keys: string[]): PlistValue | un
 }
 
 const IDENTIFIER_KEYS = ["identifier", "HostID", "hostId", "host_id"];
-const PRIVATE_KEYS = ["private_key", "hostPrivateSeed", "HostPrivateKey", "privateKey"];
+const RP_PRIVATE_KEYS = ["private_key", "hostPrivateSeed", "privateKey"];
 const PUBLIC_KEYS = ["public_key", "hostPublicKey", "HostPublicKey", "publicKey"];
 const ALT_IRK_KEYS = ["alt_irk", "altIrk", "AltIRK"];
 const HOST_ALT_IRK_KEYS = ["host_alt_irk", "hostAltIrk", "HostAltIRK"];
-const NAME_KEYS = ["deviceName", "DeviceName", "device_name", "name"];
-const UDID_KEYS = ["deviceUDID", "DeviceUDID", "UDID", "udid"];
+const NAME_KEYS = ["device_name", "deviceName", "DeviceName", "name"];
+const UDID_KEYS = ["device_udid", "deviceUDID", "DeviceUDID", "UDID", "udid"];
 
-function recordFromDict(dict: Record<string, PlistValue>): PairingRecord {
-  const identifier = asString(pick(dict, IDENTIFIER_KEYS));
+export function hasRemoteFields(dict: PlistDict) {
+  return ["identifier", ...RP_PRIVATE_KEYS, ...PUBLIC_KEYS, ...ALT_IRK_KEYS, ...HOST_ALT_IRK_KEYS].some(key => key in dict);
+}
+
+export function hasClassicFields(dict: PlistDict) {
+  return ["SystemBUID", "HostCertificate", "DeviceCertificate", "RootCertificate", "RootPrivateKey", "EscrowBag"].some(key => key in dict);
+}
+
+export function remoteRecord(dict: PlistDict): PairingRecord {
+  // Classic HostID/HostPrivateKey also occur in old RP exports. Never use a
+  // Classic certificate key as an Ed25519 seed when either record is incomplete.
+  const classic = hasClassicFields(dict);
+  const ids = UDID_KEYS.filter(key => key in dict).map(key => asString(dict[key]).toLowerCase());
+  if (new Set(ids).size > 1) throw new Error(tx("设备标识不一致。", "Device identifiers do not match."));
+  const identifier = asString(pick(dict, classic ? ["identifier"] : IDENTIFIER_KEYS));
   if (!identifier) {
-    throw new Error(`缺少 identifier 字段。文件里的字段：${Object.keys(dict).join("、") || "（空）"}`);
+    throw new Error(tx("缺少 RP 标识。", "Missing RP identifier."));
   }
 
-  const privateKey = asBytes(pick(dict, PRIVATE_KEYS));
-  if (!privateKey) throw new Error("缺少 private_key 字段，这不是有效的配对文件");
+  const privateKey = asBytes(pick(dict, classic ? RP_PRIVATE_KEYS : [...RP_PRIVATE_KEYS, "HostPrivateKey"]));
+  const publicKey = asBytes(pick(dict, PUBLIC_KEYS)) ?? new Uint8Array(0);
+  const altIrk = asBytes(pick(dict, ALT_IRK_KEYS)) ?? new Uint8Array(0);
+  const host = pick(dict, HOST_ALT_IRK_KEYS);
+  const hostAltIrk = asBytes(host);
+  if (!privateKey || (host !== undefined && hostAltIrk?.length !== 16))
+    throw new Error(tx("RP 密钥格式无效。", "Invalid RP key data."));
 
   return {
     identifier,
-    privateKey: seed32(privateKey),
-    publicKey: asBytes(pick(dict, PUBLIC_KEYS)) ?? new Uint8Array(0),
-    altIrk: asBytes(pick(dict, ALT_IRK_KEYS)) ?? new Uint8Array(0),
-    hostAltIrk: asBytes(pick(dict, HOST_ALT_IRK_KEYS)) ?? undefined,
+    privateKey: seed32(privateKey, publicKey),
+    publicKey,
+    altIrk,
+    hostAltIrk: hostAltIrk ?? undefined,
     deviceName: asString(pick(dict, NAME_KEYS)),
     deviceUDID: asString(pick(dict, UDID_KEYS)),
   };
 }
 
-/**
- * 解析配对文件内容。支持二进制 plist、XML plist 与旧版 JSON。
- * 解析不出来时抛错，错误文案直接给用户看。
- */
-export function parsePairingFile(bytes: Uint8Array): PairingRecord {
-  if (isBplist(bytes)) {
-    const { root } = decodeBplist(bytes);
-    if (typeof root !== "object" || root === null || Array.isArray(root)) {
-      throw new Error("二进制 plist 的顶层不是字典");
+export const maxPairingBytes = 2 * 1024 * 1024;
+
+export function pairingDictionary(bytes: Uint8Array): PlistDict {
+  if (!bytes.length || bytes.length > maxPairingBytes) throw new Error(tx("文件为空或超过 2 MB。", "Empty file or larger than 2 MB."));
+  try {
+    const text = isBplist(bytes) ? "" : new TextDecoder().decode(bytes).trimStart();
+    // Buffer's relaxed Base64 decoder silently drops unrelated characters.
+    if (text.startsWith("<")) {
+      for (const match of text.matchAll(/<data\s*>([^<]*)<\/data>/g)) {
+        const data = match[1].replace(/\s/g, "");
+        if (toBase64(fromBase64(data)) !== data) throw new Error();
+      }
     }
-    return recordFromDict(root as Record<string, PlistValue>);
+    const root = text.startsWith("{") ? JSON.parse(text) : decodePlist(bytes);
+    if (isPlistDict(root)) return root;
+  } catch {
+    // Parser errors can contain the original file contents.
   }
+  throw new Error(tx("无法识别配对文件。", "Unrecognized pairing file."));
+}
 
-  const text = new TextDecoder().decode(bytes).trim();
-  if (!text) throw new Error("文件内容为空");
-
-  if (text.startsWith("{")) {
-    const json = JSON.parse(text) as Record<string, PlistValue>;
-    return recordFromDict(json);
-  }
-
-  if (text.includes("<plist") || text.includes("<dict>")) {
-    const dict = parseXmlPlistDict(text);
-    if (Object.keys(dict).length === 0) throw new Error("XML plist 里没有解析到任何字段");
-    return recordFromDict(dict as Record<string, PlistValue>);
-  }
-
-  throw new Error(`无法识别的格式，文件开头：${text.slice(0, 60).replace(/\s+/g, " ")}`);
+export function parsePairingFile(bytes: Uint8Array): PairingRecord {
+  return remoteRecord(pairingDictionary(bytes));
 }
 
 // ── 导出 ───────────────────────────────────────────────────────────
