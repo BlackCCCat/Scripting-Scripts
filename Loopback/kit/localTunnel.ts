@@ -11,15 +11,19 @@ export interface LocalLink {
   mtu: number
   finished: Promise<void>
   connect(port: number): Promise<ByteStream>
+  dialService?(name: string, port: number): Promise<ByteStream>
   close(): Promise<void>
 }
 
 // All in-process transports share the RSD parser, channel authentication,
 // active-channel tracking, check-in and AFC tests.
 export async function localTunnel(engine: "wasm" | "sdk" | "lockdown", link: LocalLink): Promise<Tunnel> {
-  const bridge = channels(link.connect)
-  void link.finished.then(bridge.close, bridge.close)
   const services = new Map<string, number>()
+  const bridge = channels(port => {
+    const name = link.dialService ? [...services].find(([, servicePort]) => servicePort === port)?.[0] : undefined
+    return name && link.dialService ? link.dialService(name, port) : link.connect(port)
+  })
+  void link.finished.then(bridge.close, bridge.close)
   function lookup(name: string) {
     const port = services.get(name)
     if (!port) throw new Error("RSD service unavailable")

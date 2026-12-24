@@ -234,6 +234,9 @@ class _ClientTls:
         if peer != self.expected:
             self.close()
             raise ValueError("device certificate mismatch")
+        # Non-blocking after handshake prevents recv_into from deadlocking on
+        # TLS 1.3 post-handshake control records (e.g. NewSessionTicket).
+        self.tls.setblocking(False)
         return self.tls
 
     def pending(self):
@@ -247,8 +250,21 @@ class _ClientTls:
 
     def send(self, view):
         length = len(view)
-        for offset in range(0, length, DIRECT_RECORD):
-            self.tls.sendall(view[offset:min(offset + DIRECT_RECORD, length)])
+        offset = 0
+        while offset < length:
+            chunk = view[offset:min(offset + DIRECT_RECORD, length)]
+            sent = 0
+            while sent < len(chunk):
+                try:
+                    written = self.tls.send(chunk[sent:])
+                    if written == 0:
+                        raise EOFError("TLS write closed")
+                    sent += written
+                except ssl.SSLWantWriteError:
+                    select.select([], [self.tls], [], 0.5)
+                except ssl.SSLWantReadError:
+                    select.select([self.tls], [], [], 0.5)
+            offset += len(chunk)
 
     def close(self):
         target = self.tls if self.tls is not None else self.raw
@@ -422,9 +438,41 @@ class Bridge:
             except OSError:
                 self.stop_event.set()
 
+    def _untrack_socket(self, bucket, sock):
+        if sock is None:
+            return
+        with self.state_lock:
+            try:
+                bucket["sockets"].remove(sock)
+            except ValueError:
+                pass
+
     def _track_socket(self, bucket, sock):
         with self.state_lock:
             bucket["sockets"].append(sock)
+
+    def _listen_local(self):
+        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        server.settimeout(20)
+        return server, server.getsockname()[1]
+
+    def _accept_authorized(self, server, data_token, bucket):
+        local, _ = server.accept()
+        _close_quietly(server)
+        try:
+            local.settimeout(5)
+            if _exact(local, len(data_token)) != data_token:
+                raise RuntimeError("invalid local data token")
+            local.settimeout(None)
+            local.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            self._track_socket(bucket, local)
+            return local
+        except Exception:
+            _close_quietly(local)
+            raise
 
     def _cancel_bucket(self, bucket):
         if bucket is None:
@@ -432,9 +480,11 @@ class Bridge:
         bucket["cancel"].set()
         with self.state_lock:
             sockets = list(bucket.get("sockets", ()))
+            servers = list(bucket.get("servers", ()))
         for sock in sockets:
             _close_quietly(sock)
-        _close_quietly(bucket.get("server"))
+        for srv in servers:
+            _close_quietly(srv)
         hb = bucket.get("heartbeat")
         if hb is not None:
             hb["stop"].set()
@@ -576,7 +626,6 @@ class Bridge:
                 raise RuntimeError("CoreDeviceProxy: incomplete CDTunnel reply")
             if not (1280 <= mtu <= 16384):
                 raise RuntimeError("CoreDeviceProxy: invalid MTU")
-            remote.settimeout(None)
             return tls, remote, {
                 "address": address,
                 "serverAddress": server,
@@ -615,6 +664,7 @@ class Bridge:
                 opened_lockdown = direct_tls(field, opened_lockdown, timeout=8)
                 opened_hb = self._start_heartbeat(opened_lockdown, field, ip, bucket)
                 opened_tls, raw, info = self._open_core_device_proxy(opened_lockdown, field, ip, bucket)
+                bucket["ip"] = ip
                 return opened_lockdown, opened_session, opened_tls, raw, info, kind, errors
             except Exception as error:
                 if opened_hb is not None:
@@ -665,6 +715,112 @@ class Bridge:
                         return
                     local.sendall(down_view[:length])
 
+    def _relay_stream(self, local, remote_sock, tls, cancel_event):
+        down = bytearray(RELAY_CHUNK)
+        down_view = memoryview(down)
+        watched = [local, remote_sock]
+        while not self.stop_event.is_set() and not cancel_event.is_set():
+            ready = [remote_sock] if (tls is not None and tls.pending()) else select.select(watched, [], [], 0.4)[0]
+            if not ready:
+                continue
+            for end in ready:
+                if end is local:
+                    chunk = local.recv(RELAY_CHUNK)
+                    if not chunk:
+                        return
+                    if tls is not None:
+                        tls.send(memoryview(chunk))
+                    else:
+                        remote_sock.sendall(chunk)
+                elif tls is not None:
+                    length = tls.receive(down_view)
+                    if length is None:
+                        continue
+                    if length == 0:
+                        return
+                    local.sendall(down_view[:length])
+                else:
+                    chunk = remote_sock.recv(RELAY_CHUNK)
+                    if not chunk:
+                        return
+                    local.sendall(chunk)
+
+    def _open_direct_afc(self, bucket, ip, lockdown, lockdown_lock, field):
+        with lockdown_lock:
+            attrs = direct_talk(lockdown, {
+                "Label": "Loopback",
+                "Request": "StartService",
+                "Service": "com.apple.afc",
+            })
+        if not isinstance(attrs.get("Port"), int):
+            raise RuntimeError(f"afc: {attrs.get('Error') or 'failed to start'}")
+        use_ssl = bool(attrs.get("EnableServiceSSL", False))
+        raw = direct_mapped(ip, attrs["Port"], timeout=8)
+        raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self._track_socket(bucket, raw)
+        if not use_ssl:
+            raw.settimeout(None)
+            return raw, None, False
+        tls = _ClientTls(field)
+        try:
+            remote = tls.connect(raw, timeout=10.0)
+            return remote, tls, True
+        except Exception:
+            self._untrack_socket(bucket, raw)
+            tls.close()
+            raise
+
+    def run_afc(self, message):
+        msg_id = message["id"]
+        data_token = str(message.get("dataToken") or "").encode("ascii")
+        if not data_token:
+            self.send({"id": msg_id, "ok": False, "error": "missing data token"})
+            return
+        with self.state_lock:
+            bucket = self.active_direct
+        if bucket is None or bucket.get("lockdown") is None:
+            self.send({"id": msg_id, "ok": False, "error": "direct session not active"})
+            return
+        secrets = bucket["secrets"]
+        raw = None
+        tls = None
+        server = None
+        local = None
+        sent_reply = False
+        try:
+            raw, tls, use_ssl = self._open_direct_afc(
+                bucket, bucket["ip"], bucket["lockdown"], bucket["lockdown_lock"], bucket["field"]
+            )
+            server, data_port = self._listen_local()
+            with self.state_lock:
+                bucket["servers"].append(server)
+            sent_reply = True
+            self.send({"id": msg_id, "ok": True, "port": data_port, "ssl": use_ssl})
+            local = self._accept_authorized(server, data_token, bucket)
+            with self.state_lock:
+                if server in bucket["servers"]:
+                    bucket["servers"].remove(server)
+            server = None
+            self._relay_stream(local, raw, tls, bucket["cancel"])
+        except Exception as error:
+            if not sent_reply:
+                self.send({"id": msg_id, "ok": False, "error": sanitize_error(error, secrets)})
+        finally:
+            if server is not None:
+                with self.state_lock:
+                    if server in bucket["servers"]:
+                        bucket["servers"].remove(server)
+                _close_quietly(server)
+            if local is not None:
+                self._untrack_socket(bucket, local)
+                _close_quietly(local)
+            if tls is not None:
+                self._untrack_socket(bucket, raw)
+                tls.close()
+            elif raw is not None:
+                self._untrack_socket(bucket, raw)
+                _close_quietly(raw)
+
     def run_direct(self, message):
         msg_id = message["id"]
         field = message.get("fields", {})
@@ -673,7 +829,18 @@ class Bridge:
         if not data_token:
             self.send({"id": msg_id, "ok": False, "error": "missing data token"})
             return
-        bucket = {"cancel": threading.Event(), "sockets": [], "heartbeat": None, "server": None, "id": msg_id}
+        bucket = {
+            "cancel": threading.Event(),
+            "sockets": [],
+            "servers": [],
+            "heartbeat": None,
+            "lockdown": None,
+            "lockdown_lock": threading.Lock(),
+            "field": field,
+            "ip": None,
+            "secrets": secrets,
+            "id": msg_id,
+        }
         with self.state_lock:
             if self.active_direct is not None:
                 self.send({"id": msg_id, "ok": False, "error": "direct tunnel already active"})
@@ -701,13 +868,10 @@ class Bridge:
                 self.send({"id": msg_id, "ok": False, "error": "; ".join(errors) or "direct connection failed"})
                 return
 
-            server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            server.bind(("127.0.0.1", 0))
-            server.listen(1)
-            server.settimeout(20)
-            bucket["server"] = server
-            data_port = server.getsockname()[1]
+            bucket["lockdown"] = lockdown
+            server, data_port = self._listen_local()
+            with self.state_lock:
+                bucket["servers"].append(server)
 
             sent_reply = True
             self.send({
@@ -721,30 +885,29 @@ class Bridge:
                 "mtu": info["mtu"],
             })
 
-            local, _ = server.accept()
-            _close_quietly(server)
+            local = self._accept_authorized(server, data_token, bucket)
+            with self.state_lock:
+                if server in bucket["servers"]:
+                    bucket["servers"].remove(server)
             server = None
-            bucket["server"] = None
-            local.settimeout(5)
-            if _exact(local, len(data_token)) != data_token:
-                raise RuntimeError("invalid local data token")
-            local.settimeout(None)
-            local.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            self._track_socket(bucket, local)
 
             self._relay_ipv6(local, tls, raw, bucket["heartbeat"], bucket["cancel"])
         except Exception as error:
             if not sent_reply:
                 self.send({"id": msg_id, "ok": False, "error": sanitize_error(error, secrets)})
         finally:
+            bucket["lockdown"] = None
+            bucket["cancel"].set()
             if bucket.get("heartbeat") is not None:
                 bucket["heartbeat"]["stop"].set()
                 _close_quietly(bucket["heartbeat"].get("sock"))
-            _close_quietly(server)
+            if server is not None:
+                _close_quietly(server)
             _close_quietly(local)
             _close_quietly(tls)
             if session_id:
-                _stop_session(lockdown, session_id)
+                with bucket["lockdown_lock"]:
+                    _stop_session(lockdown, session_id)
             _close_quietly(lockdown)
             with self.state_lock:
                 if self.active_direct is bucket:
@@ -771,8 +934,12 @@ def main():
             cmd = message.get("cmd")
             if cmd == "ping":
                 bridge.send({"id": message.get("id"), "ok": True})
-            elif cmd in ("verify", "direct"):
-                target = bridge.run_verify if cmd == "verify" else bridge.run_direct
+            elif cmd in ("verify", "direct", "afc"):
+                target = (
+                    bridge.run_verify if cmd == "verify"
+                    else bridge.run_direct if cmd == "direct"
+                    else bridge.run_afc
+                )
                 thread = threading.Thread(target=target, args=(message,), daemon=True)
                 thread.start()
                 threads.append(thread)

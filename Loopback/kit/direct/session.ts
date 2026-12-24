@@ -4,16 +4,17 @@
 
 import { createServer, type Socket } from "node:net";
 import { Script } from "scripting";
-import { fromUtf8, toBase64, toHex, utf8 } from "../../core/bytes";
+import { concat, fromUtf8, toBase64, toHex, utf8 } from "../../core/bytes";
 import { debugLog } from "../../core/debug";
 import { tx } from "../../core/i18n";
 import { equalBytes } from "../../core/srp";
 import { BufferedReader, withTimeout, type ByteStream } from "../../core/stream";
 import { connectTCP, wrapSocket } from "../../core/tcp";
-import type { Tunnel } from "../bridge";
+import { AFC, type Tunnel } from "../bridge";
 import { localTunnel } from "../localTunnel";
 import { PairingValidationError } from "../lockdownValidation";
 import { loadLockdownCredentials, type LockdownCredentials } from "../pairingFiles";
+import { decodePlist, encodeXmlPlist, isPlistDict } from "../plist";
 import { attachIpv6, loadStack, type Stack } from "../wasm/transport";
 
 export type DirectInterfaceKind = "wifi" | "hotspot" | "other";
@@ -544,6 +545,105 @@ export async function verifyLockdownOnce(options: {
   return result;
 }
 
+function frameXmlPlist(obj: Record<string, string>): Uint8Array {
+  const body = encodeXmlPlist(obj);
+  const head = new Uint8Array(4);
+  new DataView(head.buffer).setUint32(0, body.length, false);
+  return concat(head, body);
+}
+
+/**
+ * Adapt a direct Classic lockdownd service stream (no RSDCheckin) so existing
+ * RSD clients can run their standard RSDCheckin + StartService handshake once
+ * and then stream raw service frames directly without CoreDeviceProxy.
+ */
+export function rsdCheckinShim(inner: ByteStream, serviceName: string): ByteStream {
+  let checkedIn = false;
+  let closed = false;
+  let pendingWrite: Uint8Array = new Uint8Array(0);
+  let replyBuffer: Uint8Array = new Uint8Array(0);
+  let waiter: (() => void) | null = null;
+
+  function wake() {
+    const fn = waiter;
+    waiter = null;
+    fn?.();
+  }
+
+  return {
+    async read(max: number) {
+      while (!replyBuffer.length) {
+        if (!checkedIn && !closed) {
+          await new Promise<void>((resolve) => {
+            waiter = resolve;
+          });
+          continue;
+        }
+        return inner.read(max);
+      }
+      const take = Math.min(max, replyBuffer.length);
+      const chunk = replyBuffer.slice(0, take);
+      replyBuffer = replyBuffer.subarray(take);
+      return chunk;
+    },
+    async write(bytes: Uint8Array) {
+      if (checkedIn) return inner.write(bytes);
+      if (closed) throw new Error("Direct service stream closed");
+      pendingWrite = pendingWrite.length ? concat(pendingWrite, bytes) : new Uint8Array(bytes);
+      if (pendingWrite.length < 4) return;
+      const frameSize = new DataView(pendingWrite.buffer, pendingWrite.byteOffset, 4).getUint32(0, false);
+      if (!frameSize || frameSize > 65536) {
+        await this.close();
+        throw new Error("Invalid RSDCheckin frame length");
+      }
+      if (pendingWrite.length < 4 + frameSize) return;
+      const message = decodePlist(pendingWrite.subarray(4, 4 + frameSize));
+      if (!isPlistDict(message) || message.Request !== "RSDCheckin") {
+        await this.close();
+        throw new Error("Expected RSDCheckin handshake");
+      }
+      const trailing = pendingWrite.subarray(4 + frameSize);
+      pendingWrite = new Uint8Array(0);
+      replyBuffer = concat(
+        frameXmlPlist({ Request: "RSDCheckin" }),
+        frameXmlPlist({ Request: "StartService", Service: serviceName }),
+      );
+      checkedIn = true;
+      wake();
+      if (trailing.length) await inner.write(trailing);
+    },
+    async close() {
+      if (closed) return;
+      closed = true;
+      pendingWrite = new Uint8Array(0);
+      replyBuffer = new Uint8Array(0);
+      wake();
+      await inner.close();
+    },
+  };
+}
+
+async function openDirectAfc(host: DirectHost): Promise<ByteStream> {
+  const dataToken = randomToken();
+  const reply = await host.call({ cmd: "afc", dataToken }, 10_000);
+  if (reply.ok !== true) {
+    throw new Error(typeof reply.error === "string" && reply.error ? reply.error : "direct afc refused");
+  }
+  const port = Number(reply.port);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error("direct afc returned invalid port");
+  }
+  const stream = await connectTCP("127.0.0.1", port, 5000);
+  try {
+    await stream.write(utf8(dataToken));
+    debugLog("direct", `afc fast-path ssl=${reply.ssl === true}`);
+    return rsdCheckinShim(stream, AFC);
+  } catch (error) {
+    await stream.close().catch(() => undefined);
+    throw error;
+  }
+}
+
 export async function openDirectTunnel(options: {
   signal?: AbortSignal;
   timeoutMs?: number;
@@ -645,11 +745,22 @@ export async function openDirectTunnel(options: {
     });
 
     step(tx("正在读取 RSD 服务表…", "Reading RSD services…"));
+    const dialService = async (name: string, servicePort: number): Promise<ByteStream> => {
+      if (name === AFC) {
+        try {
+          return await openDirectAfc(activeHost);
+        } catch {
+          debugLog("direct", "afc fallback=CoreDeviceProxy");
+        }
+      }
+      return ipv6.connect(servicePort);
+    };
     const tunnel = await localTunnel("lockdown", {
       info: ipv6.info,
       mtu: ipv6.mtu,
       finished,
       connect: ipv6.connect,
+      dialService,
       close: closeAll,
     });
     debugLog("direct", `tunnel open iface=${kind ?? "none"} services=${tunnel.services.size} rsdPort=${serverRSDPort}`);
