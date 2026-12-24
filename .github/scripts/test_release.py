@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -74,6 +75,20 @@ class ReleaseTests(unittest.TestCase):
             path.unlink()
             self.assertEqual(release.package(script, root)[1], digest)
 
+    def test_unchanged_auto_run_does_not_refresh_title(self):
+        state = {"Keep": {"commit": "a" * 40, "tree": "tree", "digest": "sha256:123"}}
+        data = {
+            "body": release.MARKER + json.dumps(state) + " -->",
+            "assets": [{"name": "Keep.scripting", "state": "uploaded", "digest": "sha256:123"}],
+        }
+        with tempfile.TemporaryDirectory() as tmp, patch.object(release, "run", return_value="latest"), \
+                patch.object(release, "release", return_value=data), \
+                patch.object(release, "projects", return_value={"Keep": "tree"}), \
+                patch.object(release, "update_release_notes") as update, \
+                patch.dict(release.os.environ, GH_REPO="demo/repo", FOLDERS="auto"):
+            release.publish(Path(tmp))
+            update.assert_not_called()
+
     def test_retire_only_managed_assets_and_preserve_multiline_notes(self):
         record = {"commit": "a" * 40, "tree": "tree", "digest": "sha256:123"}
         state = {"Archived": record, "Keep": record}
@@ -91,17 +106,24 @@ class ReleaseTests(unittest.TestCase):
             if args[:2] == ("gh", "api") and "releases/tags/latest" in args[2]:
                 if "--jq" in args:
                     return "1"
-                return json.dumps({"body": release.MARKER + "{} -->"})
+                return (Path(tmp) / "release-patch.json").read_text(encoding="utf-8")
             if args[:2] == ("git", "log"):
                 return "b" * 40 + "\0title\n\nbody one\nbody two\0"
             return "b" * 40
 
         with tempfile.TemporaryDirectory() as tmp, patch.object(release, "run", command), \
+                patch.object(release, "datetime") as clock, \
                 patch.object(release, "release", return_value=data), \
                 patch.object(release, "projects", return_value={"Keep": "tree"}), \
                 patch.dict(release.os.environ, GH_REPO="demo/repo", FOLDERS="auto"):
+            instant = datetime(2026, 12, 24, 16, 45, tzinfo=timezone.utc)
+            clock.now.side_effect = lambda tz: instant.astimezone(tz)
             release.publish(Path(tmp))
             notes = (Path(tmp) / "notes.md").read_text()
+            payload = json.loads((Path(tmp) / "release-patch.json").read_text(encoding="utf-8"))
+            self.assertEqual(payload["name"], "Latest · 2026-12-25 00:45")
+            self.assertEqual(payload["body"], notes)
+            self.assertTrue(notes.startswith("更新于 2026-12-25 00:45（北京时间）"))
             self.assertIn("body one\n  body two", notes)
             self.assertEqual(release.read_state(notes), {"Keep": record})
         deletes = [args for args in calls if "delete-asset" in args]

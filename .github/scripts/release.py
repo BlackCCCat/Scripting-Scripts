@@ -10,8 +10,9 @@ import time
 import unicodedata
 import zipfile
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 TAG = "latest"
 MARKER = "<!-- scripting-latest-v1 "
@@ -155,7 +156,7 @@ def select(folders, trees, previous, assets):
     )
 
 
-def release_notes(selected, removed, previous, state, head, repo):
+def release_notes(selected, removed, previous, state, head, repo, timestamp):
     # Each directory may have been published from a different commit.
     baseline = run("git", "tag", "--merged", "HEAD", "--list", "v*", "--sort=-version:refname")
     base = baseline.splitlines()[0] if baseline else ""
@@ -163,8 +164,7 @@ def release_notes(selected, removed, previous, state, head, repo):
     for name in selected + removed:
         groups[previous.get(name, {}).get("commit", base)].append(name)
 
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    lines = [f"更新于 {now} · [{head[:7]}](https://github.com/{repo}/commit/{head})", ""]
+    lines = [f"更新于 {timestamp}（北京时间） · [{head[:7]}](https://github.com/{repo}/commit/{head})", ""]
     if selected:
         lines.extend(["更新脚本：" + "、".join(selected), ""])
     if removed:
@@ -254,12 +254,12 @@ def release_has_state(data):
     return True
 
 
-def update_release_notes(repo, notes):
+def update_release_notes(repo, title, notes):
     """Update the body through the REST API so multiline notes are not lost."""
     release_id = run("gh", "api", f"repos/{repo}/releases/tags/{TAG}", "--jq", ".id")
     payload = notes.with_name("release-patch.json")
     payload.write_text(json.dumps({
-        "name": "Latest",
+        "name": title,
         "body": notes.read_text(encoding="utf-8"),
     }, ensure_ascii=False), encoding="utf-8")
     run("gh", "api", "-X", "PATCH", f"repos/{repo}/releases/{release_id}", "--input", payload)
@@ -284,8 +284,10 @@ def recover_state(repo, trees, assets):
     }
 
 
-def verify_release_notes(repo):
+def verify_release_notes(repo, title):
     data = json.loads(run("gh", "api", f"repos/{repo}/releases/tags/{TAG}"))
+    if data.get("name") != title:
+        raise RuntimeError(f"Expected release title {title!r}, got {data.get('name')!r}")
     if not release_has_state(data):
         raise RuntimeError("latest release notes were not saved with the scripting state marker")
     return data
@@ -331,13 +333,15 @@ def publish(output):
     for name in removed:
         del state[name]
 
+    timestamp = datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d %H:%M")
+    title = f"Latest · {timestamp}"
     notes = output / "notes.md"
-    notes.write_text(release_notes(selected, removed, previous, state, head, repo), encoding="utf-8")
+    notes.write_text(release_notes(selected, removed, previous, state, head, repo, timestamp), encoding="utf-8")
     if run("gh", "api", f"repos/{repo}/commits/main", "--jq", ".sha") != head:
         raise RuntimeError("main changed during packaging. Run again.")
     if not data:
         run("gh", "release", "create", TAG, "--draft", "--target", head,
-            "--title", "Latest", "--notes", MARKER + "{} -->")
+            "--title", title, "--notes", MARKER + "{} -->")
     if packages:
         upload(packages)
     for name in removed:
@@ -355,8 +359,8 @@ def publish(output):
     if not draft:
         run("gh", "api", "-X", "PATCH", f"repos/{repo}/git/refs/tags/{TAG}",
             "-f", f"sha={head}", "-F", "force=true")
-    update_release_notes(repo, notes)
-    retry(lambda: verify_release_notes(repo))
+    update_release_notes(repo, title, notes)
+    retry(lambda: verify_release_notes(repo, title))
     print(f"Published {len(selected)} packages, retired {len(removed)}.")
 
 
