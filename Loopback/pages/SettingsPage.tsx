@@ -116,12 +116,19 @@ export function SettingsPage({ onChanged }: { onChanged: () => void }) {
             disabled={disabled}
             value={preview ? "lockdown" : settings.source}
             onChanged={changeMethod}
+            lineLimit={1}
+            fixedSize={{ horizontal: true, vertical: false }}
+            layoutPriority={1}
           >
-            <Text tag="builtIn" disabled={!supportsVPN}>
+            <Text tag="builtIn" disabled={!supportsVPN} lineLimit={1} minScaleFactor={0.85}>
               {connectionMethodTitle("builtIn")}
             </Text>
-            <Text tag="proxyApp">{connectionMethodTitle("proxyApp")}</Text>
-            <Text tag="lockdown">{connectionMethodTitle("lockdown")}</Text>
+            <Text tag="proxyApp" lineLimit={1} minScaleFactor={0.85}>
+              {connectionMethodTitle("proxyApp")}
+            </Text>
+            <Text tag="lockdown" lineLimit={1} minScaleFactor={0.85}>
+              {connectionMethodTitle("lockdown")}
+            </Text>
           </Picker>
         </Line>
         {methodError ? (

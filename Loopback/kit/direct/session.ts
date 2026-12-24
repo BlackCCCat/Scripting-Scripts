@@ -17,6 +17,7 @@ import { loadLockdownCredentials, type LockdownCredentials } from "../pairingFil
 import { attachIpv6, loadStack, type Stack } from "../wasm/transport";
 
 export type DirectInterfaceKind = "wifi" | "hotspot" | "other";
+export type DirectInterfaceCandidate = { name: string; ip: string };
 export type LockdownStageStatus = "passed" | "failed" | "skipped" | "pending";
 export type LockdownStageOutcome = { status: LockdownStageStatus; detail?: string };
 
@@ -42,9 +43,49 @@ export interface DirectHost {
   readonly exited: Promise<void>;
 }
 
+const VIRTUAL_INTERFACE_PREFIX = /^(utun|ipsec|awdl|llw|nan|anpi|lo|pdp_ip)/;
+
+function isUsableIPv4(address: string): boolean {
+  const parts = address.split(".");
+  if (parts.length !== 4 || !parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)) return false;
+  return address !== "0.0.0.0" && !address.startsWith("127.");
+}
+
+function interfaceRank(name: string): number {
+  if (name === "en0") return 0;
+  if (name === "bridge100") return 1;
+  return 2;
+}
+
+/** Collect non-loopback, non-virtual IPv4 candidates via Scripting's Device API (no FFI/ctypes). */
+export function directCandidateInterfaces(): DirectInterfaceCandidate[] {
+  if (typeof Device === "undefined" || typeof Device.networkInterfaces !== "function") return [];
+  const all = Device.networkInterfaces();
+  const seen = new Set<string>();
+  const found: DirectInterfaceCandidate[] = [];
+  for (const name of Object.keys(all)) {
+    if (!name || VIRTUAL_INTERFACE_PREFIX.test(name)) continue;
+    const entries = all[name];
+    if (!Array.isArray(entries)) continue;
+    for (const item of entries) {
+      if (item.family !== "IPv4" || item.isInternal) continue;
+      const ip = item.address.trim();
+      if (!isUsableIPv4(ip)) continue;
+      const key = `${name}:${ip}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      found.push({ name, ip });
+    }
+  }
+  return found.sort((a, b) => interfaceRank(a.name) - interfaceRank(b.name) || a.name.localeCompare(b.name));
+}
+
 export function directVerifyMissing(): string[] {
   const missing: string[] = [];
   if (typeof Python === "undefined" || typeof Python.runFile !== "function") missing.push("Python.runFile");
+  if (typeof Device === "undefined" || typeof Device.networkInterfaces !== "function") {
+    missing.push("Device.networkInterfaces");
+  }
   return missing;
 }
 
@@ -365,6 +406,20 @@ export async function verifyLockdownOnce(options: {
     }
   }
 
+  const interfaces = directCandidateInterfaces();
+  if (!interfaces.length) {
+    loaded.dispose();
+    const message = tx("未检测到可用的 Wi-Fi 或个人热点接口。", "No Wi-Fi or Personal Hotspot interface available.");
+    result.error = message;
+    result.stages.trust = { status: "failed", detail: message };
+    result.stages.readOnly = { status: "skipped" };
+    result.stages.close = { status: "passed" };
+    result.elapsedMs = Date.now() - started;
+    debugLog("direct", "verify trust=failed reason=no_interface");
+    emit(result);
+    return result;
+  }
+
   let host: DirectHost | null = null;
   let aborted = false;
   const onAbort = () => {
@@ -381,7 +436,7 @@ export async function verifyLockdownOnce(options: {
     const fields = encodeFields(loaded.credentials);
     let reply: Record<string, unknown>;
     try {
-      reply = await host.call({ cmd: "verify", fields }, timeoutMs);
+      reply = await host.call({ cmd: "verify", fields, interfaces }, timeoutMs);
     } finally {
       fields.hostCertificate = "";
       fields.hostPrivateKey = "";
@@ -506,6 +561,11 @@ export async function openDirectTunnel(options: {
   }
   step(tx("正在离线校验 Lockdownd 记录…", "Checking Lockdownd record offline…"));
   const loaded = loadLockdownCredentials();
+  const interfaces = directCandidateInterfaces();
+  if (!interfaces.length) {
+    loaded.dispose();
+    throw new Error(tx("未检测到可用的 Wi-Fi 或个人热点接口。", "No Wi-Fi or Personal Hotspot interface available."));
+  }
   let host: DirectHost | null = null;
   let dataStream: ByteStream | null = null;
   const onAbort = () => {
@@ -525,7 +585,7 @@ export async function openDirectTunnel(options: {
     const fields = encodeFields(loaded.credentials);
     let reply: Record<string, unknown>;
     try {
-      reply = await host.call({ cmd: "direct", fields, dataToken }, timeoutMs);
+      reply = await host.call({ cmd: "direct", fields, dataToken, interfaces }, timeoutMs);
     } finally {
       fields.hostCertificate = "";
       fields.hostPrivateKey = "";
