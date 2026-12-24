@@ -468,7 +468,7 @@ export async function verifyLockdownOnce(options: {
     aborted = true;
     host?.cancel();
   };
-  options.signal?.addEventListener("abort", onAbort, { once: true });
+  options.signal?.addEventListener("abort", onAbort);
 
   try {
     if (options.signal?.aborted) throw createAbortError();
@@ -713,7 +713,7 @@ export async function openDirectTunnel(options: {
     host?.cancel();
     void dataStream?.close().catch(() => undefined);
   };
-  options.signal?.addEventListener("abort", onAbort, { once: true });
+  options.signal?.addEventListener("abort", onAbort);
 
   try {
     if (options.signal?.aborted) throw createAbortError();

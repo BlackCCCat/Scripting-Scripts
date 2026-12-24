@@ -134,6 +134,7 @@ export function SpeedPage() {
   const id = active.id;
   const timing = measurement?.status === "complete" ? measurement.sample : undefined;
   const sample = upload?.sample;
+  const recent = upload?.running && sample && sample.sent < sample.total ? upload.bytesPerSecond : undefined;
   const available = active.services.has(AFC);
   const mib = 1024 * 1024;
   return (
@@ -231,11 +232,11 @@ export function SpeedPage() {
         {sample && sample.seconds > 0 && !upload?.error ? (
           <VStack alignment="leading" spacing={3} padding={{ vertical: 8 }}>
             <Text font="caption" foregroundStyle={detail}>
-              {tx("平均上传速度", "Average Upload")}
+              {recent != null ? tx("近期上传速度", "Recent Upload Speed") : tx("平均上传速度", "Average Upload")}
             </Text>
             <HStack alignment="firstTextBaseline">
               <Text font="largeTitle" fontWeight="bold" monospacedDigit>
-                {(sample.sent / mib / sample.seconds).toFixed(2)}
+                {((recent ?? sample.sent / sample.seconds) / mib).toFixed(2)}
               </Text>
               <Text foregroundStyle={detail}>MiB/s</Text>
             </HStack>
@@ -248,11 +249,14 @@ export function SpeedPage() {
           </HStack>
         ) : null}
       </Panel>
-      {sample ? (
+      {sample && (sample.sndMss || sample.window != null || sample.readSize || sample.peakQueued != null) ? (
         <Panel header={<Text>{tx("传输参数", "Transfer Details")}</Text>}>
           {sample.sndMss ? <Row label={tx("MTU / 发送 MSS", "MTU / Send MSS")} value={sample.mtu + " / " + sample.sndMss + " B"} /> : null}
           {sample.window != null ? <Row label={tx("发送窗口", "Send Window")} value={sample.window + " B"} /> : null}
           {sample.readSize ? <Row label={tx("转发块上限", "Read Limit")} value={sample.readSize / 1024 + " KiB"} /> : null}
+          {sample.peakQueued != null ? (
+            <Row label={tx("发送队列峰值", "Peak Send Queue")} value={Math.ceil(sample.peakQueued / 1024) + " KiB"} />
+          ) : null}
         </Panel>
       ) : null}
     </Page>

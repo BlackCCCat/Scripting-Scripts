@@ -55,12 +55,6 @@ export function u32le(value: number): Uint8Array {
   return out;
 }
 
-export function i32le(value: number): Uint8Array {
-  const out = new Uint8Array(4);
-  new DataView(out.buffer).setInt32(0, value, true);
-  return out;
-}
-
 export function u16be(value: number): Uint8Array {
   const out = new Uint8Array(2);
   new DataView(out.buffer).setUint16(0, value & 0xffff, false);
@@ -73,22 +67,8 @@ export function u64le(value: number): Uint8Array {
   return out;
 }
 
-export function f64le(value: number): Uint8Array {
-  const out = new Uint8Array(8);
-  new DataView(out.buffer).setFloat64(0, value, true);
-  return out;
-}
-
 export function readU32LE(bytes: Uint8Array, offset: number): number {
   return new DataView(bytes.buffer as ArrayBuffer, bytes.byteOffset).getUint32(offset, true);
-}
-
-export function readI32LE(bytes: Uint8Array, offset: number): number {
-  return new DataView(bytes.buffer as ArrayBuffer, bytes.byteOffset).getInt32(offset, true);
-}
-
-export function readU16LE(bytes: Uint8Array, offset: number): number {
-  return new DataView(bytes.buffer as ArrayBuffer, bytes.byteOffset).getUint16(offset, true);
 }
 
 export function readU16BE(bytes: Uint8Array, offset: number): number {

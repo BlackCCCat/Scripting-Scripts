@@ -1,4 +1,4 @@
-// Offline file management only. Lockdownd records never participate in an RSD session.
+// Keep Lockdownd and RemotePairing records in separate Keychain items.
 import { encodeBplist } from "../core/bplist";
 import { fromBase64, toBase64, utf8 } from "../core/bytes";
 import { ed25519Sign } from "../core/crypto_utils";

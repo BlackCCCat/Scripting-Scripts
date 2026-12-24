@@ -15,7 +15,6 @@ import select
 import socket
 import ssl
 import struct
-import sys
 import tempfile
 import threading
 import time

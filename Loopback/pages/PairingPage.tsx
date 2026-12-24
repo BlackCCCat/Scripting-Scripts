@@ -21,21 +21,17 @@ import {
   type ImportChoice,
   type PairingMode,
 } from "../kit/pairingFiles";
-import { lockdownPreview } from "../kit/settings";
 import { resetPairingResult } from "../kit/pairingStatus";
 import { Panel } from "./Glass";
 import { PairingView } from "./PairingView";
-import { useSession } from "./TunnelState";
+import { connectionDisplay, useSession } from "./TunnelState";
 
 const modeTitle = (mode: PairingMode) => (mode === "rp" ? "RP Pairing" : "Lockdownd");
 
 export function PairingPage({ onChanged, onClose }: { onChanged: () => void; onClose?: () => void }) {
   const { busy, active } = useSession();
-  const directConnected = active?.backend === "python" && active.engine === "lockdown";
-  const autoDirect = !onClose && !active && !lockdownPreview() && deviceHub.currentRoute().kind !== "rp";
-  // Cold-start pairing requests and an existing RP tunnel always concern RP.
-  const preview = !onClose && (directConnected || (!active && (lockdownPreview() || autoDirect)));
-  const [mode, setMode] = useState<PairingMode>(preview ? "lockdown" : "rp");
+  const { directActive: directConnected, directMode } = connectionDisplay(active, !!onClose);
+  const [mode, setMode] = useState<PairingMode>(directMode ? "lockdown" : "rp");
   const [status, setStatus] = useState<{ message: string; error: boolean } | null>(null);
   const [pending, setPending] = useState(false);
   const record = loadPairing();
@@ -157,7 +153,7 @@ export function PairingPage({ onChanged, onClose }: { onChanged: () => void; onC
       if (choice !== "both") select(choice);
       if (updateRP) resetPairingResult();
       if (willDisconnect && deviceHub.current) await deviceHub.disconnect();
-      if (updateRP || preview || directConnected) onChanged();
+      if (updateRP || directMode || directConnected) onChanged();
       report(
         choice === "both"
           ? tx("离线验证通过，已导入 RP 和 Lockdownd 两份记录。", "Offline checks passed. Both records imported.")
@@ -236,7 +232,7 @@ export function PairingPage({ onChanged, onClose }: { onChanged: () => void; onC
 
   return (
     <PairingView
-      preview={preview}
+      directMode={directMode}
       mode={mode}
       onSelect={select}
       importDisabled={blocked || (mode === "rp" && bridged && !!active)}

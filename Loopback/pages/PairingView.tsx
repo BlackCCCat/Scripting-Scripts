@@ -18,7 +18,7 @@ import { PairingActions } from "./PairingActions";
 import { PairingLog, PairingResult } from "./PairingFeedback";
 
 type Props = {
-  preview: boolean;
+  directMode: boolean;
   mode: PairingMode;
   onSelect: (mode: PairingMode) => void;
   busy: boolean;
@@ -36,7 +36,7 @@ type Props = {
 };
 
 export function PairingView({
-  preview,
+  directMode,
   mode,
   onSelect,
   busy,
@@ -98,8 +98,8 @@ export function PairingView({
         />
       ) : (
         <VStack spacing={15} alignment="leading">
-          {!preview ? <PairingResult /> : null}
-          {preview ? (
+          {!directMode ? <PairingResult /> : null}
+          {directMode ? (
             <Panel>
               <Text font="footnote" foregroundStyle={detail}>
                 {tx(

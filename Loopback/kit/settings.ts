@@ -13,12 +13,12 @@ import { SHARED_KEYS, readShared, writeShared } from "../core/shared";
 export type TunnelSource = "builtIn" | "proxyApp";
 export type ConnectionMethod = TunnelSource | "lockdown";
 
-// A manual UI preference only. Other scripts still expect exactly two RP sources.
-const PREVIEW_KEY = "loopback.lockdown.preview";
+// Keep the original storage key so existing manual selections survive updates.
+const LOCKDOWN_SELECTION_KEY = "loopback.lockdown.preview";
 const AUTO_DIRECT_KEY = "loopback.autoDirect.withoutWifi";
 
 export function lockdownPreview(): boolean {
-  return typeof Storage !== "undefined" && Storage.get(PREVIEW_KEY) === true;
+  return typeof Storage !== "undefined" && Storage.get(LOCKDOWN_SELECTION_KEY) === true;
 }
 
 /** Defaults to true: when using Proxy App without Wi-Fi, automatically try Lockdownd Direct. */
@@ -36,15 +36,15 @@ export function connectionMethodTitle(method: ConnectionMethod): string {
 }
 
 export function selectConnectionMethod(method: ConnectionMethod): boolean {
-  if (method === "lockdown") return Storage.set(PREVIEW_KEY, true) !== false;
+  if (method === "lockdown") return Storage.set(LOCKDOWN_SELECTION_KEY, true) !== false;
   if (method !== "proxyApp" && (method !== "builtIn" || !canManageVPN())) return false;
-  // Another client may have changed the shared address while preview was open.
+  // Another client may have changed the shared address while Lockdownd was selected.
   const settings = loadConnectionSettings();
   if (method !== settings.source) {
     saveConnectionSettings({ ...settings, source: method });
     if (loadConnectionSettings().source !== method) return false;
   }
-  Storage.remove(PREVIEW_KEY);
+  Storage.remove(LOCKDOWN_SELECTION_KEY);
   return true;
 }
 

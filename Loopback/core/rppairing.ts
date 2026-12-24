@@ -60,13 +60,6 @@ export class PairVerifyRejected extends Error {
   }
 }
 
-export interface PairConsentResult {
-  kind: "rejected" | "ready";
-  message?: string;
-  salt?: Uint8Array;
-  publicKey?: Uint8Array;
-}
-
 export class RpPairingSocket {
   private sequence = 0;
   private readonly reader: BufferedReader;

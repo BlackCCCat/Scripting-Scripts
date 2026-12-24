@@ -53,7 +53,8 @@ export function checks(mtu: number, services: Map<string, number>, dial: (name: 
         const mode = new Uint8Array(8)
         mode[0] = 3
         const block = new Uint8Array(MiB)
-        for (let i = 0; i < block.length; i++) block[i] = i
+        for (let i = 0; i < 256; i++) block[i] = i
+        for (let size = 256; size < block.length; size *= 2) block.copyWithin(size, 0, size)
         pending = true
         let handle: Uint8Array
         try { handle = await request(13, concat(mode, name())) }

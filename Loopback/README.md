@@ -1,6 +1,6 @@
 # Loopback
 
-Loopback is a Scripting script for pairing an iOS device and keeping a WASM, Python CDTunnel, rsd-sdk or native RSD connection ready for other scripts.
+Loopback manages iOS pairing and shares active connections with other scripts. It supports Lockdownd Direct and four RemotePairing engines — WASM, Python CDTunnel, rsd-sdk and native RSD.
 
 The script stores pairing credentials **only in its own Keychain**. It never returns a pairing record, private key, PSK, or pairing file to another script.
 
@@ -8,15 +8,15 @@ The script stores pairing credentials **only in its own Keychain**. It never ret
 
 Run Loopback manually from Scripting or launch it via `Script.run` to open its pairing UI. If a pairing already exists, the same page shows the current record and connection controls. The UI supports PIN pairing and importing/exporting pairing files.
 
-The pairing page opens on **RP Pairing** or **Lockdownd** according to the selected connection method. Changing the record tab does not change how Loopback connects. Pairing requests from other scripts open RP by default. All four RSD engines and public commands continue to use RP.
+The pairing page opens on **RP Pairing** or **Lockdownd** according to the selected connection method. Changing the record tab does not change how Loopback connects. Pairing requests from other scripts open RP by default. The four RP tunnel engines keep their own settings.
 
 Loopback checks the entire file offline before asking to replace a record. RP requires a host identifier, a device UDID, a device IRK, and a matching Ed25519 key pair. Import signs and verifies a local message and checks the optional host IRK. Older files missing required fields cannot be reimported. Existing records are unchanged.
 
-Lockdownd supports import, a record summary and removal. Loopback checks certificate format, validity dates and the host private key. When a root certificate is present, it also verifies the root, host and device signatures and checks the optional root private key. Without the root certificate the issuer cannot be verified. Offline checks cannot confirm device trust. Direct connections remain unavailable.
+Lockdownd supports import, a record summary and removal. Loopback checks certificate format, validity dates and the host private key. When a root certificate is present, it also verifies the root, host and device signatures and checks the optional root private key. Without the root certificate the issuer cannot be verified. Offline checks cannot confirm device trust.
 
 A composite XML or binary plist (up to 2 MB) for one device can update either record or both. Failure in either part or conflicting device identifiers blocks all writes. Each record has a separate private Keychain item. RP exports exclude Lockdownd data.
 
-**Connection Settings → Connection Method → Lockdownd Direct** is a preview for managing records only. Connecting and verifying device trust are unavailable. The script remembers this selection privately and retains the RSD engine, loopback source, address and port. Explicit RSD requests from other scripts still use those settings and may start the VPN. An active RSD session takes precedence on the home page. Disconnect to return to the preview.
+**Connection Settings → Connection Method → Lockdownd Direct** selects the saved Lockdownd record. Use **Verify Once** on the home screen to check device trust. Switching methods preserves the RP engine, loopback source, address and port.
 
 **Pair on This Device** is experimental. It requires Python in Scripting and uses only the standard library. Enable Developer Mode, disconnect any existing tunnel, and select Pair Device → Pair on This Device. When the six-digit PIN appears, go to Settings → Privacy & Security → Developer Mode and select Pair with Scripting Loopback. Some versions list this under Developer → Pairing. Enter your device passcode and the PIN when prompted.
 

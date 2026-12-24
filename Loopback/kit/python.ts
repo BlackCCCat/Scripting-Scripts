@@ -1,3 +1,4 @@
+import { uploadProgress } from "./uploadRate"
 import { saveSpeed } from "./backend"
 import { Script } from "scripting"
 import { openTunnel, type Tunnel, type Sample, type UploadSample } from "./bridge"
@@ -15,7 +16,7 @@ export type Preflight = { ok: boolean; stage: string; python?: string; openssl?:
 let preflight: Preflight | undefined
 type Measurement = { status: "running" } | { status: "failed"; error: string } | { status: "complete"; sample: Sample }
 let measurement: Measurement | undefined
-type UploadState = { running: boolean; sample?: UploadSample; error?: string }
+type UploadState = { running: boolean; sample?: UploadSample; bytesPerSecond?: number; error?: string }
 let upload: UploadState | undefined
 function packageCache() {
   return (FileManager.applicationSupportDirectory || FileManager.documentsDirectory) + "/Loopback/python-wheels"
@@ -34,7 +35,6 @@ async function python(params: Record<string, string>) {
 
 
 let note: [string, string] = ["", ""]
-let failed = false
 let busy = false
 const listeners = new Set<() => void>()
 function refresh() { for (const fn of listeners) fn() }
@@ -46,7 +46,7 @@ export function update(zh: string, en = zh) {
 export function subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn) } }
 export function snapshot() {
   const preparing = !!checking
-  return { note: tx(...note), busy: busy || preparing || measurement?.status === "running" || !!upload?.running, preparing, failed, preflight, measurement, upload }
+  return { note: tx(...note), busy: busy || preparing || measurement?.status === "running" || !!upload?.running, preparing, preflight, measurement, upload }
 }
 
 export function readyCount(report?: Preflight) {
@@ -63,11 +63,9 @@ function enqueue<T>(job: () => Promise<T>): Promise<T> {
 export function serial<T>(job: () => Promise<T>): Promise<T> {
   return enqueue(async () => {
     busy = true
-    failed = false
     update("")
     try { return await job() }
     catch (e) {
-      failed = true
       const detail = e instanceof Error ? e.message : String(e)
       debugLog("error", detail)
       update(detail, /[\u3400-\u9fff]/.test(detail) ? "Operation failed. See the connection log for technical details." : detail)
@@ -112,7 +110,6 @@ async function installNextPackage() {
 
 async function preflightPython() {
   preflight = undefined
-  failed = false
   update("正在检测并准备 Python 包…", "Checking and preparing Python packages…")
   const completed = new Set<string>()
   let current: PackageState | undefined
@@ -147,7 +144,6 @@ async function preflightPython() {
       preflight.error = tx(`安装 ${current.name} 失败`, `Failed to install ${current.name}`) + "\n" + message
     }
     preflight.error ??= message
-    failed = true
     update(preflight.error)
     throw new Error(preflight.error)
   }
@@ -167,7 +163,6 @@ export async function startPython(host: string, port: number, key: Uint8Array) {
 export function ended(error?: unknown) {
   measurement = undefined
   upload = undefined
-  failed = !!error
   if (error) update(String(error), "Tunnel connection lost")
   else update("连接已结束", "Connection ended")
 }
@@ -200,8 +195,12 @@ export async function benchmarkUpload(tunnel: Tunnel) {
   debugLog("upload", "Starting an AFC upload test")
   refresh()
   try {
+    const progress = uploadProgress()
     const result = await tunnel.uploadTest(sample => {
       if (upload !== current) return
+      const update = progress(sample)
+      if (!update) return
+      current.bytesPerSecond = update.bytesPerSecond
       current.sample = sample
       refresh()
     })

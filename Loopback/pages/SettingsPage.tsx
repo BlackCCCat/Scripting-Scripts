@@ -1,4 +1,4 @@
-// 仅 RP 回环来源和地址共享。Lockdownd 预览保留原有回环设置。
+// 仅 RP 回环来源和地址共享。Lockdownd 直连保留原有回环设置。
 // 页尾仅管理连接日志，配对日志在配对页单独管理。
 
 import { Button, HStack, Picker, Text, TextField, Toggle, useState } from "scripting";
@@ -28,7 +28,7 @@ export function SettingsPage({ onChanged }: { onChanged: () => void }) {
   const disabled = !!active || busy;
   const supportsVPN = canManageVPN();
   const methodTitle = tx("连接方式", "Connection Method");
-  const preview = lockdownPreview();
+  const directSelected = lockdownPreview();
   const addressTitle = tx("对端地址", "Remote Address");
   const portTitle = tx("配对服务端口", "Pairing Service Port");
   const [port, setPort] = useState(pairingPort);
@@ -89,7 +89,7 @@ export function SettingsPage({ onChanged }: { onChanged: () => void }) {
           <Text>
             {disabled
               ? tx("断开连接并等待操作完成后可修改设置。", "Disconnect and wait for pending operations to finish before editing.")
-              : preview
+              : directSelected
                 ? tx(
                     "通过 Wi-Fi 或个人热点直连 lockdownd，无需 VPN 或代理回环。其他脚本未主动连接时仍沿用已保存的 RSD 设置。",
                     "Connects directly to lockdownd over Wi-Fi or Personal Hotspot without VPN or proxy loopback. Other scripts still use saved RSD settings when idle.",
@@ -110,7 +110,7 @@ export function SettingsPage({ onChanged }: { onChanged: () => void }) {
                         "按需启动本机开发 VPN，可能请求授权并替换外部 VPN。断开隧道不会停止 VPN。",
                         "LocalDevVPN may request permission and replace an external VPN. Disconnecting leaves the VPN running.",
                       )}
-            {!disabled && !preview
+            {!disabled && !directSelected
               ? tx(` 留空或无效时使用 ${DEFAULT_HOST}。`, ` Empty or invalid addresses default to ${DEFAULT_HOST}.`)
               : ""}
           </Text>
@@ -122,7 +122,7 @@ export function SettingsPage({ onChanged }: { onChanged: () => void }) {
             pickerStyle="menu"
             labelsHidden
             disabled={disabled}
-            value={preview ? "lockdown" : settings.source}
+            value={directSelected ? "lockdown" : settings.source}
             onChanged={changeMethod}
             lineLimit={1}
             fixedSize={{ horizontal: true, vertical: false }}
@@ -144,7 +144,7 @@ export function SettingsPage({ onChanged }: { onChanged: () => void }) {
             {methodError}
           </Text>
         ) : null}
-        {!preview && settings.source === "proxyApp" ? (
+        {!directSelected && settings.source === "proxyApp" ? (
           <Toggle
             title={tx("无 Wi-Fi 时自动直连", "Direct Mode Without Wi-Fi")}
             disabled={disabled}
@@ -157,7 +157,7 @@ export function SettingsPage({ onChanged }: { onChanged: () => void }) {
             }}
           />
         ) : null}
-        {!preview ? (
+        {!directSelected ? (
           <HStack>
             <Text>{addressTitle}</Text>
             <TextField
@@ -172,12 +172,12 @@ export function SettingsPage({ onChanged }: { onChanged: () => void }) {
             />
           </HStack>
         ) : null}
-        {!preview ? (
+        {!directSelected ? (
           <Button buttonStyle={secondaryButton} disabled={disabled} action={editPort}>
             <Row label={portTitle} value={String(port)} color="systemBlue" />
           </Button>
         ) : null}
-        {!preview && portError ? (
+        {!directSelected && portError ? (
           <Text font="footnote" foregroundStyle="systemRed">
             {portError}
           </Text>
