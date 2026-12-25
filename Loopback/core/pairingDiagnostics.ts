@@ -20,7 +20,7 @@ export function logPairingFiles(cwd: string, entry: string, version: string) {
 // Never echo raw stdout, exception arguments, source lines or private paths.
 // Keep all traceback frames, including chained exceptions, in original order.
 const marker = /^(?:stage=(?:control|hostname|socket|publish)|python=[\d.]+|cwdMatchesEntry=(?:True|False)|cwdCheckErrno=(?:\d+|None))$/
-const hostFormat = /^hostname length=\d+ dots=\d+ local=(?:True|False) valid=(?:True|False)$/
+const hostFormat = /^hostname length=\d+ dots=\d+ local=(?:True|False) valid=(?:True|False)(?: isLocalhost=(?:True|False))?$/
 const safeReasons = new Set([
   "No local Bonjour hostname", "NSProcessInfo unavailable", "Invalid DNS label",
   "No such file or directory", "Permission denied", "Operation not permitted",

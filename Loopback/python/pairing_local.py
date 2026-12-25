@@ -16,11 +16,13 @@ SERVICE = "_remotepairing-pairable-host._tcp.local"
 
 def checked_hostname(raw):
     host = (raw or b"").decode().rstrip(".")
-    suffix = host.lower().endswith(".local")
+    normalized = host.lower()
+    suffix = normalized.endswith(".local")
     dots = host.count(".")
     # Only report the shape of the name. It may contain the owner's real name.
     valid = suffix and dots == 1
-    print(f"[pairdiag] hostname length={len(host)} dots={dots} local={suffix} valid={valid}")
+    print(f"[pairdiag] hostname length={len(host)} dots={dots} local={suffix} valid={valid} "
+          f"isLocalhost={normalized == 'localhost'}")
     if not valid:
         raise RuntimeError("No local Bonjour hostname")
     return host
