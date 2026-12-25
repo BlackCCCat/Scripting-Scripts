@@ -14,15 +14,9 @@ import { tx } from "../core/i18n";
 import { loopbackAPI, resolveLoopbackAPI } from "../client/loopback";
 
 /** 本脚本实际用到的隧道句柄成员。 */
-export const REQUIRED_TUNNEL = ["getState", "connect", "listServices", "close"] as const;
-
-/** 本脚本实际用到的连接成员。 */
-export const REQUIRED_CONNECTION = ["read", "write", "close"] as const;
+const REQUIRED_TUNNEL = ["getState", "connect", "listServices", "close"] as const;
 
 export type VpnSupport = typeof loopbackAPI;
-
-export type TunnelSupport = Record<(typeof REQUIRED_TUNNEL)[number], boolean>;
-export type ConnectionSupport = Record<(typeof REQUIRED_CONNECTION)[number], boolean>;
 
 function has(object: unknown, name: string): boolean {
   return typeof object === "object" && object !== null && typeof (object as Record<string, unknown>)[name] === "function";
@@ -86,30 +80,8 @@ export function missingMembers(prefix: string, object: unknown, names: readonly 
   return out;
 }
 
-export function tunnelSupport(tunnel: unknown): TunnelSupport {
-  return {
-    getState: has(tunnel, "getState"),
-    connect: has(tunnel, "connect"),
-    listServices: has(tunnel, "listServices"),
-    close: has(tunnel, "close"),
-  };
-}
-
 /** 句柄级探测：旧版本可能没有 `listServices` 之类的后加成员。 */
 export function requireTunnel(tunnel: unknown): void {
   const missing = missingMembers("VPNRSDTunnel", tunnel, REQUIRED_TUNNEL);
-  if (missing.length > 0) throw new VpnUnsupportedError(missing);
-}
-
-export function connectionSupport(connection: unknown): ConnectionSupport {
-  return {
-    read: has(connection, "read"),
-    write: has(connection, "write"),
-    close: has(connection, "close"),
-  };
-}
-
-export function requireConnection(connection: unknown): void {
-  const missing = missingMembers("VPNRSDConnection", connection, REQUIRED_CONNECTION);
   if (missing.length > 0) throw new VpnUnsupportedError(missing);
 }

@@ -181,5 +181,15 @@ def main(args):
             advertise(control, udp, host, args)
 
 
+def run(args):
+    if args.get("operation") == "checkHostname":
+        # The pairing page only needs the existing host validation. No listener,
+        # credentials or DNS-SD announcement is involved in this check.
+        print("[pairdiag] stage=hostname")
+        local_hostname()
+        return
+    main(args)
+
+
 if __name__ == "__main__":
-    main(json.loads(os.environ["SCRIPTING_QUERY_PARAMETERS"]))
+    run(json.loads(os.environ["SCRIPTING_QUERY_PARAMETERS"]))

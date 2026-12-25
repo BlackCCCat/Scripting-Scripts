@@ -2,6 +2,7 @@ import { Script } from "scripting"
 import { tx } from "../core/i18n"
 import { createHostIdentity, createPIN, pairThisDevice } from "../core/pair_setup"
 import { logPairingFiles } from "../core/pairingDiagnostics"
+import { checkLocalPairing, type LocalPublisher } from "../core/pairingPublisher"
 import { savePairing, type PairingRecord } from "../core/pairing"
 import { startPairingBackground } from "./pairingBackground"
 import { releaseKeepAlive } from "../utils/keepalive"
@@ -9,6 +10,17 @@ import { deviceHub } from "./hub"
 import { showPinNotice } from "./pinNotice"
 import { loadConnectionSettings } from "./settings"
 import { prepareVPN } from "./vpn"
+
+const runLocal: LocalPublisher = queryParameters => {
+  const cwd = Script.directory + "/python"
+  const entry = cwd + "/pairing_local.py"
+  logPairingFiles(cwd, entry, Script.metadata?.version ?? "?")
+  return Python.runFile(entry, {cwd, queryParameters})
+}
+
+export function checkPairingSupport() {
+  return checkLocalPairing(runLocal)
+}
 
 export async function pairDevice(signal: AbortSignal,
   showPin: (pin: string, kept: boolean) => void, report: (message: string) => void) {
@@ -37,12 +49,7 @@ export async function pairDevice(signal: AbortSignal,
     try {
       candidate = await pairThisDevice(host, code, {
         signal,
-        runLocal: queryParameters => {
-          const cwd = Script.directory + "/python"
-          const entry = cwd + "/pairing_local.py"
-          logPairingFiles(cwd, entry, Script.metadata?.version ?? "?")
-          return Python.runFile(entry, {cwd, queryParameters})
-        },
+        runLocal,
         onReady(expiresAt) {
           notice = showPinNotice(code, expiresAt, signal)
           showPin(code, kept)

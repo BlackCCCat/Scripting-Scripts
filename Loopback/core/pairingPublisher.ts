@@ -1,6 +1,7 @@
 import { createServer, type Socket } from "node:net"
 import { utf8 } from "./bytes"
 import { tx } from "./i18n"
+import { debugLog } from "./debug"
 import { logPairingOutput } from "./pairingDiagnostics"
 import { equalBytes } from "./srp"
 import { BufferedReader, withTimeout } from "./stream"
@@ -11,6 +12,35 @@ export function canPairLocally() {
 }
 
 export type LocalPublisher = (args: Record<string, string>) => Promise<ShellExecutionResult>
+
+export type PairingSupport = "supported" | "unsupported" | "unknown"
+let pendingCheck: Promise<ShellExecutionResult> | undefined
+
+export async function checkLocalPairing(run: LocalPublisher): Promise<PairingSupport> {
+  if (!canPairLocally()) {
+    debugLog("pairsetup", "Preflight: Python.runFile unavailable")
+    return "unsupported"
+  }
+  try {
+    // The Python queue can be busy. Share an outstanding check across quick
+    // page changes, but never cache its result across network changes.
+    pendingCheck ??= run({operation: "checkHostname"}).finally(() => { pendingCheck = undefined })
+    const result = await withTimeout(pendingCheck, 10000, "Preflight timeout")
+    const detail = logPairingOutput(result.output, result.exitCode)
+    if (result.timedOut || result.cancelled) return "unknown"
+    // Some hosts return no stdout on success. This mode exits normally only
+    // after the same hostname validation used by the real publisher.
+    if (result.exitCode === 0) return "supported"
+    if (detail === "RuntimeError No local Bonjour hostname" || detail === "RuntimeError NSProcessInfo unavailable") {
+      return "unsupported"
+    }
+  } catch (error) {
+    const denied = (error as { code?: string } | null)?.code === "SCRIPT_API_ACCESS_DENIED"
+    debugLog("pairsetup", denied ? "Preflight: permission denied" : "Preflight: check unavailable or timed out")
+    if (denied) return "unsupported"
+  }
+  return "unknown"
+}
 
 // The worker receives only the public TXT record, listener port and a one-use
 // control token. Its lifetime is bounded by this socket and its own deadline.
