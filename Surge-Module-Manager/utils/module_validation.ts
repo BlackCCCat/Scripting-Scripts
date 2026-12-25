@@ -1,13 +1,15 @@
 const MODULE_SECTION = /^(?:general|mitm|rule|script|(?:url|header|body|ip) rewrite|map local|host|ssid setting|panel|ponte|dhcp|mtproto|snell server|port forwarding|replica|(?:ruleset|wireguard|tailscale) .+)$/i
 
-export class ModuleHTMLResponseError extends Error {
+export class ModuleContentError extends Error {}
+
+export class ModuleHTMLResponseError extends ModuleContentError {
   constructor() {
     super("服务器返回了 HTML 或其他网页标记，未写入模块文件")
   }
 }
 
 export function validateDownloadedModule(rawText: string): void {
-  if (!rawText.trim()) throw new Error("下载内容为空，已拒绝写入")
+  if (!rawText.trim()) throw new ModuleContentError("下载内容为空，已拒绝写入")
 
   let hasSection = false
   let inModuleSection = false
@@ -37,6 +39,6 @@ export function validateDownloadedModule(rawText: string): void {
   }
 
   if (!hasModuleContent || hasUnexpectedPreamble) {
-    throw new Error("下载内容不是有效的 Surge 模块，已拒绝写入")
+    throw new ModuleContentError("下载内容不是有效的 Surge 模块，已拒绝写入")
   }
 }

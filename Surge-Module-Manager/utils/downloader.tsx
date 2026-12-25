@@ -2,7 +2,8 @@ import { Path } from "scripting"
 import { moduleFilePath, moduleNameFromContent, ensureStorage, loadModules, type ModuleInfo, getModulesDirResolved } from "./storage"
 import { loadConfig } from "./config"
 import { downloadWithProgress } from "./stream_downloader"
-import { ModuleHTMLResponseError, validateDownloadedModule } from "./module_validation"
+import { ModuleContentError, ModuleHTMLResponseError, validateDownloadedModule } from "./module_validation"
+import { formatModuleHttpStatus } from "./module_http"
 
 const MAX_HTML_RETRIES = 2
 
@@ -53,10 +54,29 @@ async function fetchModuleText(url: string): Promise<string> {
     },
   })
   if (!res?.ok) {
-    throw new Error(`HTTP ${res?.status ?? "unknown"} ${res?.statusText ?? ""}`.trim())
+    throw new Error(formatModuleHttpStatus(res?.status ?? 0, res?.statusText))
   }
   if (typeof res.text !== "function") throw new Error("Response.text 不可用")
   return String(await res.text())
+}
+
+async function describeDownloadFailure(error: unknown, url: string, checkResponse: boolean): Promise<string> {
+  const message = error instanceof Error ? error.message : String(error)
+  if (!checkResponse || !(error instanceof ModuleContentError)) return message
+
+  // The background task exposes its file, not the HTTP response.
+  try {
+    const fetchFn: typeof import("scripting").fetch = (globalThis as any).fetch
+    const response = await fetchFn(url, { timeout: 8 })
+    const status = formatModuleHttpStatus(response.status, response.statusText)
+    const contentType = response.headers.get("content-type")?.split(";")[0]?.trim()
+    const reader = response.body?.getReader()
+    if (reader) void reader.cancel().catch(() => {}).finally(() => reader.releaseLock())
+    if (!response.ok) return `复查下载地址：${status}。未写入本地文件。`
+    return `${message}\n复查下载地址：${status}${contentType ? ` · ${contentType}` : ""}`
+  } catch {
+    return `${message}\n未能复查下载地址的 HTTP 状态。`
+  }
 }
 
 async function writeFinalModule(
@@ -145,11 +165,9 @@ export async function downloadModule(
         : await downloadModuleStream(fm, info, targetDir)
       return { ok: true, name }
     } catch (error) {
-      if (!(error instanceof ModuleHTMLResponseError)) {
-        return { ok: false, message: error instanceof Error ? error.message : String(error) }
-      }
-      if (retries >= MAX_HTML_RETRIES) {
-        return { ok: false, message: `${error.message}（已重试 ${retries} 次）` }
+      if (!(error instanceof ModuleHTMLResponseError) || retries >= MAX_HTML_RETRIES) {
+        const message = await describeDownloadFailure(error, info.link, options.mode !== "direct")
+        return { ok: false, message: retries > 0 ? `${message}\n已自动重试 ${retries} 次。` : message }
       }
       await new Promise<void>(resolve => setTimeout(resolve, (retries + 1) * 500))
     }

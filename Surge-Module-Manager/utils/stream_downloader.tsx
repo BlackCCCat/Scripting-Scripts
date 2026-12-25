@@ -1,4 +1,6 @@
 // File: utils/downloader.tsx
+import { formatModuleHttpStatus } from "./module_http"
+
 export type DownloadProgress = {
   percent?: number
   received: number
@@ -31,7 +33,7 @@ async function downloadWithFetchFallback(
   if (typeof fetchFn !== "function") throw new Error("fetch 不可用，无法兜底下载")
 
   const res = await fetchFn(url)
-  if (!res?.ok) throw new Error(`下载失败：${res?.status ?? "unknown"}`)
+  if (!res?.ok) throw new Error(formatModuleHttpStatus(res?.status ?? 0, res?.statusText))
 
   const totalHeader = res.headers?.get?.("content-length")
   const total = totalHeader ? Number(totalHeader) : undefined

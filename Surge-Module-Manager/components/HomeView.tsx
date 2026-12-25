@@ -20,6 +20,7 @@ import {
   VStack,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "scripting"
 
@@ -39,6 +40,8 @@ import {
 } from "../utils/storage"
 import { loadConfig, type AppConfig } from "../utils/config"
 import { downloadModule } from "../utils/downloader"
+import { mergeDownloadFailures, type DownloadFailure } from "../utils/download_failures"
+import { DownloadFailuresView } from "./DownloadFailuresView"
 import { EditModuleView } from "./EditModuleView"
 import { useMarkdownReleaseNotesSheet } from "./ReleaseNotesSheet"
 import { BatchCompactButton } from "./BatchCompactButton"
@@ -188,13 +191,16 @@ export function HomeView(props: { onActionsChange: TabActionSink; configRevision
   const [selectionMode, setSelectionMode] = useState(false)
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set())
   const [moveTargets, setMoveTargets] = useState<{ label: string; path: string }[]>([])
-  const [lastFailureDetails, setLastFailureDetails] = useState("")
+  const [downloadFailures, setDownloadFailures] = useState<DownloadFailure[]>([])
+  const [failureListVisible, setFailureListVisible] = useState(false)
+  const downloading = useRef(false)
   const [statusCardVisible, setStatusCardVisible] = useState(false)
   const [enabledModuleNames, setEnabledModuleNames] = useState<Set<string>>(new Set())
   const [togglingModuleNames, setTogglingModuleNames] = useState<Set<string>>(new Set())
   const categories = cfg.categories ?? []
   const filterOptions = ["全部", ...categories]
   const baseDir = resolvedBaseDir || cfg.baseDir
+  const downloadScope = cfg.baseBookmarkName || cfg.baseDir
   const dirOptions = useMemo(() => {
     const set = new Set<string>()
     for (const m of modules) {
@@ -315,7 +321,12 @@ export function HomeView(props: { onActionsChange: TabActionSink; configRevision
   }, [categories, filterCategory])
 
   useEffect(() => {
-    const hasStatus = stage !== "就绪" || progress !== null || !!lastFailureDetails
+    setDownloadFailures([])
+    setFailureListVisible(false)
+  }, [downloadScope])
+
+  useEffect(() => {
+    const hasStatus = stage !== "就绪" || progress !== null
     if (!hasStatus) {
       setStatusCardVisible(false)
       return
@@ -327,7 +338,7 @@ export function HomeView(props: { onActionsChange: TabActionSink; configRevision
     }, 3000)
 
     return () => clearTimeout(timer)
-  }, [stage, progress, lastFailureDetails])
+  }, [stage, progress])
 
   function toggleSelection(target: ModuleInfo) {
     const key = moduleKey(target)
@@ -399,13 +410,16 @@ export function HomeView(props: { onActionsChange: TabActionSink; configRevision
 
     const current = await loadModules()
     const nameExists = !!info.name && current.some((m) => m.name === info.name)
-    const linkExists = info.link ? current.some((m) => m.link === info.link) : false
     if (nameExists) {
       await Dialog.alert({ message: "模块名称已存在" })
       return
     }
-    if (linkExists) {
+    if (info.link && current.some((m) => m.link === info.link)) {
       await Dialog.alert({ message: "下载链接已存在" })
+      return
+    }
+    if (!info.isLocal && info.link) {
+      await downloadBatch([info], "添加模块中…")
       return
     }
 
@@ -413,20 +427,9 @@ export function HomeView(props: { onActionsChange: TabActionSink; configRevision
     setStage("添加模块中…")
     setProgress(null)
     try {
-      if (info.isLocal) {
-        setStage(`保存模块：${info.name}`)
-        await saveLocalModule(info, info.content ?? "")
-        setStage("添加完成（已保存）")
-      } else {
-        setStage(`下载模块：${info.name}`)
-        const res = await downloadModule(info)
-        if (!res.ok) {
-          await Dialog.alert({ message: res.message ?? "下载失败" })
-          setStage("添加完成（下载失败）")
-        } else {
-          setStage(`添加完成（已下载：${res.name ?? info.name}）`)
-        }
-      }
+      setStage(`保存模块：${info.name}`)
+      await saveLocalModule(info, info.content ?? "")
+      setStage("添加完成（已保存）")
       await refreshModules()
       await syncMetadataIfNeeded()
     } catch (e: any) {
@@ -535,25 +538,36 @@ export function HomeView(props: { onActionsChange: TabActionSink; configRevision
     }
   }
 
+  function removeFromFailureList(target: ModuleInfo) {
+    setDownloadFailures(previous => mergeDownloadFailures(previous, [target], []))
+  }
+
   async function deleteModuleFor(target: ModuleInfo) {
+    if (busy || downloading.current || !target.filePath) return
     const ok = await Dialog.confirm({
       title: "删除模块",
-      message: `确定删除模块：${target.name}？`,
+      message: `确定删除本地模块文件「${target.name}」？`,
       confirmLabel: "删除",
       cancelLabel: "取消",
     })
-    if (ok !== true) return
+    if (ok !== true || downloading.current) return
 
     setBusy(true)
     setStage("删除模块中…")
     setProgress(null)
     try {
-      await removeModuleFile(target)
+      const current = (await loadModules()).find(module =>
+        module.filePath === target.filePath && module.link === target.link)
+      if (!current) throw new Error("原模块已不存在或已变更，请从模块列表确认")
+      await removeModuleFile(current)
+      removeFromFailureList(target)
       await refreshModules()
       await syncMetadataIfNeeded()
       setStage("删除完成")
     } catch (e: any) {
-      setStage(`删除失败：${String(e?.message ?? e)}`)
+      const message = String(e?.message ?? e)
+      setStage(`删除失败：${message}`)
+      await Dialog.alert({ title: "删除失败", message })
     } finally {
       setBusy(false)
     }
@@ -569,12 +583,12 @@ export function HomeView(props: { onActionsChange: TabActionSink; configRevision
   }
 
   async function copyFailureDetails() {
-    if (!lastFailureDetails) return
     try {
-      await Pasteboard.setString(lastFailureDetails)
+      await Pasteboard.setString(downloadFailures.map(({ module, reason }) =>
+        `${module.name || module.link}: ${reason}`).join("\n"))
       await Dialog.alert({ message: "失败详情已复制" })
-    } catch (e: any) {
-      await Dialog.alert({ message: String(e?.message ?? e) })
+    } catch (error) {
+      await Dialog.alert({ message: error instanceof Error ? error.message : String(error) })
     }
   }
 
@@ -586,24 +600,31 @@ export function HomeView(props: { onActionsChange: TabActionSink; configRevision
     await downloadBatch([target], `下载模块：${target.name}`)
   }
 
-  async function downloadBatch(list: ModuleInfo[], title: string) {
+  async function downloadBatch(list: ModuleInfo[], title: string, retrying = false) {
+    if (busy || downloading.current) return
     const downloadable = list.filter((m) => !!m.link)
     if (!downloadable.length) {
       await Dialog.alert({ message: "暂无可下载模块" })
       return
     }
 
+    downloading.current = true
     setBusy(true)
     setStage(title)
     setProgress(null)
-    setLastFailureDetails("")
-    const errors: string[] = []
+    const failures: DownloadFailure[] = []
     let okCount = 0
+    let addedName = ""
+    let batchFinished = false
     try {
       const total = downloadable.length
       let nextIndex = 0
       let completed = 0
-      const concurrency = Math.max(1, Math.min(cfg.downloadConcurrency || 3, total))
+      const hasNew = downloadable.some(module => !module.filePath)
+      const currentByPath = retrying && downloadable.some(module => module.filePath)
+        ? new Map((await loadModules()).map(module => [module.filePath, module]))
+        : null
+      const concurrency = hasNew ? 1 : Math.max(1, Math.min(cfg.downloadConcurrency || 3, total))
 
       const updateOverallProgress = () => {
         setStage(`下载中：已完成 ${completed}/${total}`)
@@ -618,11 +639,29 @@ export function HomeView(props: { onActionsChange: TabActionSink; configRevision
           nextIndex += 1
           if (idx >= total) return
 
-          const m = downloadable[idx]
-          const linkPrefix = await detectLinkPrefix(m)
-          const res = await downloadModule({ ...m, saveDir: inferSaveDir(m), linkPrefix })
-          if (res.ok) okCount += 1
-          else errors.push(`${m.name}: ${res.message ?? "下载失败"}`)
+          let module = downloadable[idx]
+          try {
+            if (module.filePath && currentByPath) {
+              const latest = currentByPath.get(module.filePath)
+              if (!latest?.link || latest.isLocal) throw new Error("模块已移动、删除或转为本地模块，请从模块列表重新操作")
+              module = latest
+            }
+            if (retrying && !module.filePath) {
+              const current = await loadModules()
+              if (module.name && current.some(item => item.name === module.name)) throw new Error("模块名称已存在")
+              if (current.some(item => item.link === module.link)) throw new Error("下载链接已存在")
+              if (retrying && module.saveDir && !(await listDirectSubDirs()).includes(module.saveDir)) {
+                throw new Error("原保存目录不可用，请重新添加模块并选择目录")
+              }
+            }
+            const linkPrefix = module.filePath ? await detectLinkPrefix(module) : undefined
+            const result = await downloadModule({ ...module, saveDir: inferSaveDir(module) ?? module.saveDir, linkPrefix })
+            if (!result.ok) throw new Error(result.message ?? "下载失败")
+            if (!module.filePath) addedName = result.name ?? module.name
+            okCount += 1
+          } catch (error) {
+            failures.push({ module, reason: error instanceof Error ? error.message : String(error) })
+          }
 
           completed += 1
           updateOverallProgress()
@@ -632,29 +671,27 @@ export function HomeView(props: { onActionsChange: TabActionSink; configRevision
       const workers = Array.from({ length: concurrency }, () => worker())
       await Promise.all(workers)
 
-      if (errors.length) {
-        const details = errors.join("\n")
-        setLastFailureDetails(details)
-        setStage(`下载完成：成功 ${okCount}/${total}`)
-        await Dialog.alert({
-          title: "部分下载失败",
-          message: `${errors.slice(0, 8).join("\n")}${errors.length > 8 ? `\n其余 ${errors.length - 8} 个失败已省略` : ""}\n\n可在状态区域复制完整失败详情。`,
-        })
-      } else {
-        setLastFailureDetails("")
-        setStage(`下载完成：${okCount}/${total}`)
-      }
+      batchFinished = true
+      setStage(!retrying && addedName
+        ? `添加完成（已下载：${addedName}）`
+        : `下载完成：成功 ${okCount}/${total}${failures.length ? `，失败 ${failures.length}` : ""}`)
       if (okCount > 0) {
+        if (hasNew) await refreshModules()
         await syncMetadataIfNeeded()
       }
     } catch (e: any) {
       const msg = String(e?.message ?? e)
-      setLastFailureDetails(msg)
       setStage(`下载失败：${msg}`)
       await Dialog.alert({ title: "下载失败", message: msg })
     } finally {
+      downloading.current = false
       setBusy(false)
       setProgress(null)
+      const activeConfig = loadConfig()
+      if (batchFinished && (activeConfig.baseBookmarkName || activeConfig.baseDir) === downloadScope) {
+        setDownloadFailures(previous => mergeDownloadFailures(previous, downloadable, failures))
+        if (failures.length && !retrying) setFailureListVisible(true)
+      }
     }
   }
 
@@ -792,18 +829,6 @@ export function HomeView(props: { onActionsChange: TabActionSink; configRevision
           frame={{ maxWidth: "infinity" }}
         />
       ) : null}
-      {lastFailureDetails ? (
-        <VStack alignment="leading" spacing={8}>
-          <Text font="caption" foregroundStyle="secondaryLabel" lineLimit={4}>
-            {lastFailureDetails}
-          </Text>
-          <Button
-            title="复制失败详情"
-            systemImage="doc.on.doc"
-            action={withButtonHaptic(copyFailureDetails)}
-          />
-        </VStack>
-      ) : null}
     </VStack>
   )
 
@@ -868,7 +893,7 @@ export function HomeView(props: { onActionsChange: TabActionSink; configRevision
     </VStack>
   ) : null
 
-  const showStatusPanel = statusCardVisible && (stage !== "就绪" || progress !== null || !!lastFailureDetails)
+  const showStatusPanel = statusCardVisible && (stage !== "就绪" || progress !== null)
   const showTopCard = showStatusPanel || selectionMode
   const showSearchPanel = searchVisible || !!searchText.trim()
   const remoteCount = modules.filter((m) => !!m.link).length
@@ -914,7 +939,23 @@ export function HomeView(props: { onActionsChange: TabActionSink; configRevision
   )
   return (
       <List
-        sheet={releaseNotesSheet}
+        sheet={[
+          releaseNotesSheet,
+          {
+            isPresented: failureListVisible,
+            onChanged: setFailureListVisible,
+            content: <DownloadFailuresView failures={downloadFailures} busy={busy} status={stage} progress={progress}
+              onClose={() => setFailureListVisible(false)}
+              onRetry={targets => {
+                HapticFeedback.mediumImpact()
+                void downloadBatch(targets, "正在重试…", true)
+              }}
+              onCopyLink={copyModuleLink}
+              onCopyDetails={withButtonHaptic(copyFailureDetails)}
+              onRemove={removeFromFailureList}
+              onDelete={module => withButtonHaptic(() => deleteModuleFor(module))()} />,
+          },
+        ]}
         listStyle={"insetGroup"}
         ignoresSafeArea={{ regions: "keyboard" }}
         safeAreaInset={{
@@ -992,6 +1033,12 @@ export function HomeView(props: { onActionsChange: TabActionSink; configRevision
           },
         }}
       >
+        {downloadFailures.length ? (
+          <Section>
+            <Button title={`下载失败（${downloadFailures.length}）`} systemImage="exclamationmark.circle"
+              action={withButtonHaptic(() => setFailureListVisible(true))} />
+          </Section>
+        ) : null}
         <Section
           header={(
             <HStack frame={{ maxWidth: "infinity" }}>
