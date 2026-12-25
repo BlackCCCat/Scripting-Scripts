@@ -2,7 +2,20 @@ import type { SleepTrackerSettings, WidgetStyle } from "../types"
 
 const SETTINGS_KEY = "sleep_tracker.settings.v2"
 
-const VALID_WIDGET_STYLES: WidgetStyle[] = ["score", "duration", "stages", "schedule", "efficiency", "overview", "regularity", "bedtime"]
+type WidgetOption = { key: WidgetStyle; label: string }
+
+export const WIDGET_STYLE_OPTIONS_SMALL: WidgetOption[] = [
+  { key: "score", label: "睡眠评分" },
+  { key: "schedule", label: "作息时间" },
+]
+
+export const WIDGET_STYLE_OPTIONS_TREND: WidgetOption[] = [
+  { key: "duration", label: "睡眠时长" },
+  { key: "stages", label: "睡眠阶段" },
+  { key: "regularity", label: "睡眠规律" },
+  { key: "bedtime", label: "入睡时间" },
+  { key: "goal", label: "睡眠目标" },
+]
 
 const DEFAULT_SETTINGS: SleepTrackerSettings = {
   sleepGoalMinutes: 8 * 60,
@@ -14,22 +27,23 @@ const DEFAULT_SETTINGS: SleepTrackerSettings = {
 
 function normalizeSettings(raw: any): SleepTrackerSettings {
   const sleepGoalMinutes = Number(raw?.sleepGoalMinutes)
-  // backward compat: migrate old single `widgetStyle` into all three sizes
-  const validSmallStyles = ["score", "schedule"] as const
-  const validTrendStyles = ["duration", "stages", "regularity", "bedtime"] as const
 
-  const legacyStyle: WidgetStyle = VALID_WIDGET_STYLES.includes(raw?.widgetStyle) ? raw.widgetStyle : "score"
-  const widgetStyleSmall: WidgetStyle = validSmallStyles.includes(raw?.widgetStyleSmall) ? raw.widgetStyleSmall : (validSmallStyles.includes(legacyStyle as any) ? legacyStyle : "score")
-  const widgetStyleMedium: WidgetStyle = validTrendStyles.includes(raw?.widgetStyleMedium) ? raw.widgetStyleMedium : (validTrendStyles.includes(legacyStyle as any) ? legacyStyle : "duration")
-  const widgetStyleLarge: WidgetStyle = validTrendStyles.includes(raw?.widgetStyleLarge) ? raw.widgetStyleLarge : (validTrendStyles.includes(legacyStyle as any) ? legacyStyle : "duration")
-  const useMockData = typeof raw?.useMockData === "boolean" ? raw.useMockData : DEFAULT_SETTINGS.useMockData
-  if (!Number.isFinite(sleepGoalMinutes)) return { ...DEFAULT_SETTINGS, widgetStyleSmall, widgetStyleMedium, widgetStyleLarge, useMockData }
+  // Older snapshots stored one widgetStyle for every size.
+  function widgetStyle(key: "widgetStyleSmall" | "widgetStyleMedium" | "widgetStyleLarge") {
+    const options = key === "widgetStyleSmall" ? WIDGET_STYLE_OPTIONS_SMALL : WIDGET_STYLE_OPTIONS_TREND
+    return options.find(option => option.key === raw?.[key])?.key
+      ?? options.find(option => option.key === raw?.widgetStyle)?.key
+      ?? DEFAULT_SETTINGS[key]
+  }
+
   return {
-    sleepGoalMinutes: Math.min(10 * 60, Math.max(6 * 60, Math.round(sleepGoalMinutes))),
-    widgetStyleSmall,
-    widgetStyleMedium,
-    widgetStyleLarge,
-    useMockData,
+    sleepGoalMinutes: Number.isFinite(sleepGoalMinutes)
+      ? Math.min(10 * 60, Math.max(6 * 60, Math.round(sleepGoalMinutes)))
+      : DEFAULT_SETTINGS.sleepGoalMinutes,
+    widgetStyleSmall: widgetStyle("widgetStyleSmall"),
+    widgetStyleMedium: widgetStyle("widgetStyleMedium"),
+    widgetStyleLarge: widgetStyle("widgetStyleLarge"),
+    useMockData: typeof raw?.useMockData === "boolean" ? raw.useMockData : DEFAULT_SETTINGS.useMockData,
   }
 }
 
@@ -63,22 +77,3 @@ export const SLEEP_GOAL_OPTIONS = [
   9.5 * 60,
   10 * 60,
 ].map((value) => Math.round(value))
-
-export const WIDGET_STYLE_OPTIONS_SMALL: Array<{ key: WidgetStyle; label: string; hint: string }> = [
-  { key: "score", label: "睡眠评分", hint: "评分、时长、效率与深睡" },
-  { key: "schedule", label: "作息时间", hint: "入睡起床时间与规律性" },
-]
-
-export const WIDGET_STYLE_OPTIONS_MEDIUM: Array<{ key: WidgetStyle; label: string; hint: string }> = [
-  { key: "duration", label: "睡眠时长", hint: "近期时长趋势图表" },
-  { key: "stages", label: "睡眠阶段", hint: "近期阶段分布图表" },
-  { key: "regularity", label: "睡眠规律", hint: "近期入睡规律图表" },
-  { key: "bedtime", label: "入睡时间", hint: "平均入睡与近期表情日历" },
-]
-
-export const WIDGET_STYLE_OPTIONS_LARGE: Array<{ key: WidgetStyle; label: string; hint: string }> = [
-  { key: "duration", label: "睡眠时长", hint: "近期时长趋势图表" },
-  { key: "stages", label: "睡眠阶段", hint: "近期阶段分布图表" },
-  { key: "regularity", label: "睡眠规律", hint: "近期入睡规律图表" },
-  { key: "bedtime", label: "入睡时间", hint: "平均入睡与近期表情日历" },
-]

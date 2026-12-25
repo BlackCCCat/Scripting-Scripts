@@ -1,169 +1,113 @@
-import { HStack, NavigationStack, Picker, ScrollView, Spacer, Text, VStack, Widget } from "scripting"
-import { SoftCard } from "../components/common"
+import { HStack, Image, Menu, Picker, Spacer, Text, VStack, Widget, useState } from "scripting"
+import { ScenicCard, SleepPage, SoftCard } from "../components/common"
+import { WidgetView, type WidgetSize } from "../components/WidgetView"
+import { buildDashboardBundle } from "../data/dashboard"
+import {
+  SLEEP_GOAL_OPTIONS, WIDGET_STYLE_OPTIONS_SMALL, WIDGET_STYLE_OPTIONS_TREND, saveSleepTrackerSettings,
+} from "../data/settings"
 import { palette } from "../theme"
-import { SLEEP_GOAL_OPTIONS, WIDGET_STYLE_OPTIONS_SMALL, WIDGET_STYLE_OPTIONS_MEDIUM, WIDGET_STYLE_OPTIONS_LARGE, saveSleepTrackerSettings } from "../data/settings"
-import type { SleepTrackerSettings } from "../types"
+import type { SleepTrackerSettings, SleepTrackerSnapshot, WidgetStyle } from "../types"
+
+const sizes = {
+  small: { key: "widgetStyleSmall", options: WIDGET_STYLE_OPTIONS_SMALL, height: 164 },
+  medium: { key: "widgetStyleMedium", options: WIDGET_STYLE_OPTIONS_TREND, height: 154 },
+  large: { key: "widgetStyleLarge", options: WIDGET_STYLE_OPTIONS_TREND, height: 338 },
+} as const
 
 export function SettingsTab(props: {
   settings: SleepTrackerSettings
+  snapshot: SleepTrackerSnapshot | null
   onChanged: (settings: SleepTrackerSettings) => void
 }) {
+  const { settings } = props
+  const [size, setSize] = useState<WidgetSize>("medium")
+  const layout = sizes[size]
+  const dashboard = buildDashboardBundle(props.snapshot, settings, 30)
+
+  function update(change: Partial<SleepTrackerSettings>) {
+    props.onChanged(saveSleepTrackerSettings({ ...settings, ...change }))
+    Widget.reloadAll()
+  }
+
   return (
-    <NavigationStack>
-      <ScrollView
-        navigationTitle="设置"
-        navigationBarTitleDisplayMode="large"
-        background="systemBackground"
+    <SleepPage title="设置">
+      <ScenicCard
+        scene="dawn"
+        title="每晚睡眠目标"
+        symbol="bed.double.fill"
+        footer={<Text font={14} fontWeight="medium">用于计算睡眠充能和目标达成情况</Text>}
       >
-        <VStack spacing={16} padding={16}>
-          <SoftCard title="睡眠目标" subtitle="这个目标会同时影响每日对比、趋势解读和睡眠评分。">
-            <HStack frame={{ maxWidth: "infinity" }}>
-              <Text font="body">每晚目标</Text>
-              <Picker
-                key={String(props.settings.sleepGoalMinutes)}
-                title=""
-                pickerStyle="menu"
-                frame={{ maxWidth: "infinity", alignment: "trailing" as any }}
-                value={props.settings.sleepGoalMinutes}
-                onChanged={(value: number) => {
-                  const next = saveSleepTrackerSettings({
-                    ...props.settings,
-                    sleepGoalMinutes: Number(value),
-                  })
-                  props.onChanged(next)
-                }}
-              >
-                {SLEEP_GOAL_OPTIONS.map((minutes) => (
-                  <Text key={minutes} tag={minutes}>
-                    {(minutes / 60).toFixed(minutes % 60 === 0 ? 0 : 1)} 小时
-                  </Text>
-                ))}
-              </Picker>
+        <Menu
+          buttonStyle="plain"
+          accessibilityLabel={"调整每晚睡眠目标，当前 " + settings.sleepGoalMinutes / 60 + " 小时"}
+          label={
+            <HStack spacing={9} foregroundStyle="white">
+              <HStack spacing={6} alignment="firstTextBaseline">
+                <Text font={54} fontDesign="rounded" fontWeight="semibold" lineLimit={1} minScaleFactor={0.7}>
+                  {settings.sleepGoalMinutes / 60}
+                </Text>
+                <Text font="headline">小时</Text>
+              </HStack>
+              <Image systemName="chevron.down" font={12} fontWeight="semibold"
+                frame={{ width: 26, height: 26 }} background={{ style: "rgba(255,255,255,0.18)", shape: "circle" }} />
             </HStack>
-          </SoftCard>
-
-          <SoftCard title="数据源" subtitle="选择使用演示数据或读取 Apple Health 真实数据。">
-            <HStack frame={{ maxWidth: "infinity" }}>
-              <Text font="body">数据来源</Text>
-              <Picker
-                key={String(props.settings.useMockData)}
-                title=""
-                pickerStyle="menu"
-                frame={{ maxWidth: "infinity", alignment: "trailing" as any }}
-                value={props.settings.useMockData ? "mock" : "real"}
-                onChanged={(value: string) => {
-                  const next = saveSleepTrackerSettings({
-                    ...props.settings,
-                    useMockData: value === "mock",
-                  })
-                  props.onChanged(next)
-                  if (typeof Widget.reloadAll === "function") {
-                    Widget.reloadAll()
-                  }
-                }}
-              >
-                <Text tag="real">Apple Health 数据</Text>
-                <Text tag="mock">随机演示数据</Text>
-              </Picker>
-            </HStack>
-          </SoftCard>
-
-          <SoftCard title="小组件" subtitle="分别设置小、中、大三种尺寸的小组件显示内容。">
-  <VStack spacing={6}>
-    <HStack frame={{ maxWidth: "infinity" }}>
-      <Text font="body">小尺寸</Text>
-      <Picker
-        title=""
-        pickerStyle="menu"
-        value={props.settings.widgetStyleSmall}
-        frame={{ maxWidth: "infinity", alignment: "trailing" as any }}
-        onChanged={(value: any) => {
-          const next = saveSleepTrackerSettings({
-            ...props.settings,
-            widgetStyleSmall: value,
-          })
-          props.onChanged(next)
-          if (typeof Widget.reloadAll === "function") {
-            Widget.reloadAll()
           }
-        }}
-      >
-        {WIDGET_STYLE_OPTIONS_SMALL.map((option) => (
-          <Text key={option.key} tag={option.key}>
-            {option.label}
-          </Text>
-        ))}
-      </Picker>
-    </HStack>
-    <Text font="caption" foregroundStyle={palette.mutedInk}>
-      {WIDGET_STYLE_OPTIONS_SMALL.find((o) => o.key === props.settings.widgetStyleSmall)?.hint ?? ""}
-    </Text>
-  </VStack>
+        >
+          <Picker title="每晚睡眠目标" labelsHidden pickerStyle="inline"
+            value={settings.sleepGoalMinutes}
+            onChanged={(value: number) => update({ sleepGoalMinutes: value })}>
+            {SLEEP_GOAL_OPTIONS.map(minutes => (
+              <Text key={minutes} tag={minutes}>{minutes / 60} 小时</Text>
+            ))}
+          </Picker>
+        </Menu>
+      </ScenicCard>
 
-  <VStack spacing={6}>
-    <HStack frame={{ maxWidth: "infinity" }}>
-      <Text font="body">中尺寸</Text>
-      <Picker
-        title=""
-        pickerStyle="menu"
-        value={props.settings.widgetStyleMedium}
-        frame={{ maxWidth: "infinity", alignment: "trailing" as any }}
-        onChanged={(value: any) => {
-          const next = saveSleepTrackerSettings({
-            ...props.settings,
-            widgetStyleMedium: value,
-          })
-          props.onChanged(next)
-          if (typeof Widget.reloadAll === "function") {
-            Widget.reloadAll()
-          }
-        }}
-      >
-        {WIDGET_STYLE_OPTIONS_MEDIUM.map((option) => (
-          <Text key={option.key} tag={option.key}>
-            {option.label}
-          </Text>
-        ))}
-      </Picker>
-    </HStack>
-    <Text font="caption" foregroundStyle={palette.mutedInk}>
-      {WIDGET_STYLE_OPTIONS_MEDIUM.find((o) => o.key === props.settings.widgetStyleMedium)?.hint ?? ""}
-    </Text>
-  </VStack>
+      <SoftCard>
+        <HStack spacing={8}>
+          <Image systemName="heart.fill" foregroundStyle="systemPink" />
+          <Text font="headline">数据来源</Text>
+          <Spacer minLength={1} />
+          <Picker title="数据来源" labelsHidden pickerStyle="menu" value={settings.useMockData ? "mock" : "real"}
+            onChanged={(value: string) => update({ useMockData: value === "mock" })}>
+            <Text tag="real">Apple 健康</Text>
+            <Text tag="mock">演示数据</Text>
+          </Picker>
+        </HStack>
+        <Text font="footnote" foregroundStyle="secondaryLabel" frame={{ maxWidth: "infinity", alignment: "leading" }}>
+          {settings.useMockData ? "当前显示演示数据，不读取 Apple 健康。" : "读取真实睡眠记录，也可切换为演示数据。"}
+        </Text>
+      </SoftCard>
 
-  <VStack spacing={6}>
-    <HStack frame={{ maxWidth: "infinity" }}>
-      <Text font="body">大尺寸</Text>
-      <Picker
-        title=""
-        pickerStyle="menu"
-        value={props.settings.widgetStyleLarge}
-        frame={{ maxWidth: "infinity", alignment: "trailing" as any }}
-        onChanged={(value: any) => {
-          const next = saveSleepTrackerSettings({
-            ...props.settings,
-            widgetStyleLarge: value,
-          })
-          props.onChanged(next)
-          if (typeof Widget.reloadAll === "function") {
-            Widget.reloadAll()
-          }
-        }}
-      >
-        {WIDGET_STYLE_OPTIONS_LARGE.map((option) => (
-          <Text key={option.key} tag={option.key}>
-            {option.label}
-          </Text>
-        ))}
-      </Picker>
-    </HStack>
-    <Text font="caption" foregroundStyle={palette.mutedInk}>
-      {WIDGET_STYLE_OPTIONS_LARGE.find((o) => o.key === props.settings.widgetStyleLarge)?.hint ?? ""}
-    </Text>
-  </VStack>
-</SoftCard>
+      <SoftCard title="桌面小组件" symbol="square.grid.2x2.fill">
+        <Picker title="小组件尺寸" labelsHidden pickerStyle="segmented" value={size}
+          onChanged={(value: string) => setSize(value as WidgetSize)}>
+          <Text tag="small">小号</Text>
+          <Text tag="medium">中号</Text>
+          <Text tag="large">大号</Text>
+        </Picker>
+        <VStack padding={10} frame={{ maxWidth: "infinity" }}
+          background={{ style: palette.cardSoft, shape: { type: "rect", cornerRadius: 23 } }}>
+          <VStack
+            frame={size === "small" ? { width: layout.height, height: layout.height } : { height: layout.height }}
+            clipShape={{ type: "rect", cornerRadius: 20 }}
+            allowsHitTesting={false}
+          >
+            <WidgetView key={size + settings[layout.key]} preview size={size} displayHeight={layout.height}
+              dashboard={dashboard} settings={settings} />
+          </VStack>
         </VStack>
-      </ScrollView>
-    </NavigationStack>
+        <HStack>
+          <Text>显示内容</Text>
+          <Spacer />
+          <Picker key={size} title="显示内容" labelsHidden pickerStyle="menu" value={settings[layout.key]}
+            onChanged={(value: string) => update({ [layout.key]: value as WidgetStyle })}>
+            {layout.options.map(option => (
+              <Text key={option.key} tag={option.key}>{option.label}</Text>
+            ))}
+          </Picker>
+        </HStack>
+      </SoftCard>
+    </SleepPage>
   )
 }

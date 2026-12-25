@@ -1,5 +1,6 @@
 import { Tab, TabView, useEffect, useState } from "scripting"
 
+import { palette } from "../theme"
 import { DailyTab } from "../tabs/DailyTab"
 import { TrendsTab } from "../tabs/TrendsTab"
 import { SettingsTab } from "../tabs/SettingsTab"
@@ -52,7 +53,7 @@ export function RootTabView() {
     <TabView
       tabIndex={tabIndex}
       onTabIndexChanged={(value) => setTabIndex(value)}
-      tint="#36C6B0"
+      tint={palette.link}
       tabViewStyle="sidebarAdaptable"
       tabBarMinimizeBehavior="onScrollDown"
       sheet={releaseNotesSheet}
@@ -64,15 +65,11 @@ export function RootTabView() {
           settings={settings}
           loading={loading}
           error={error}
-          onRefresh={() => {
-            void refresh()
-          }}
         />
       </Tab>
 
-      <Tab title="趋势" systemImage="chart.bar.xaxis" value={TRENDS_TAB}>
+      <Tab title="趋势" systemImage="chart.bar.fill" value={TRENDS_TAB}>
         <TrendsTab
-          isActive={tabIndex === TRENDS_TAB}
           snapshot={snapshot}
           settings={settings}
         />
@@ -80,6 +77,7 @@ export function RootTabView() {
 
       <Tab title="设置" systemImage="gearshape.fill" value={SETTINGS_TAB}>
         <SettingsTab
+          snapshot={snapshot}
           settings={settings}
           onChanged={(next) => {
             setSettings(next)

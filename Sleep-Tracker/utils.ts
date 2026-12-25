@@ -19,24 +19,14 @@ export function parseDateKey(dateKey: string): Date {
   return new Date(year, month - 1, day)
 }
 
-export function formatHours(minutes: number | null | undefined): string {
-  if (minutes == null || !Number.isFinite(minutes)) return "-"
-  return `${Math.round((minutes / 60) * 10) / 10}h`
-}
-
 export function formatHoursMinutes(minutes: number | null | undefined): string {
   if (minutes == null || !Number.isFinite(minutes)) return "-"
   const total = Math.max(0, Math.round(minutes))
   const hours = Math.floor(total / 60)
   const remainder = total % 60
-  if (hours <= 0) return `${remainder}m`
-  if (remainder <= 0) return `${hours}h`
-  return `${hours}h ${remainder}m`
-}
-
-export function formatMinutes(minutes: number | null | undefined): string {
-  if (minutes == null || !Number.isFinite(minutes)) return "-"
-  return `${Math.round(minutes)} min`
+  if (hours <= 0) return `${remainder}分`
+  if (remainder <= 0) return `${hours}小时`
+  return `${hours}时${pad2(remainder)}分`
 }
 
 export function formatPercent(value: number | null | undefined): string {
@@ -60,11 +50,6 @@ export function sleepEfficiencyPercent(
   totalInBedMinutes: number | null | undefined
 ): number {
   return sleepEfficiencyRatio(totalSleepMinutes, totalInBedMinutes) * 100
-}
-
-export function normalizePercentValue(value: number | null | undefined): number | null {
-  if (value == null || !Number.isFinite(value)) return null
-  return value <= 1.5 ? value * 100 : value
 }
 
 export function effectiveInBedMinutes(
@@ -120,12 +105,20 @@ export function average(values: number[]): number {
   return values.reduce((sum, value) => sum + value, 0) / values.length
 }
 
-export function isOlderThan(iso: string, thresholdMs: number): boolean {
-  const time = new Date(iso).getTime()
-  if (!Number.isFinite(time)) return true
-  return Date.now() - time > thresholdMs
-}
-
 export function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value))
+}
+
+export function wrappedMinutes(iso: string | null | undefined) {
+  if (!iso) return null
+  const date = new Date(iso)
+  const minutes = date.getHours() * 60 + date.getMinutes()
+  if (!Number.isFinite(minutes)) return null
+  return minutes < 720 ? minutes + 1440 : minutes
+}
+
+export function formatWrappedClock(minutes: number | null) {
+  if (minutes == null || !Number.isFinite(minutes)) return "--"
+  const normalized = ((Math.round(minutes) % 1440) + 1440) % 1440
+  return `${pad2(Math.floor(normalized / 60))}:${pad2(normalized % 60)}`
 }

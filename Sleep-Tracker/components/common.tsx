@@ -1,190 +1,227 @@
-import { Button, HStack, Spacer, Text, VStack } from "scripting"
-import { palette, scoreEmoji, scoreTone } from "../theme"
+import {
+  Button, Capsule, Circle, HStack, Image, NavigationStack, ProgressView,
+  Rectangle, ScrollView, Spacer, Text, VStack, ZStack, type Color, type DynamicShapeStyle,
+} from "scripting"
+import { chargeColor, palette, scoreLabel } from "../theme"
+import { clamp, formatHoursMinutes } from "../utils"
+import { Landscape } from "./Artwork"
 
-export function SoftCard(props: {
-  title?: string
-  subtitle?: string
-  trailing?: JSX.Element | null
-  padding?: number
-  children?: JSX.Element | JSX.Element[] | null
-}) {
+const leading = { maxWidth: "infinity", alignment: "leading" } as const
+const cardShape = { type: "rect", cornerRadius: 25 } as const
+const glass = Number.parseInt(Device.systemVersion, 10) >= 26
+type Content = JSX.Element | (JSX.Element | null)[]
+
+export function SleepPage(props: { title: string; trailing?: JSX.Element; children: Content }) {
+  return (
+    <NavigationStack>
+      <ScrollView
+        navigationTitle={props.title}
+        navigationBarTitleDisplayMode="large"
+        toolbar={props.trailing ? { topBarTrailing: props.trailing } : undefined}
+        background={
+          <Rectangle fill={palette.page} ignoresSafeArea={{ regions: "container" }} allowsHitTesting={false} />
+        }
+      >
+        <VStack spacing={14} padding={{ horizontal: 16, top: 6, bottom: 24 }} frame={leading}>
+          {props.children}
+        </VStack>
+      </ScrollView>
+    </NavigationStack>
+  )
+}
+
+export function SoftCard(props: { title?: string; symbol?: string; trailing?: JSX.Element; children: Content }) {
   return (
     <VStack
       spacing={12}
-      padding={props.padding ?? 18}
-      frame={{ maxWidth: "infinity", alignment: "leading" as any }}
-      glassEffect={{ type: "rect", cornerRadius: 24 } as any}
+      padding={17}
+      frame={leading}
+      {...(glass ? { glassEffect: cardShape } : { background: { style: palette.card, shape: cardShape } })}
     >
-      {props.title || props.subtitle || props.trailing ? (
-        <HStack alignment="top" spacing={10} frame={{ maxWidth: "infinity", alignment: "leading" as any }}>
-          <VStack spacing={3} frame={{ maxWidth: "infinity", alignment: "leading" as any }}>
-            {props.title ? (
-              <Text font="title3" frame={{ maxWidth: "infinity", alignment: "leading" as any }}>
-                {props.title}
-              </Text>
-            ) : null}
-            {props.subtitle ? (
-              <Text font="caption" foregroundStyle={palette.mutedInk} frame={{ maxWidth: "infinity", alignment: "leading" as any }}>
-                {props.subtitle}
-              </Text>
-            ) : null}
-          </VStack>
+      {props.title ? (
+        <HStack spacing={8} frame={leading}>
+          {props.symbol ? <Image systemName={props.symbol} foregroundStyle={palette.link} /> : null}
+          <Text font={18} fontWeight="semibold" lineLimit={1}>{props.title}</Text>
+          <Spacer minLength={2} />
           {props.trailing ?? null}
         </HStack>
       ) : null}
-      {props.children ?? null}
+      {props.children}
     </VStack>
   )
 }
 
-export function MetricTile(props: {
-  label: string
-  value: string
-  hint?: string
-  tone?: string
-  valueFont?: any
-  valueLineLimit?: number
+export function ScenicCard(props: {
+  scene: "night" | "tide" | "dawn"
+  title: string
+  symbol: string
+  children: JSX.Element
+  footer: JSX.Element
 }) {
   return (
     <VStack
-      spacing={4}
-      padding={14}
-      frame={{ maxWidth: "infinity", alignment: "leading" as any }}
-      glassEffect={{ type: "rect", cornerRadius: 18 } as any}
+      alignment="leading"
+      spacing={13}
+      padding={20}
+      frame={{ ...leading, minHeight: 190 }}
+      foregroundStyle="white"
+      background={
+        <Rectangle
+          fill={{
+            stops: [
+              { color: "clear", location: 0.4 },
+              { color: "rgba(4,14,42,0.18)", location: 0.68 },
+              { color: "rgba(4,14,42,0.65)", location: 1 },
+            ],
+            startPoint: "top", endPoint: "bottom",
+          }}
+          background={{
+            content: <Landscape scene={props.scene} />,
+            alignment: props.scene === "dawn" ? "trailing" : "center",
+          }}
+          allowsHitTesting={false}
+          accessibilityHidden
+        />
+      }
+      clipShape={cardShape}
     >
-      <Text font="caption" foregroundStyle={palette.mutedInk} frame={{ maxWidth: "infinity", alignment: "leading" as any }}>
-        {props.label}
-      </Text>
-      <Text
-        font={(props.valueFont ?? "title2") as any}
-        lineLimit={props.valueLineLimit}
-        foregroundStyle={(props.tone ?? palette.sleepCore) as any}
-        frame={{ maxWidth: "infinity", alignment: "leading" as any }}
-      >
-        {props.value}
-      </Text>
-      {props.hint ? (
-        <Text font="caption2" foregroundStyle={palette.mutedInk} frame={{ maxWidth: "infinity", alignment: "leading" as any }}>
-          {props.hint}
-        </Text>
-      ) : null}
+      <HStack spacing={7} frame={leading}>
+        <Image systemName={props.symbol} font={15} accessibilityHidden />
+        <Text font="headline" lineLimit={1} minScaleFactor={0.8}>{props.title}</Text>
+      </HStack>
+      {props.children}
+      <VStack spacing={0} frame={{ maxWidth: "infinity", minHeight: 36, alignment: "bottomLeading" }}>
+        {props.footer}
+      </VStack>
     </VStack>
   )
 }
 
 export function ScoreHero(props: {
   score: number | null
-  title: string
-  subtitle: string
+  average?: boolean
+  left: string
+  right: string
 }) {
+  const tone = chargeColor(props.score)
   return (
-    <SoftCard
-      title={props.title}
-      subtitle={props.subtitle}
-      trailing={<Text font="title2">{scoreEmoji(props.score)}</Text>}
+    <ScenicCard
+      scene={props.average ? "tide" : "night"}
+      title={props.average ? "平均睡眠充能" : "睡眠充能"}
+      symbol={props.average ? "chart.line.uptrend.xyaxis" : "bolt.fill"}
+      footer={
+        <VStack spacing={12}>
+          <ProgressView value={clamp((props.score ?? 0) / 100, 0, 1)} total={1} progressViewStyle="linear"
+            tint={tone} scaleEffect={{ x: 1, y: 1.5 }} />
+          <HStack spacing={6} font={14} fontWeight="medium" frame={leading}>
+            {props.average ? null : <Image systemName="moon.fill" />}
+            <Text lineLimit={1} minScaleFactor={0.7}>{props.left}</Text>
+            <Spacer minLength={4} />
+            {props.average ? null : <Image systemName="sunrise.fill" foregroundStyle="#FFCE80" />}
+            <Text lineLimit={1} minScaleFactor={0.7}>{props.right}</Text>
+          </HStack>
+        </VStack>
+      }
     >
-      <HStack alignment="bottom" spacing={6}>
-        <Text font={{ size: 64, weight: "light" } as any} foregroundStyle={scoreTone(props.score) as any}>
-          {props.score == null ? "--" : String(props.score)}
+      <HStack spacing={10} frame={leading}>
+        <Text font={54} fontDesign="rounded" fontWeight="semibold" lineLimit={1} minScaleFactor={0.7} foregroundStyle={tone}>
+          {props.score == null ? "--" : props.score + "%"}
         </Text>
-        <Text font="title3" foregroundStyle={palette.mutedInk}>
-          %
+        <Text font={13} fontWeight="medium" lineLimit={1} minScaleFactor={0.75} foregroundStyle={tone}
+          padding={{ horizontal: 10, vertical: 5 }}
+          background={{ style: "rgba(5,17,45,0.52)", shape: "capsule" }}>
+          {scoreLabel(props.score)}
         </Text>
-        <Spacer />
       </HStack>
-    </SoftCard>
+    </ScenicCard>
   )
 }
 
-export function HorizontalMetricBar(props: {
+export function MetricTile(props: {
   label: string
   value: string
-  ratio: number
-  tone?: string
+  tone?: Color | DynamicShapeStyle
   hint?: string
-  labelTone?: string
-  valueTone?: string
-  showMarker?: boolean
+  progress?: number
+  progressTone?: Color
+  size?: number
 }) {
-  const safeRatio = Math.max(0, Math.min(1, props.ratio))
   return (
-    <VStack spacing={6}>
-      <HStack>
-        <HStack spacing={6}>
-          {props.showMarker ? <Text foregroundStyle={(props.tone ?? palette.accent) as any}>●</Text> : null}
-          <Text font="body" foregroundStyle={(props.labelTone ?? palette.ink) as any}>
-            {props.label}
+    <VStack spacing={5} frame={leading}>
+      <Text font="subheadline" foregroundStyle={palette.mutedInk} frame={leading}>{props.label}</Text>
+      <Text
+        font={props.size ?? 24} fontWeight="semibold"
+        lineLimit={1}
+        minScaleFactor={0.65}
+        foregroundStyle={props.tone ?? palette.ink}
+        frame={leading}
+      >
+        {props.value}
+      </Text>
+      {props.hint ? (
+        <HStack spacing={7} frame={leading}>
+          {props.progress != null ? (
+            <ProgressView value={clamp(props.progress, 0, 1)} total={1} progressViewStyle="linear" tint={props.progressTone} />
+          ) : null}
+          <Text font="caption" lineLimit={1} minScaleFactor={0.75} foregroundStyle={props.progressTone ?? palette.mutedInk}>
+            {props.hint}
           </Text>
         </HStack>
-        <Spacer />
-        <Text font="body" foregroundStyle={(props.valueTone ?? palette.mutedInk) as any}>
-          {props.value}
-        </Text>
-      </HStack>
-      <HStack
-        frame={{ width: "100%" as any, height: 12 }}
-        background={{ style: palette.line, shape: { type: "rect", cornerRadius: 999 } }}
-      >
-        <HStack
-          frame={{ width: `${Math.max(6, safeRatio * 100)}%` as any, height: 12 }}
-          background={{ style: (props.tone ?? palette.accent) as any, shape: { type: "rect", cornerRadius: 999 } }}
-        />
-      </HStack>
-      {props.hint ? (
-        <Text font="caption2" foregroundStyle={palette.mutedInk}>
-          {props.hint}
-        </Text>
       ) : null}
     </VStack>
   )
 }
 
-export function DatePill(props: {
-  id?: string
-  labelTop: string
-  labelBottom: string
-  selected?: boolean
-  onPress?: () => void
+export function StageRows(props: {
+  rows: { label: string; minutes: number | null; ratio: number; tone: Color }[]
 }) {
   return (
-    <Button {...({ id: props.id } as any)} buttonStyle="plain" action={() => props.onPress?.()}>
-      <VStack
-        spacing={2}
-        padding={{ horizontal: 10, vertical: 10 }}
-        frame={{ minWidth: 44, alignment: "center" as any }}
-        background={{
-          style: (props.selected ? palette.accentSoft : "transparent") as any,
-          shape: { type: "rect", cornerRadius: 18 },
-        }}
-      >
-        <Text font="caption" foregroundStyle={props.selected ? palette.accentDeep : palette.mutedInk}>
-          {props.labelTop}
-        </Text>
-        <Text font="headline" foregroundStyle={props.selected ? palette.accent : palette.mutedInk}>
-          {props.labelBottom}
-        </Text>
-      </VStack>
-    </Button>
+    <VStack spacing={10}>
+      {props.rows.map((row) => (
+        <HStack key={row.label} spacing={8} frame={leading}>
+          <ZStack frame={{ height: 28 }} background={{ style: palette.cardSoft, shape: "capsule" }}>
+            <Capsule fill={row.tone} opacity={0.34}
+              scaleEffect={{ x: clamp(row.ratio, 0, 1), y: 1, anchor: "leading" }} />
+            <HStack spacing={7} padding={{ horizontal: 10 }} font={13} fontWeight="medium">
+              <Circle fill={row.tone} frame={{ width: 7, height: 7 }} />
+              <Text>{row.label}</Text>
+              <Spacer minLength={1} />
+              <Text lineLimit={1} minScaleFactor={0.7}>{formatHoursMinutes(row.minutes)}</Text>
+            </HStack>
+          </ZStack>
+          <Text font="subheadline" lineLimit={1} minScaleFactor={0.7} frame={{ width: 46, alignment: "trailing" }}>
+            {row.minutes == null ? "--" : Math.round(row.ratio * 100) + "%"}
+          </Text>
+        </HStack>
+      ))}
+      <Text font="caption" foregroundStyle={palette.mutedInk} frame={leading}>恢复性睡眠为眼动和深度睡眠之和</Text>
+    </VStack>
   )
 }
 
-export function SegmentedChip(props: {
-  label: string
-  selected?: boolean
-  onPress?: () => void
+export function DatePill(props: {
+  id: string
+  labelTop: string
+  labelBottom: string
+  selected: boolean
+  onPress: () => void
 }) {
   return (
-    <Button buttonStyle="plain" action={() => props.onPress?.()}>
-      <Text
-        padding={{ horizontal: 18, vertical: 10 }}
-        background={{
-          style: (props.selected ? palette.card : "transparent") as any,
-          shape: { type: "rect", cornerRadius: 18 },
-        }}
-        foregroundStyle={props.selected ? palette.ink : palette.mutedInk}
+    <Button key={props.id} buttonStyle="plain" action={props.onPress}>
+      <VStack
+        spacing={4}
+        frame={{ height: 59 }}
+        containerRelativeFrame={{ axes: "horizontal", count: 7, span: 1, spacing: 4 }}
+        contentShape="rect"
+        foregroundStyle={props.selected ? { light: "white", dark: "#0C213E" } : palette.ink}
+        background={
+          <Capsule fill={palette.link} opacity={props.selected ? 1 : 0}
+            scaleEffect={props.selected ? 1 : 0.9} allowsHitTesting={false} />
+        }
       >
-        {props.label}
-      </Text>
+        <Text font="caption">{props.labelTop}</Text>
+        <Text font="headline">{props.labelBottom}</Text>
+      </VStack>
     </Button>
   )
 }

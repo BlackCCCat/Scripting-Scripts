@@ -19,12 +19,12 @@ function splitRounded(total: number, ratios: number[]) {
   return rounded
 }
 
-function buildSegments(nightKey: string, bedtime: Date, totalSleepMinutes: number, awakeMinutes: number): SleepSegment[] {
+function buildSegments(nightKey: string, bedtime: Date, stages: SleepNight["stages"]): SleepSegment[] {
   const segments: SleepSegment[] = []
-  const [core1, deep1, core2, rem1, core3, deep2, rem2] = splitRounded(totalSleepMinutes, [
-    0.18, 0.14, 0.17, 0.12, 0.21, 0.08, 0.10,
-  ])
-  const [awake1, awake2, awake3] = splitRounded(Math.max(3, awakeMinutes), [0.34, 0.28, 0.38])
+  const [core1, core2, core3] = splitRounded(stages.asleepCore, [0.32, 0.30, 0.38])
+  const [deep1, deep2] = splitRounded(stages.asleepDeep, [0.64, 0.36])
+  const [rem1, rem2] = splitRounded(stages.asleepREM, [0.45, 0.55])
+  const [awake1, awake2, awake3] = splitRounded(stages.awake, [0.34, 0.28, 0.38])
 
   const blocks: Array<{ stage: SleepSegment["stage"]; minutes: number }> = [
     { stage: "asleepCore", minutes: core1 },
@@ -95,7 +95,14 @@ function buildMockDay(date: Date, offsetFromToday: number): { daily: DailyHealth
   const wake = new Date(bedtime.getTime() + totalInBedMinutes * 60 * 1000)
 
   const nightKey = dateKeyFromDate(date)
-  const segments = buildSegments(nightKey, bedtime, totalSleepMinutes, awakeMinutes)
+  const stages = {
+    inBed: totalInBedMinutes,
+    awake: awakeMinutes,
+    asleepUnspecified: 0,
+    asleepCore: coreMinutes,
+    asleepDeep: deepMinutes,
+    asleepREM: remMinutes,
+  }
 
   const night: SleepNight = {
     nightKey,
@@ -105,15 +112,8 @@ function buildMockDay(date: Date, offsetFromToday: number): { daily: DailyHealth
     totalInBedMinutes,
     awakeMinutes,
     efficiency: sleepEfficiencyRatio(totalSleepMinutes, totalInBedMinutes),
-    stages: {
-      inBed: totalInBedMinutes,
-      awake: awakeMinutes,
-      asleepUnspecified: 0,
-      asleepCore: coreMinutes,
-      asleepDeep: deepMinutes,
-      asleepREM: remMinutes,
-    },
-    segments,
+    stages,
+    segments: buildSegments(nightKey, bedtime, stages),
   }
 
   const daily: DailyHealthMetrics = {

@@ -1,5 +1,3 @@
-export type RangeValue = number
-
 export type SleepStageKey =
   | "inBed"
   | "awake"
@@ -68,7 +66,7 @@ export type SleepTrackerSnapshot = {
   daily: DailyHealthMetrics[]
 }
 
-export type WidgetStyle = "score" | "duration" | "stages" | "schedule" | "efficiency" | "overview" | "regularity" | "bedtime"
+export type WidgetStyle = "score" | "duration" | "stages" | "schedule" | "regularity" | "bedtime" | "goal"
 
 export type SleepTrackerSettings = {
   sleepGoalMinutes: number

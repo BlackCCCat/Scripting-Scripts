@@ -12,7 +12,6 @@ export default function Preview() {
       settings={settings}
       loading={false}
       error={null}
-      onRefresh={() => {}}
     />
   )
 }

@@ -1,17 +1,20 @@
+import type { Color, DynamicShapeStyle } from "scripting"
 import type { SleepStageKey } from "./types"
 
 export const palette = {
   accent: "#33C7B2",
-  accentSoft: "rgba(51, 199, 178, 0.18)",
+  link: { light: "#235EE6", dark: "#82B5FF" },
+  positive: { light: "#01796F", dark: "#64E6CB" },
   accentDeep: "#1D9F8D",
   ink: "label",
   mutedInk: "secondaryLabel",
-  page: "systemGroupedBackground",
-  card: "secondarySystemGroupedBackground",
-  cardSoft: "tertiarySystemGroupedBackground",
+  page: {
+    light: { colors: ["#E0F0FF", "#F3F7FC", "#EFF3FA"], startPoint: "top", endPoint: "bottom" },
+    dark: { colors: ["#142C49", "#0A1526", "#091324"], startPoint: "top", endPoint: "bottom" },
+  } as DynamicShapeStyle,
+  card: { light: "#FFFFFF", dark: "#152438" },
+  cardSoft: { light: "#EDF3FA", dark: "#22344B" },
   line: "separator",
-  warm: "rgba(255, 145, 92, 0.16)",
-  good: "#31B56A",
   okay: "#F3B548",
   poor: "#FF7B7B",
   sleepCore: "#4D7BF3",
@@ -22,24 +25,7 @@ export const palette = {
   unspecified: "#9F79FF",
 } as const
 
-export function stageLabel(stage: SleepStageKey): string {
-  switch (stage) {
-    case "inBed":
-      return "卧床"
-    case "awake":
-      return "清醒"
-    case "asleepCore":
-      return "核心"
-    case "asleepDeep":
-      return "深睡"
-    case "asleepREM":
-      return "REM"
-    case "asleepUnspecified":
-      return "未分期"
-  }
-}
-
-export function stageColor(stage: SleepStageKey): string {
+export function stageColor(stage: SleepStageKey): Color {
   switch (stage) {
     case "asleepDeep":
       return palette.sleepDeep
@@ -56,39 +42,17 @@ export function stageColor(stage: SleepStageKey): string {
   }
 }
 
-export function scoreEmoji(score: number | null): string {
-  if (score == null) return "😴"
-  if (score >= 90) return "😄"
-  if (score >= 80) return "🙂"
-  if (score >= 70) return "😐"
-  if (score >= 60) return "😕"
-  return "😣"
+export function bedtimeIcon(minutes: number | null) {
+  if (minutes == null || !Number.isFinite(minutes)) return 5
+  const time = Math.round(minutes)
+  return [1410, 1470, 1530, 1590].filter((end) => time > end).length
 }
 
-export function bedtimeEmoji(minutes: number | null): string {
-  if (minutes == null || !Number.isFinite(minutes)) return "😴"
-  if (minutes <= 23 * 60 + 30) return "😄"
-  if (minutes <= 24 * 60 + 30) return "🙂"
-  if (minutes <= 25 * 60 + 30) return "😐"
-  if (minutes <= 26 * 60 + 30) return "😕"
-  return "😣"
-}
-
-export function bedtimeTone(minutes: number | null): string {
-  if (minutes == null || !Number.isFinite(minutes)) return "#D9DCE8"
-  if (minutes <= 23 * 60 + 30) return "#80D9B8"
-  if (minutes <= 24 * 60 + 30) return "#A9C7FF"
-  if (minutes <= 25 * 60 + 30) return "#FDB44E"
-  if (minutes <= 26 * 60 + 30) return "#FF9C7B"
-  return "#FF7B7B"
-}
-
-export function scoreTone(score: number | null): string {
-  if (score == null) return "secondaryLabel"
-  if (score >= 85) return palette.accentDeep
-  if (score >= 70) return palette.sleepCore
-  if (score >= 60) return palette.okay
-  return palette.poor
+export function chargeColor(score: number | null) {
+  if (score == null) return "white"
+  if (score >= 85) return "#78F0D6"
+  if (score >= 70) return "#A7CCFF"
+  return score >= 60 ? "#FFD57D" : "#FF9A99"
 }
 
 export function scoreLabel(score: number | null): string {
