@@ -1,19 +1,31 @@
 import {
   Button, CaptureVideoPreviewView, GeometryReader, HStack, Image, MagnifyGesture, Menu,
-  Navigation, NavigationStack, ProgressView, Rectangle, Script, Spacer, Text, VStack, ZStack,
+  Navigation, NavigationStack, ProgressView, Rectangle, Script, Spacer, Text, VStack, ZStack, modifiers,
   useColorScheme, useEffect, useEffectEvent, useRef, useState,
 } from "scripting"
 import type { CameraControlParameter } from "scripting"
 import { AUTO_LANGUAGE, LANGUAGE_OPTIONS } from "../constants"
 import type { TranslatorEngineEntry } from "../types"
 import { isLiveEngineAvailable } from "../utils/live_translation"
-import { preparePhotoImage, recognizePhotoText } from "../utils/photo_orientation"
+import {
+  orientAlbumText, photoDisplayAspect, prepareAlbumPhoto, preparePhotoImage, recognizePhotoText,
+  uprightTextBox, type TextTurn,
+} from "../utils/photo_orientation"
 import { translatePhoto, type PhotoTextBlock, type PhotoTranslation } from "../utils/photo_translation"
 import { getExecutableEngines, loadTranslatorSettings } from "../utils/translator_settings"
 import { EngineIcon } from "./EngineIcon"
 
 type Camera = { session: AVCaptureSession; device: AVCaptureDevice; photo: AVCapturePhotoOutput }
+type PageOrientation = Device.CurrentInterfaceOrientation | "landscape"
+type Photo = { image: UIImage; aspect: number; textTurn?: TextTurn }
 const SELECT_TEXT_MESSAGE = "点击文字区域选择内容，确认后翻译。"
+
+function heldInterfaceOrientation(orientation: Device.Orientation): Device.CurrentInterfaceOrientation | null {
+  // UIKit uses opposite landscape names for physical and interface orientation.
+  if (orientation === "landscapeLeft") return "landscapeRight"
+  if (orientation === "landscapeRight") return "landscapeLeft"
+  return orientation === "portrait" || orientation === "portraitUpsideDown" ? orientation : null
+}
 
 function CameraOpeningCurtain({ dark, revealing }: { dark: boolean; revealing: boolean }) {
   const color = dark ? "black" : "white"
@@ -42,72 +54,61 @@ function CameraOpeningCurtain({ dark, revealing }: { dark: boolean; revealing: b
   </GeometryReader>
 }
 
-function PhotoOverlay({ image, blocks, selecting, selected, onSelect, onTap }: {
+function PhotoOverlay({ image, blocks, selecting, selected, onSelect, onTap, size, aspect, offset }: {
   image: UIImage
   blocks: PhotoTextBlock[]
   selecting: boolean
   selected: number[]
   onSelect: (index: number) => void
   onTap?: () => void
+  size: { width: number; height: number }
+  aspect: number
+  offset?: { x: number; y: number }
 }) {
+  const width = Math.min(size.width, size.height * aspect)
+  const height = width / aspect
   return (
-    <GeometryReader frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
-      ignoresSafeArea={{ regions: "container", edges: "all" }}>
-      {(proxy) => {
-        const scale = Math.min(proxy.size.width / image.width, proxy.size.height / image.height)
-        const width = image.width * scale
-        const displayHeight = image.height * scale
-        const left = (proxy.size.width - width) / 2
-        const top = (proxy.size.height - displayHeight) / 2
-        return (
-          <ZStack frame={{ width: proxy.size.width, height: proxy.size.height }}
-            contentShape={onTap ? "rect" : undefined} clipped onTapGesture={onTap}>
-            <Image image={image} resizable
-              frame={{ width, height: displayHeight }} />
-            {selecting ? blocks.map((block, index) => {
-              const box = block.box
-              const centerX = left + (box.x + box.width / 2) * width
-              const centerY = top + (1 - box.y - box.height / 2) * displayHeight
-              const isSelected = selected.includes(index)
-              return <Button key={index} buttonStyle="plain"
-                position={{ x: centerX, y: centerY }}
-                accessibilityLabel={`${isSelected ? "已选中" : "选择"}：${block.text}`}
-                action={() => onSelect(index)}>
-                <Rectangle
-                  fill={isSelected ? "rgba(0,122,255,0.24)" : "rgba(0,122,255,0.08)"}
-                  stroke={isSelected ? "accentColor" : "white"}
-                  frame={{ width: box.width * width, height: box.height * displayHeight }}
-                  contentShape="rect" />
-              </Button>
-            }) : null}
+    <ZStack frame={size} offset={offset}
+      contentShape={onTap ? "rect" : undefined} clipped onTapGesture={onTap}>
+      <Image image={image} resizable
+        frame={{ width, height }}
+        overlay={
+          <ZStack frame={{ width, height }}>
             {blocks.map((block, index) => {
+              const { x, y, width: w, height: h } = block.box
+              const center = { x: (x + w / 2) * width, y: (1 - y - h / 2) * height }
+              if (selecting) {
+                const isSelected = selected.includes(index)
+                return <Button key={index} buttonStyle="plain"
+                  position={center}
+                  accessibilityLabel={`${isSelected ? "已选中" : "选择"}：${block.text}`}
+                  action={() => onSelect(index)}>
+                  <Rectangle
+                    fill={isSelected ? "rgba(0,122,255,0.24)" : "rgba(0,122,255,0.08)"}
+                    stroke={isSelected ? "accentColor" : "white"}
+                    frame={{ width: w * width, height: h * height }}
+                    contentShape="rect" />
+                </Button>
+              }
               if (!block.translatedText.trim()) return null
-              const box = block.box
-              const boxWidth = Math.min(width, Math.max(48, box.width * width))
-              const boxHeight = Math.max(22, box.height * displayHeight)
+              const boxWidth = Math.min(width, Math.max(48, w * width))
+              const boxHeight = Math.min(height, Math.max(22, h * height))
               const fontSize = Math.max(7, Math.min(16, Math.sqrt(boxWidth * boxHeight / Math.max(1, block.translatedText.length) / 1.2)))
-              const centerX = Math.max(left + boxWidth / 2, Math.min(left + width - boxWidth / 2, left + (box.x + box.width / 2) * width))
-              const centerY = top + (1 - box.y - box.height / 2) * displayHeight
-              return (
-                <Text
-                  key={index}
-                  font={fontSize}
-                  foregroundStyle="label"
-                  background="systemBackground"
-                  padding={2}
-                  lineLimit={Math.max(1, Math.floor(boxHeight / (fontSize * 1.2)))}
-                  multilineTextAlignment="center"
-                  frame={{ width: boxWidth, height: boxHeight, alignment: "center" }}
-                  position={{ x: centerX, y: centerY }}
-                >
-                  {block.translatedText}
-                </Text>
-              )
+              return <Text key={index} font={fontSize}
+                foregroundStyle="label" background="systemBackground" padding={2}
+                lineLimit={Math.max(1, Math.floor(boxHeight / (fontSize * 1.2)))}
+                multilineTextAlignment="center"
+                frame={{ width: boxWidth, height: boxHeight, alignment: "center" }}
+                position={{
+                  x: Math.max(boxWidth / 2, Math.min(width - boxWidth / 2, center.x)),
+                  y: Math.max(boxHeight / 2, Math.min(height - boxHeight / 2, center.y)),
+                }}>
+                {block.translatedText}
+              </Text>
             })}
           </ZStack>
-        )
-      }}
-    </GeometryReader>
+        } />
+    </ZStack>
   )
 }
 
@@ -128,7 +129,11 @@ export function PhotoTranslationView({ initialBatch = null, startInCamera = fals
     settings.defaultTargetLanguageCode === "zh-Hans" ? "auto" : settings.defaultTargetLanguageCode
   )
   const [camera, setCamera] = useState<Camera | null>(null)
-  const [image, setImage] = useState<UIImage | null>(null)
+  const [photo, setPhoto] = useState<Photo | null>(null)
+  const image = photo?.image ?? null
+  const textLandscapeSide = photo?.textTurn === 90 ? "landscapeRight"
+    : photo?.textTurn === -90 ? "landscapeLeft" : null
+  const [photoLayoutOverride, setPhotoLayoutOverride] = useState<"portrait" | "landscape" | null>(null)
   const [result, setResult] = useState<PhotoTranslation | null>(null)
   const [recognizedBlocks, setRecognizedBlocks] = useState<PhotoTextBlock[]>([])
   const [selectedIds, setSelectedIds] = useState<number[]>([])
@@ -150,42 +155,62 @@ export function PhotoTranslationView({ initialBatch = null, startInCamera = fals
   const seenCaptureIds = useRef(new Set<string>())
   const aliveRef = useRef(true)
   const activeRef = useRef(active)
-  const forcedOrientationRef = useRef<"portrait" | "landscape" | null>(null)
+  const forcedOrientationRef = useRef<{
+    target: PageOrientation
+    held: Device.CurrentInterfaceOrientation | null
+  } | null>(null)
   const previewAspectRef = useRef(Device.screen.width / Device.screen.height)
   activeRef.current = active
   const useGlass = Number.parseInt(Device.systemVersion, 10) >= 26
-  const languageWidth = Math.max(110, Math.floor((Device.screen.width - 84) / 2))
   const compactControls = Math.min(Device.screen.width, Device.screen.height) < 360
   const sideWidth = compactControls ? 96 : 116
   const sideButtonSize = compactControls ? 44 : 56
 
-  function setPageOrientation(target: "portrait" | "landscape") {
-    if (!Device.isiPhone) return
+  function currentPageOrientation(): PageOrientation {
+    return Device.interfaceOrientation ?? (previewAspectRef.current > 1 ? "landscape" : "portrait")
+  }
+
+  function setPageOrientation(target: PageOrientation) {
+    forcedOrientationRef.current = { target, held: heldInterfaceOrientation(Device.orientation) }
     Device.supportedInterfaceOrientations = [target]
-    forcedOrientationRef.current = target
   }
 
   useEffect(() => {
-    if (!active || !Device.isiPhone) return
+    if (!active || (!Device.isiPhone && !Device.isiPad)) return
     const previous = Device.supportedInterfaceOrientations
     Device.supportedInterfaceOrientations = ["all"]
     const onOrientation = (orientation: Device.Orientation) => {
-      const target = forcedOrientationRef.current
-      const matches = target === "landscape"
-        ? orientation === "landscapeLeft" || orientation === "landscapeRight"
-        : orientation === "portrait"
-      if (!target || !matches) return
+      const forced = forcedOrientationRef.current
+      const held = heldInterfaceOrientation(orientation)
+      if (!forced || !held || held === forced.held) return
       forcedOrientationRef.current = null
       Device.supportedInterfaceOrientations = ["all"]
     }
     Device.addOrientationListener(onOrientation)
-    if (Device.isLandscape) setPageOrientation("landscape")
+    const held = heldInterfaceOrientation(Device.orientation)
+    if (held?.startsWith("landscape") && currentPageOrientation() !== held) setPageOrientation(held)
     return () => {
       Device.removeOrientationListener(onOrientation)
       forcedOrientationRef.current = null
-      if (!onClose) Device.supportedInterfaceOrientations = previous
+      if (!onClose || Device.isiPad) Device.supportedInterfaceOrientations = previous
     }
   }, [active])
+
+  useEffect(() => {
+    if (!activeRef.current || (!Device.isiPhone && !Device.isiPad) || !photo || photo.aspect === 1) return
+    const landscape = photo.aspect > 1
+    const current = currentPageOrientation()
+    const held = heldInterfaceOrientation(Device.orientation)
+    const target = held && held.startsWith("landscape") === landscape &&
+      (held !== "portraitUpsideDown" || Device.isiPad)
+      ? held
+      : current.startsWith("landscape") === landscape ? current
+        : landscape ? textLandscapeSide ?? "landscape" : "portrait"
+    const pending = forcedOrientationRef.current?.target
+    if (current !== target || (pending != null && pending !== target)) {
+      setPageOrientation(target)
+    }
+  }, [photo])
 
   async function stopCamera() {
     const current = cameraRef.current
@@ -228,7 +253,7 @@ export function PhotoTranslationView({ initialBatch = null, startInCamera = fals
         return
       }
       cameraOpenedOnceRef.current = true
-      setImage(null)
+      setPhoto(null)
       setResult(null)
       setRecognizedBlocks([])
       setSelectedIds([])
@@ -247,15 +272,14 @@ export function PhotoTranslationView({ initialBatch = null, startInCamera = fals
     }
   }
 
-  async function recognizeImage(
-    nextImage: UIImage,
-    captureOrientation?: Device.Orientation,
-    previewAspect?: number,
-    fromCamera = false,
-    outputRotation?: number
-  ) {
+  async function recognizeImage(nextImage: UIImage, options?: { previewAspect?: number; album?: true; fileAspect?: number }) {
+    const { previewAspect, album, fileAspect } = options ?? {}
+    const fromCamera = previewAspect != null
     const revision = ++revisionRef.current
-    if (!fromCamera) setImage(nextImage)
+    const initialPhoto = fromCamera ? null
+      : { image: nextImage, aspect: fileAspect ?? photoDisplayAspect(nextImage) }
+    if (initialPhoto) setPhoto(initialPhoto)
+    setPhotoLayoutOverride(null)
     setResult(null)
     setRecognizedBlocks([])
     setSelectedIds([])
@@ -266,18 +290,20 @@ export function PhotoTranslationView({ initialBatch = null, startInCamera = fals
     try {
       if (!fromCamera) await stopCamera()
       if (!aliveRef.current || revision !== revisionRef.current) return
-      const recognition = await recognizePhotoText(nextImage, {
-        orientation: captureOrientation,
-        previewAspect,
-        outputRotation,
-        isCurrent: () => aliveRef.current && revision === revisionRef.current,
-      })
+      const recognition = await recognizePhotoText(nextImage, sourceCode, previewAspect)
       if (!aliveRef.current || revision !== revisionRef.current) return
+      const oriented = album && initialPhoto
+        ? orientAlbumText(recognition.image, initialPhoto.aspect, recognition.result.candidates)
+        : null
       const blocks = recognition.result.candidates
         .filter((item) => item.content.trim() && item.boundingBox.width > 0 && item.boundingBox.height > 0)
-        .map((item) => ({ text: item.content.trim(), translatedText: "", box: item.boundingBox }))
+        .map((item) => ({ text: item.content.trim(), translatedText: "", box: uprightTextBox(item.boundingBox, oriented?.textTurn) }))
       if (!blocks.length) throw new Error("没有识别到可选择的文字，请重新拍照或导入图片。")
-      setImage(recognition.image)
+      if (oriented) {
+        setPhoto(oriented)
+      } else if (fromCamera) {
+        setPhoto({ image: recognition.image, aspect: photoDisplayAspect(recognition.image) })
+      }
       setRecognizedBlocks(blocks)
       setMessage(SELECT_TEXT_MESSAGE)
       if (fromCamera) await stopCamera()
@@ -289,7 +315,7 @@ export function PhotoTranslationView({ initialBatch = null, startInCamera = fals
     }
   }
 
-  async function processImage(nextImage: UIImage, options: {
+  async function processImage(options: {
     engine?: TranslatorEngineEntry
     sourceCode?: string
     targetCode?: string
@@ -300,7 +326,6 @@ export function PhotoTranslationView({ initialBatch = null, startInCamera = fals
     setControlsVisible(true)
     setResult(null)
     setPreviewBlocks(options.recognized.blocks.map((block) => ({ ...block, translatedText: "" })))
-    setImage(nextImage)
     try {
       await stopCamera()
       const selectedEngine = options.engine ?? engine
@@ -337,7 +362,7 @@ export function PhotoTranslationView({ initialBatch = null, startInCamera = fals
   function confirmSelection() {
     if (!image || !selectedIds.length || busy) return
     const blocks = recognizedBlocks.filter((_, index) => selectedIds.includes(index))
-    void processImage(image, { recognized: { blocks } })
+    void processImage({ recognized: { blocks } })
   }
 
   function resetSelection() {
@@ -357,13 +382,12 @@ export function PhotoTranslationView({ initialBatch = null, startInCamera = fals
     setBusy(true)
     let started = false
     try {
-      const captureOrientation = Device.orientation
+      const previewAspect = previewAspectRef.current
       const photo = await current.photo.capturePhoto({ codec: "jpeg" })
       if (aliveRef.current) {
         const prepared = preparePhotoImage(photo.image)
         started = true
-        void recognizeImage(prepared, captureOrientation, previewAspectRef.current, true,
-          current.photo.connections[0]?.videoRotationAngle)
+        void recognizeImage(prepared, { previewAspect })
       }
     } catch (error) {
       if (aliveRef.current) setMessage(error instanceof Error ? error.message : String(error))
@@ -380,11 +404,11 @@ export function PhotoTranslationView({ initialBatch = null, startInCamera = fals
     try {
       const picked = await Photos.pick({ filter: PHPickerFilter.images(), limit: 1 })
       if (!picked.length) return
-      const selected = await picked[0].uiImage()
+      const selected = await prepareAlbumPhoto(picked[0])
+      if (!aliveRef.current || !activeRef.current) return
       if (!selected) throw new Error("无法读取所选图片。")
-      const prepared = preparePhotoImage(selected)
       started = true
-      void recognizeImage(prepared)
+      void recognizeImage(selected.image, { album: true, fileAspect: selected.fileAspect })
     } catch (error) {
       if (aliveRef.current) setMessage(error instanceof Error ? error.message : String(error))
     } finally {
@@ -431,7 +455,7 @@ export function PhotoTranslationView({ initialBatch = null, startInCamera = fals
       return
     }
     if (startInCamera && !initialBatch) {
-      setImage(null)
+      setPhoto(null)
       setResult(null)
       setRecognizedBlocks([])
       setSelectedIds([])
@@ -459,7 +483,7 @@ export function PhotoTranslationView({ initialBatch = null, startInCamera = fals
     revisionRef.current += 1
     setOpeningPhase("idle")
     setBusy(true)
-    setPageOrientation("portrait")
+    if (Device.isiPhone) setPageOrientation("portrait")
     await stopCamera()
     if (onClose) onClose()
     else dismiss()
@@ -468,22 +492,32 @@ export function PhotoTranslationView({ initialBatch = null, startInCamera = fals
   function changeSource(code: string) {
     if (code === sourceCode) return
     setSourceCode(code)
-    if (image && result) void processImage(image, { sourceCode: code, recognized: result })
+    if (image && result) void processImage({ sourceCode: code, recognized: result })
   }
 
   function changeTarget(code: string) {
     if (code === targetCode) return
     setTargetCode(code)
-    if (image && result) void processImage(image, { targetCode: code, recognized: result })
+    if (image && result) void processImage({ targetCode: code, recognized: result })
   }
 
   function changeEngine(nextEngine: TranslatorEngineEntry) {
     if (nextEngine.id === engine?.id) return
     setEngineId(nextEngine.id)
-    if (image && result) void processImage(image, { engine: nextEngine, recognized: result })
+    if (image && result) void processImage({ engine: nextEngine, recognized: result })
   }
 
   const viewingCamera = !!camera && !image
+  const photoLandscape = photo && (Device.isiPhone || Device.isiPad)
+    ? (photoLayoutOverride != null ? photoLayoutOverride === "landscape"
+      : photo.aspect !== 1 ? photo.aspect > 1 : undefined)
+    : undefined
+  const landscapeSide = photoLandscape
+    ? (photoLayoutOverride == null ? textLandscapeSide : null) ??
+      forcedOrientationRef.current?.target ?? heldInterfaceOrientation(Device.orientation)
+    : currentPageOrientation()
+  const landscapeTurn = landscapeSide === "landscapeLeft" ? -90 : 90
+  const photoTurn = photoLandscape ? landscapeTurn : -landscapeTurn
   const showingCaptureSurface = !image && (viewingCamera || (active && startInCamera))
   const pageBackground = showingCaptureSurface ? "black" : image ? "systemBackground" : "systemGroupedBackground"
   const showOpeningCurtain = openingPhase !== "idle" ||
@@ -570,8 +604,10 @@ export function PhotoTranslationView({ initialBatch = null, startInCamera = fals
     disabled={busy}
     accessibilityLabel="切换横竖屏"
     action={() => {
-      const current = forcedOrientationRef.current ?? (Device.isLandscape ? "landscape" : "portrait")
-      setPageOrientation(current === "landscape" ? "portrait" : "landscape")
+      const current = forcedOrientationRef.current?.target ?? currentPageOrientation()
+      const target = (photoLandscape ?? current.startsWith("landscape")) ? "portrait" : "landscape"
+      if (image) setPhotoLayoutOverride(target)
+      setPageOrientation(target)
     }}
   ><Image systemName="rotate.right" font="title2" /></Button> : null
   const closeButton = <Button
@@ -627,91 +663,117 @@ export function PhotoTranslationView({ initialBatch = null, startInCamera = fals
           accessibilityLabel="相机取景"
         />
       ) : null}
-      {image ? <PhotoOverlay image={image} blocks={result?.blocks ?? (recognizedBlocks.length && !busy ? recognizedBlocks : previewBlocks)}
-        selecting={!result && !busy && recognizedBlocks.length > 0}
-        selected={selectedIds}
-        onSelect={(index) => {
-          setSelectedIds((current) => current.includes(index)
-            ? current.filter((id) => id !== index) : [...current, index])
-          setMessage(SELECT_TEXT_MESSAGE)
-        }}
-        onTap={result && !busy ? () => setControlsVisible(!controlsVisible) : undefined}
-      /> : null}
-      {image && busy ? (
-        <VStack spacing={10} padding={16}
-          glassEffect={useGlass ? { type: "rect", cornerRadius: 16 } : undefined}
-          background={useGlass ? undefined : "regularMaterial"}
-          clipShape={{ type: "rect", cornerRadius: 16 }}>
-          <ProgressView progressViewStyle="circular" controlSize="large" />
-          <Text font="subheadline">{message || "翻译中…"}</Text>
-        </VStack>
-      ) : null}
-      {busy && !image && !showOpeningCurtain
-        ? <ProgressView progressViewStyle="circular" controlSize="large" tint="white" /> : null}
-      {controlsVisible ? <GeometryReader frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
-        {(proxy) => {
-          const insets = proxy.safeAreaInsets
-          previewAspectRef.current =
-            (proxy.size.width + insets.leading + insets.trailing) /
-            (proxy.size.height + insets.top + insets.bottom)
-          const landscape = proxy.size.width > proxy.size.height
-          const landscapePickerWidth = Math.max(90,
-            Math.floor((proxy.size.width - sideWidth - 80) / 3))
-          return landscape ? (
-            <HStack frame={{ maxWidth: "infinity", maxHeight: "infinity" }} padding={{ horizontal: 16, vertical: 12 }}>
-              <VStack frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
-                <HStack spacing={8} frame={{ maxWidth: "infinity" }}>
-                  {sourcePicker(landscapePickerWidth)}
-                  <Image systemName="arrow.right" frame={{ width: 16 }}
-                    foregroundStyle={showingCaptureSurface ? "white" : "label"} />
-                  {targetPicker(landscapePickerWidth)}
-                  {enginePicker(landscapePickerWidth)}
+      <GeometryReader frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
+        {({ size, safeAreaInsets: insets }) => {
+          const sceneLandscape = size.width > size.height
+          // Resolve the layout once; all controls and overlays share this viewport.
+          const landscape = photoLandscape ?? sceneLandscape
+          const rotated = landscape !== sceneLandscape
+          const canvas = rotated ? { width: size.height, height: size.width } : size
+          const fullSize = {
+            width: size.width + insets.leading + insets.trailing,
+            height: size.height + insets.top + insets.bottom,
+          }
+          if (!photo) previewAspectRef.current = fullSize.width / fullSize.height
+          const photoSize = rotated ? canvas : fullSize
+          const languageWidth = Math.max(0, Math.floor((canvas.width - 84) / 2))
+          const landscapeColumnWidth = Math.max(0, canvas.width - sideWidth - 44)
+          const landscapeHeight = Math.max(0, canvas.height - 24)
+          const landscapePickerWidth = Math.max(0, Math.floor((landscapeColumnWidth - 40) / 3))
+          const footerPadding = Math.min(24, Math.max(0, (canvas.width - 2 * sideWidth - 76) / 2))
+          const layout = modifiers().frame(canvas)
+          if (rotated) {
+            layout.clipped(true)
+              .rotationEffect({ degrees: photoTurn, anchor: "center" })
+              .frame({ width: size.width, height: size.height })
+              .clipped(true)
+          }
+          return (
+            <ZStack modifiers={layout}>
+              {photo ? <PhotoOverlay image={photo.image} aspect={photo.aspect} size={photoSize}
+                offset={rotated ? undefined : {
+                  x: (insets.trailing - insets.leading) / 2,
+                  y: (insets.bottom - insets.top) / 2,
+                }}
+                blocks={result?.blocks ?? (recognizedBlocks.length && !busy ? recognizedBlocks : previewBlocks)}
+                selecting={!result && !busy && recognizedBlocks.length > 0}
+                selected={selectedIds}
+                onSelect={(index) => {
+                  setSelectedIds((current) => current.includes(index)
+                    ? current.filter((id) => id !== index) : [...current, index])
+                  setMessage(SELECT_TEXT_MESSAGE)
+                }}
+                onTap={result && !busy ? () => setControlsVisible(!controlsVisible) : undefined}
+              /> : null}
+              {image && busy ? (
+                <VStack spacing={10} padding={16}
+                  glassEffect={useGlass ? { type: "rect", cornerRadius: 16 } : undefined}
+                  background={useGlass ? undefined : "regularMaterial"}
+                  clipShape={{ type: "rect", cornerRadius: 16 }}>
+                  <ProgressView progressViewStyle="circular" controlSize="large" />
+                  <Text font="subheadline">{message || "翻译中…"}</Text>
+                </VStack>
+              ) : null}
+              {busy && !image && !showOpeningCurtain
+                ? <ProgressView progressViewStyle="circular" controlSize="large" tint="white" /> : null}
+              {controlsVisible ? (landscape ? (
+                <HStack spacing={12}
+                  modifiers={modifiers().padding({ horizontal: 16, vertical: 12 }).frame(canvas).clipped(true)}>
+                  <VStack frame={{ width: landscapeColumnWidth, height: landscapeHeight }}>
+                    <HStack spacing={8} frame={{ maxWidth: "infinity" }}>
+                      {sourcePicker(landscapePickerWidth)}
+                      <Image systemName="arrow.right" frame={{ width: 16 }}
+                        foregroundStyle={showingCaptureSurface ? "white" : "label"} />
+                      {targetPicker(landscapePickerWidth)}
+                      {enginePicker(landscapePickerWidth)}
+                    </HStack>
+                    <Spacer />
+                    {statusText}
+                    <Spacer />
+                  </VStack>
+                  <VStack spacing={8} frame={{ width: sideWidth, height: landscapeHeight }}>
+                    {closeButton}
+                    {rotateButton}
+                    <Spacer minLength={0} />
+                    {captureButton}
+                    <Spacer minLength={0} />
+                    {selectionButton ? <HStack spacing={8} frame={{ width: sideWidth }}>
+                      {albumButton}
+                      {selectionButton}
+                    </HStack> : albumButton}
+                  </VStack>
                 </HStack>
-                <Spacer />
-                {statusText}
-                <Spacer />
-              </VStack>
-              <VStack spacing={8} frame={{ width: sideWidth, maxHeight: "infinity" }}>
-                {closeButton}
-                {rotateButton}
-                <Spacer />
-                {captureButton}
-                <Spacer />
-                {selectionButton ? <HStack spacing={8} frame={{ width: sideWidth }}>
-                  {albumButton}
-                  {selectionButton}
-                </HStack> : albumButton}
-              </VStack>
-            </HStack>
-          ) : (
-            <VStack frame={{ maxWidth: "infinity", maxHeight: "infinity" }} spacing={12}>
-              <HStack spacing={8} padding={{ horizontal: 16, top: 10 }}>
-                {sourcePicker(languageWidth)}
-                <Image systemName="arrow.right" foregroundStyle={showingCaptureSurface ? "white" : "label"} />
-                {targetPicker(languageWidth)}
-              </HStack>
-              <HStack padding={{ horizontal: 16 }} frame={{ maxWidth: "infinity" }}>
-                {enginePicker()}
-              </HStack>
-              <Spacer />
-              {statusText}
-              <HStack frame={{ maxWidth: "infinity" }} padding={{ horizontal: 24, bottom: 12 }}>
-                <HStack spacing={8} frame={{ width: sideWidth, alignment: "leading" }}>
-                  {albumButton}
-                  {selectionButton}
-                </HStack>
-                <Spacer />
-                {captureButton}
-                <Spacer />
-                <HStack spacing={8} frame={{ width: sideWidth, alignment: "trailing" }}>
-                  {rotateButton}
-                  {closeButton}
-                </HStack>
-              </HStack>
-            </VStack>
+              ) : (
+                <VStack modifiers={modifiers().frame(canvas).clipped(true)} spacing={12}>
+                  <HStack spacing={8} padding={{ horizontal: 16, top: 10 }}>
+                    {sourcePicker(languageWidth)}
+                    <Image systemName="arrow.right" foregroundStyle={showingCaptureSurface ? "white" : "label"} />
+                    {targetPicker(languageWidth)}
+                  </HStack>
+                  <HStack padding={{ horizontal: 16 }} frame={{ maxWidth: "infinity" }}>
+                    {enginePicker()}
+                  </HStack>
+                  <Spacer />
+                  {statusText}
+                  <HStack spacing={0} frame={{ maxWidth: "infinity" }} padding={{ horizontal: footerPadding, bottom: 12 }}>
+                    <HStack spacing={8} frame={{ width: sideWidth, alignment: "leading" }}>
+                      {albumButton}
+                      {selectionButton}
+                    </HStack>
+                    <Spacer minLength={0} />
+                    {captureButton}
+                    <Spacer minLength={0} />
+                    <HStack spacing={8} frame={{ width: sideWidth, alignment: "trailing" }}>
+                      {rotateButton}
+                      {closeButton}
+                    </HStack>
+                  </HStack>
+                </VStack>
+              )) : null}
+            </ZStack>
           )
         }}
-      </GeometryReader> : null}
+      </GeometryReader>
       {showOpeningCurtain
         ? <CameraOpeningCurtain dark={colorScheme === "dark"} revealing={openingPhase === "revealing"} />
         : null}

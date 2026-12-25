@@ -26,7 +26,6 @@ import {
 import { AUTO_LANGUAGE, LANGUAGE_OPTIONS } from "../constants"
 import type {
   EngineTranslationState,
-  LanguageOption,
   TranslationRequest,
   TranslatorEngineEntry,
 } from "../types"
@@ -103,14 +102,6 @@ function withHaptic(action: () => void | Promise<void>) {
   }
 }
 
-function pickerLabel(option: LanguageOption) {
-  if (option.code === AUTO_LANGUAGE.code) {
-    return "自动检测-Auto"
-  }
-
-  return `${option.label}-${option.promptName}`
-}
-
 function targetLanguageLabel(code: string) {
   const option = LANGUAGE_OPTIONS.find((item) => item.code === code) ?? LANGUAGE_OPTIONS[0]
   const promptName = option.promptName === "Simplified Chinese"
@@ -126,53 +117,6 @@ function sourceLanguageLabel(code: string) {
     return "自动检测-Auto"
   }
   return targetLanguageLabel(code)
-}
-
-function LanguageMenu(props: {
-  title: string
-  value: string
-  selectedLabel: string
-  onChanged: (value: string) => void
-  options: LanguageOption[]
-  alignment?: "leading" | "trailing"
-}) {
-  const align = props.alignment ?? "leading"
-  return (
-    <Menu
-      label={
-        <HStack spacing={4}>
-          <Text
-            font="subheadline"
-            foregroundStyle="accentColor"
-            lineLimit={1}
-            truncationMode="tail"
-            allowsTightening
-            frame={{ maxWidth: 160, alignment: align as any }}
-            multilineTextAlignment={align}
-          >
-            {props.selectedLabel}
-          </Text>
-          <Image
-            systemName="chevron.down"
-            font="caption2"
-            foregroundStyle="accentColor"
-          />
-        </HStack>
-      }
-    >
-      <Picker
-        title={props.title}
-        value={props.value}
-        onChanged={props.onChanged}
-      >
-        {props.options.map((option) => (
-          <Text key={option.code} tag={option.code}>
-            {pickerLabel(option)}
-          </Text>
-        ))}
-      </Picker>
-    </Menu>
-  )
 }
 
 function CopyableTextRow(props: {

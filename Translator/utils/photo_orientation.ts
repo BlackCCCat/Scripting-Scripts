@@ -1,132 +1,147 @@
 const MAX_IMAGE_DIMENSION = 2000
-const MAX_PIXEL_BUFFER_BYTES = 64 * 1024 * 1024
-const OCR_OPTIONS: RecognizeTextOptions = {
+const OCR_OPTIONS: Vision.TextRequestOptions = {
   recognitionLevel: "accurate",
   usesLanguageCorrection: true,
-  minimumTextHeight: 0.01,
+  minimumTextHeight: 0,
 }
 
 type Recognition = Awaited<ReturnType<typeof Vision.recognizeText>>
 
-export function preparePhotoImage(image: UIImage) {
-  const scale = Math.min(1, MAX_IMAGE_DIMENSION / Math.max(image.width, image.height))
-  const size = {
-    width: Math.max(1, Math.round(image.width * scale)),
-    height: Math.max(1, Math.round(image.height * scale)),
-  }
+export type TextTurn = 90 | -90 | 180
 
-  if (image.imageOrientation !== "up" && image.imageOrientation !== "unknown") {
-    // Bake EXIF orientation into the pixels so OCR and the displayed image agree.
-    const pixelLongSide = Math.max(image.width, image.height) * image.scale
-    if (typeof image.toPixels === "function" && typeof UIImage.fromPixels === "function") {
+export function orientAlbumText(image: UIImage, aspect: number, lines: Recognition["candidates"]) {
+  const votes = new Map<TextTurn, { count: number; weight: number }>()
+  let total = 0
+  for (const line of lines) {
+    const length = line.content.trim().length
+    if (length < 4 || !line.corners) continue
+    const { topLeft, topRight } = line.corners
+    if (!topLeft || !topRight) continue
+    const dx = (topRight.x - topLeft.x) * aspect
+    const dy = topRight.y - topLeft.y
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 0.01) continue
+    const weight = Math.min(length, 24)
+    total += weight
+    // Vision's line edge points along the text in a bottom-left coordinate space.
+    const turn = Math.abs(dy) > 2 * Math.abs(dx) ? (dy < 0 ? 90 : -90)
+      : Math.abs(dx) > 2 * Math.abs(dy) ? (dx < 0 ? 180 : 0) : null
+    if (turn == null || turn === 0) continue
+    const vote = votes.get(turn) ?? { count: 0, weight: 0 }
+    vote.count += 1
+    vote.weight += weight
+    votes.set(turn, vote)
+  }
+  const textTurn = ([90, -90, 180] as const).find((turn) => {
+    const vote = votes.get(turn)
+    return vote != null && vote.count >= 2 && vote.weight >= total * 0.8
+  })
+  if (textTurn == null) return null
+  try {
+    return { image: image.rotated(-textTurn), aspect: textTurn === 180 ? aspect : 1 / aspect, textTurn }
+  } catch {
+    return null
+  }
+}
+
+export function uprightTextBox(box: Recognition["candidates"][number]["boundingBox"], turn?: TextTurn) {
+  const { x, y, width, height } = box
+  if (turn === 90) return { x: 1 - y - height, y: x, width: height, height: width }
+  if (turn === -90) return { x: y, y: 1 - x - width, width: height, height: width }
+  if (turn === 180) return { x: 1 - x - width, y: 1 - y - height, width, height }
+  return box
+}
+
+export async function prepareAlbumPhoto(selection: PHPickerResult): Promise<{
+  image: UIImage
+  fileAspect?: number
+} | null> {
+  if (typeof ImageIO !== "undefined" && typeof ImageIO.readMetadata === "function") {
+    const path = await selection.imagePath().catch(() => null)
+    if (path) {
       try {
-        const source = pixelLongSide > MAX_IMAGE_DIMENSION
-          ? image.preparingThumbnail({ width: MAX_IMAGE_DIMENSION, height: MAX_IMAGE_DIMENSION }) ?? image
-          : image
-        if (source.width * source.height * source.scale ** 2 * 4 <= MAX_PIXEL_BUFFER_BYTES) {
-          return UIImage.fromPixels({ ...source.toPixels({ dataType: "data" }), scale: 1 })
+        const metadata = await ImageIO.readMetadata(path).catch(() => null)
+        const image = UIImage.fromFile(path)
+        if (image) {
+          const width = metadata?.pixelWidth ?? 0
+          const height = metadata?.pixelHeight ?? 0
+          const orientation = metadata?.orientation ?? 1
+          // EXIF orientations 5-8 swap the displayed axes, including mirrored photos.
+          const fileAspect = width > 0 && height > 0
+            ? (orientation >= 5 && orientation <= 8 ? height / width : width / height)
+            : undefined
+          return { image: preparePhotoImage(image), fileAspect }
         }
-      } catch {
-        // Fall back to rendering if pixel conversion fails.
+      } finally {
+        await FileManager.remove(path).catch(() => {})
       }
     }
-    const normalized = image.renderedIn(size)
-    if (!normalized) throw new Error("无法校正图片方向。")
-    return normalized
   }
-
-  return scale < 1 ? image.preparingThumbnail(size) ?? image : image
+  const image = await selection.uiImage()
+  return image ? { image: preparePhotoImage(image) } : null
 }
 
-function recognitionScore(result: Recognition) {
-  return result.candidates.reduce((score, item) => {
-    const length = item.content.trim().length
-    return score + Math.min(length, 120) * Math.max(0, Math.min(1, item.confidence))
-  }, 0)
+export function preparePhotoImage(image: UIImage) {
+  const scale = Math.min(1, MAX_IMAGE_DIMENSION / Math.max(image.width, image.height))
+  if (scale === 1) return image
+  return image.preparingThumbnail({
+    width: Math.max(1, Math.round(image.width * scale)),
+    height: Math.max(1, Math.round(image.height * scale)),
+  }) ?? image
 }
 
-function rotationAngles(orientation?: Device.Orientation) {
-  if (orientation === "portraitUpsideDown") return [180, 90, 270]
-  if (orientation === "landscapeRight") return [270, 90, 180]
-  return [90, 270, 180]
+export function photoDisplayAspect(image: UIImage) {
+  // Use the same displayed axes as Vision.
+  try {
+    const { width, height } = image.toPixels({ dataType: "data" })
+    if (width > 0 && height > 0) return width / height
+  } catch {
+    // Older runtimes or oversized images may not provide pixel data.
+  }
+  return image.width / image.height
 }
 
 function cropToPreview(image: UIImage, result: Recognition, aspect: number) {
   if (!Number.isFinite(aspect) || aspect <= 0) return { image, result }
   const { width, height } = image
+  if (Math.abs(width - height) >= 1 && (width >= height) !== (aspect >= 1)) return { image, result }
   const cropWidth = Math.min(width, height * aspect)
   const cropHeight = Math.min(height, width / aspect)
   if (Math.abs(cropWidth - width) < 1 && Math.abs(cropHeight - height) < 1) return { image, result }
   const x = (width - cropWidth) / 2
   const y = (height - cropHeight) / 2
-  const cropped = image.croppedTo({ x, y, width: cropWidth, height: cropHeight })
-  if (!cropped) return { image, result }
-  const candidates = result.candidates.flatMap((candidate) => {
+  const candidates: Recognition["candidates"] = []
+  for (const candidate of result.candidates) {
     const box = candidate.boundingBox
-    const left = Math.max(0, (box.x * width - x) / cropWidth)
-    const right = Math.min(1, ((box.x + box.width) * width - x) / cropWidth)
-    const bottom = Math.max(0, (box.y * height - y) / cropHeight)
-    const top = Math.min(1, ((box.y + box.height) * height - y) / cropHeight)
-    return right > left && top > bottom
-      ? [{ ...candidate, boundingBox: { x: left, y: bottom, width: right - left, height: top - bottom } }]
-      : []
-  })
-  return candidates.length ? { image: cropped, result: { ...result, candidates } } : { image, result }
+    const left = (box.x * width - x) / cropWidth
+    const right = ((box.x + box.width) * width - x) / cropWidth
+    const bottom = (box.y * height - y) / cropHeight
+    const top = ((box.y + box.height) * height - y) / cropHeight
+    // Match the viewfinder only when it won't cut off recognized text.
+    if (left < 0 || right > 1 || bottom < 0 || top > 1) return { image, result }
+    candidates.push({ ...candidate, boundingBox: { x: left, y: bottom, width: right - left, height: top - bottom } })
+  }
+  const cropped = candidates.length ? image.croppedTo({ x, y, width: cropWidth, height: cropHeight }) : null
+  return cropped ? { image: cropped, result: { ...result, candidates } } : { image, result }
 }
 
-export async function recognizePhotoText(
-  image: UIImage,
-  options: {
-    orientation?: Device.Orientation
-    previewAspect?: number
-    outputRotation?: number
-    isCurrent?: () => boolean
-  } = {}
-) {
-  const { orientation, previewAspect, outputRotation, isCurrent = () => true } = options
-  let bestResult = await Vision.recognizeText(image, OCR_OPTIONS)
-  // Imported photos already have a display orientation; OCR must not change it.
-  if (previewAspect == null) return { image, result: bestResult }
-
-  const matchesPreview = (candidate: UIImage) =>
-    Math.abs(candidate.width - candidate.height) < 1 ||
-    (candidate.width >= candidate.height) === (previewAspect >= 1)
-  const finish = (candidate: UIImage, result: Recognition) =>
-    matchesPreview(candidate)
-      ? cropToPreview(candidate, result, previewAspect)
-      : { image: candidate, result }
-  const connectionAngle = outputRotation == null ? null : ((outputRotation % 360) + 360) % 360
-  let bestImage = image
-  let bestScore = recognitionScore(bestResult)
-  const characterCount = bestResult.candidates.reduce((count, item) => count + item.content.trim().length, 0)
-
-  const sidewaysCapture = orientation === "landscapeLeft" || orientation === "landscapeRight" || orientation === "portraitUpsideDown"
-  if (!sidewaysCapture && characterCount >= 24 && bestScore / characterCount >= 0.75) {
-    return finish(bestImage, bestResult)
+function supportedOcrLanguage(code: string) {
+  if (code === "auto" || typeof Vision.getSupportedTextRecognitionLanguages !== "function") return undefined
+  try {
+    const languages = Vision.getSupportedTextRecognitionLanguages()
+    return languages.find((language) => language === code) ??
+      languages.find((language) => language.startsWith(`${code}-`))
+  } catch {
+    return undefined
   }
+}
 
-  // The capture angle orders retries, but the preview aspect must not reject readable text.
-  const angles = rotationAngles(orientation)
-  if (!matchesPreview(image) && connectionAngle != null) {
-    const correction = Math.abs(connectionAngle - 90) < 1 ? 270
-      : Math.abs(connectionAngle - 270) < 1 ? 90 : null
-    if (correction != null) angles.unshift(correction)
-  }
-  for (const angle of new Set(angles)) {
-    if (!isCurrent()) break
-    try {
-      const rotated = image.rotated(angle)
-      const result = await Vision.recognizeText(rotated, OCR_OPTIONS)
-      const score = recognitionScore(result)
-      if (score > bestScore * 1.15) {
-        bestImage = rotated
-        bestResult = result
-        bestScore = score
-      }
-    } catch {
-      break
-    }
-  }
-
-  return finish(bestImage, bestResult)
+export async function recognizePhotoText(image: UIImage, sourceCode: string, previewAspect?: number) {
+  const language = supportedOcrLanguage(sourceCode)
+  const orientation = image.imageOrientation
+  const result = await Vision.recognizeText(image, {
+    ...OCR_OPTIONS,
+    ...(language ? { recognitionLanguages: [language] } : { automaticallyDetectsLanguage: true }),
+    ...(orientation && orientation !== "unknown" ? { orientation } : {}),
+  })
+  return previewAspect == null ? { image, result } : cropToPreview(image, result, previewAspect)
 }

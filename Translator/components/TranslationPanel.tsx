@@ -9,7 +9,6 @@ import {
   Picker,
   ProgressView,
   Section,
-  Spacer,
   Text,
   TextField,
   VStack,
