@@ -2,6 +2,9 @@ import { Path } from "scripting"
 import { moduleFilePath, moduleNameFromContent, ensureStorage, loadModules, type ModuleInfo, getModulesDirResolved } from "./storage"
 import { loadConfig } from "./config"
 import { downloadWithProgress } from "./stream_downloader"
+import { ModuleHTMLResponseError, validateDownloadedModule } from "./module_validation"
+
+const MAX_HTML_RETRIES = 2
 
 export type DownloadModuleOptions = {
   mode?: "stream" | "direct"
@@ -62,7 +65,7 @@ async function writeFinalModule(
   targetDir: string,
   rawText: string
 ): Promise<string> {
-  if (!rawText) throw new Error(`下载内容为空: ${info.link}`)
+  validateDownloadedModule(rawText)
 
   const autoNamed = !info.name.trim()
   const name = autoNamed ? moduleNameFromContent(rawText) : info.name
@@ -99,19 +102,18 @@ async function downloadModuleStream(
   const tmpPath = Path.join(tmpDir, `${info.name}_${Date.now()}.tmp`)
 
   try {
-    await downloadWithProgress(info.link, tmpPath)
-  } catch (e: any) {
-    throw new Error(`下载失败: ${String(e?.message ?? e)}`)
-  }
+    try {
+      await downloadWithProgress(info.link, tmpPath)
+    } catch (e: any) {
+      throw new Error(`下载失败: ${String(e?.message ?? e)}`)
+    }
 
-  let text = ""
-  try {
-    text = await fm.readAsString(tmpPath)
-  } catch (e: any) {
-    throw new Error(`读取文件失败: ${String(e?.message ?? e)}`)
-  }
-
-  try {
+    let text: string
+    try {
+      text = await fm.readAsString(tmpPath)
+    } catch (e: any) {
+      throw new Error(`读取文件失败: ${String(e?.message ?? e)}`)
+    }
     return await writeFinalModule(fm, info, targetDir, text)
   } finally {
     try {
@@ -136,12 +138,20 @@ export async function downloadModule(
   }
 
   const targetDir = info.saveDir ?? (await getModulesDirResolved())
-  try {
-    const name = options.mode === "direct"
-      ? await downloadModuleDirect(fm, info, targetDir)
-      : await downloadModuleStream(fm, info, targetDir)
-    return { ok: true, name }
-  } catch (e: any) {
-    return { ok: false, message: String(e?.message ?? e) }
+  for (let retries = 0; ; retries += 1) {
+    try {
+      const name = options.mode === "direct"
+        ? await downloadModuleDirect(fm, info, targetDir)
+        : await downloadModuleStream(fm, info, targetDir)
+      return { ok: true, name }
+    } catch (error) {
+      if (!(error instanceof ModuleHTMLResponseError)) {
+        return { ok: false, message: error instanceof Error ? error.message : String(error) }
+      }
+      if (retries >= MAX_HTML_RETRIES) {
+        return { ok: false, message: `${error.message}（已重试 ${retries} 次）` }
+      }
+      await new Promise<void>(resolve => setTimeout(resolve, (retries + 1) * 500))
+    }
   }
 }
