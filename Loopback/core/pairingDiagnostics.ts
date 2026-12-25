@@ -21,6 +21,22 @@ export function logPairingFiles(cwd: string, entry: string, version: string) {
 // Keep all traceback frames, including chained exceptions, in original order.
 const marker = /^(?:stage=(?:control|hostname|socket|publish)|python=[\d.]+|cwdMatchesEntry=(?:True|False)|cwdCheckErrno=(?:\d+|None))$/
 const hostFormat = /^hostname length=\d+ dots=\d+ local=(?:True|False) valid=(?:True|False)(?: isLocalhost=(?:True|False))?$/
+const comparison = /^(?:gethostname|getfqdn) length=\d+ dots=\d+ local=(?:True|False) valid=(?:True|False) isLocalhost=(?:True|False) sameAsNS=(?:True|False|Unknown)(?: sameAsHostname=(?:True|False|Unknown))?$/
+const lookupFailure = /^(?:comparison unavailable|(?:gethostname|getfqdn) (?:timeout|error errno=(?:-?\d+|Unknown)))$/
+
+// Capability only. No discovery, registration or permission prompt.
+function bonjourCapabilities() {
+  try {
+    if (typeof Bonjour === "undefined" || !Bonjour) return "Bonjour API=unavailable"
+    const types = Bonjour.supportedServiceTypes
+    const declared = types?.some(type => type.toLowerCase().replace(/\.$/, "") === "_remotepairing-pairable-host._tcp")
+    return "Bonjour publishAPI=" + (typeof Bonjour.publish === "function") +
+      " pairingTypeDeclared=" + (declared ?? "unknown")
+  } catch {
+    return "Bonjour API=unknown"
+  }
+}
+
 const safeReasons = new Set([
   "No local Bonjour hostname", "NSProcessInfo unavailable", "Invalid DNS label",
   "No such file or directory", "Permission denied", "Operation not permitted",
@@ -36,7 +52,9 @@ export function logPairingOutput(output: string, exitCode: number | "rejected") 
     const line = raw.trim()
     if (line.startsWith("[pairdiag] ")) {
       const field = line.slice("[pairdiag] ".length)
-      if (marker.test(field) || hostFormat.test(field)) progress.push(field)
+      if (marker.test(field) || hostFormat.test(field) || comparison.test(field) || lookupFailure.test(field)) {
+        progress.push(field)
+      }
       continue
     }
     if (exitCode === 0) continue
@@ -60,6 +78,9 @@ export function logPairingOutput(output: string, exitCode: number | "rejected") 
       else if (message.endsWith("/python'")) detail += " (python/)"
       report.push(detail)
     }
+  }
+  if (exitCode !== 0 && progress.includes("stage=hostname") && !progress.includes("stage=socket")) {
+    progress.push(bonjourCapabilities())
   }
   if (exitCode !== 0 && !report.some(s => s.startsWith("  "))) {
     report.push("No Python traceback returned")

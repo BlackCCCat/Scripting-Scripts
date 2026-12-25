@@ -14,22 +14,63 @@ GROUP = "224.0.0.251"
 SERVICE = "_remotepairing-pairable-host._tcp.local"
 
 
-def checked_hostname(raw):
-    host = (raw or b"").decode().rstrip(".")
+def hostname_shape(host):
     normalized = host.lower()
     suffix = normalized.endswith(".local")
     dots = host.count(".")
-    # Only report the shape of the name. It may contain the owner's real name.
     valid = suffix and dots == 1
-    print(f"[pairdiag] hostname length={len(host)} dots={dots} local={suffix} valid={valid} "
-          f"isLocalhost={normalized == 'localhost'}")
+    return valid, (f"length={len(host)} dots={dots} local={suffix} valid={valid} "
+                   f"isLocalhost={normalized == 'localhost'}")
+
+
+def compare_hostnames(host, timeout=1.5):
+    # getfqdn can block in the system resolver. Only the caller writes logs,
+    # so a late result cannot leak into a later Python invocation.
+    import threading
+
+    results = {}
+
+    def collect():
+        previous = None
+        for source in ("gethostname", "getfqdn"):
+            try:
+                value = getattr(socket, source)().rstrip(".")
+                key = value.lower()
+                _, shape = hostname_shape(value)
+                match = key == host.lower() if key and host else "Unknown"
+                row = f"{shape} sameAsNS={match}"
+                if source == "getfqdn":
+                    same = key == previous if key and previous else "Unknown"
+                    row += f" sameAsHostname={same}"
+                previous = key
+                results[source] = row
+            except Exception as error:
+                code = getattr(error, "errno", None)
+                results[source] = f"error errno={code if isinstance(code, int) else 'Unknown'}"
+
+    worker = threading.Thread(target=collect, daemon=True)
+    worker.start()
+    worker.join(timeout)
+    for source in ("gethostname", "getfqdn"):
+        print(f"[pairdiag] {source} {results.get(source, 'timeout')}")
+
+
+def checked_hostname(raw):
+    host = (raw or b"").decode().rstrip(".")
+    valid, shape = hostname_shape(host)
+    print(f"[pairdiag] hostname {shape}")
     if not valid:
+        try:
+            compare_hostnames(host)
+        except Exception:
+            # Diagnostics must never replace the original validation error.
+            print("[pairdiag] comparison unavailable")
         raise RuntimeError("No local Bonjour hostname")
     return host
 
 
 def local_hostname():
-    # NSProcessInfo supplies the system's current name, including rename suffixes.
+    # Only the original NSProcessInfo result participates in pairing.
     objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
     pointer = ctypes.c_void_p
     for lookup in (objc.objc_getClass, objc.sel_registerName):
