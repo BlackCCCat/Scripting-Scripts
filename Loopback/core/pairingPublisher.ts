@@ -1,6 +1,7 @@
 import { createServer, type Socket } from "node:net"
 import { utf8 } from "./bytes"
 import { tx } from "./i18n"
+import { logPairingOutput } from "./pairingDiagnostics"
 import { equalBytes } from "./srp"
 import { BufferedReader, withTimeout } from "./stream"
 import { wrapSocket } from "./tcp"
@@ -75,11 +76,21 @@ export async function publishLocal(port: number, txt: Record<string, string>, ru
     const address = server.address()
     if (!address || typeof address === "string") throw new Error(ended)
     signal.throwIfAborted()
-    worker = run({control: String(address.port), token, port: String(port), txt: JSON.stringify(txt)}).then(result => {
+    const publishError = (detail: string) => new Error(tx("本机配对发布失败 · ", "Local pairing failed · ") + detail)
+    worker = (async () => {
+      let result: ShellExecutionResult
+      try {
+        result = await run({control: String(address.port), token, port: String(port), txt: JSON.stringify(txt)})
+      } catch (error) {
+        if (stopped) return
+        const detail = logPairingOutput(String(error), "rejected")
+        fail(publishError(detail || "Python.runFile"))
+        return
+      }
+      const detail = logPairingOutput(result.output, result.exitCode)
       if (stopped) return
-      const detail = result.exitCode ? result.output.trim().split("\n").pop() : ""
-      fail(new Error(detail ? tx("本机配对发布失败 · ", "Local pairing failed · ") + detail : ended))
-    }, fail)
+      fail(result.exitCode ? publishError(detail || `Python.runFile (exit ${result.exitCode})`) : new Error(ended))
+    })()
     await withTimeout(started, 30000, timeout)
     return { stop }
   } catch (error) {

@@ -1,6 +1,7 @@
 import { Script } from "scripting"
 import { tx } from "../core/i18n"
 import { createHostIdentity, createPIN, pairThisDevice } from "../core/pair_setup"
+import { logPairingFiles } from "../core/pairingDiagnostics"
 import { savePairing, type PairingRecord } from "../core/pairing"
 import { startPairingBackground } from "./pairingBackground"
 import { releaseKeepAlive } from "../utils/keepalive"
@@ -38,7 +39,9 @@ export async function pairDevice(signal: AbortSignal,
         signal,
         runLocal: queryParameters => {
           const cwd = Script.directory + "/python"
-          return Python.runFile(cwd + "/pairing_local.py", {cwd, queryParameters})
+          const entry = cwd + "/pairing_local.py"
+          logPairingFiles(cwd, entry, Script.metadata?.version ?? "?")
+          return Python.runFile(entry, {cwd, queryParameters})
         },
         onReady(expiresAt) {
           notice = showPinNotice(code, expiresAt, signal)

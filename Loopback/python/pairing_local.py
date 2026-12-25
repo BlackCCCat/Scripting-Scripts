@@ -5,12 +5,25 @@ import os
 import select
 import socket
 import struct
+import sys
 import time
 import uuid
 
 LOOPBACK = "127.0.0.1"
 GROUP = "224.0.0.251"
 SERVICE = "_remotepairing-pairable-host._tcp.local"
+
+
+def checked_hostname(raw):
+    host = (raw or b"").decode().rstrip(".")
+    suffix = host.lower().endswith(".local")
+    dots = host.count(".")
+    # Only report the shape of the name. It may contain the owner's real name.
+    valid = suffix and dots == 1
+    print(f"[pairdiag] hostname length={len(host)} dots={dots} local={suffix} valid={valid}")
+    if not valid:
+        raise RuntimeError("No local Bonjour hostname")
+    return host
 
 
 def local_hostname():
@@ -30,10 +43,7 @@ def local_hostname():
 
     info = send(objc.objc_getClass(b"NSProcessInfo"), b"processInfo")
     raw = send(send(info, b"hostName"), b"UTF8String", ctypes.c_char_p)
-    host = (raw or b"").decode().rstrip(".")
-    if not host.lower().endswith(".local") or host.count(".") != 1:
-        raise RuntimeError("No local Bonjour hostname")
-    return host
+    return checked_hostname(raw)
 
 
 def name(value):
@@ -98,11 +108,20 @@ def advertise(control, udp, host, args):
 
 
 def main(args):
+    print("[pairdiag] python=" + sys.version.split()[0])
+    try:
+        matches = os.path.samefile(os.getcwd(), os.path.dirname(os.path.abspath(__file__)))
+        print(f"[pairdiag] cwdMatchesEntry={matches}")
+    except (OSError, NameError, TypeError, ValueError) as error:
+        print(f"[pairdiag] cwdCheckErrno={getattr(error, 'errno', None)}")
+    print("[pairdiag] stage=control")
     with socket.create_connection((LOOPBACK, int(args["control"])), timeout=5) as control:
         control.sendall(args["token"].encode("ascii"))
         if control.recv(1) != b"Y":
             return
+        print("[pairdiag] stage=hostname")
         host = local_hostname()
+        print("[pairdiag] stage=socket")
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
             udp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             udp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
@@ -115,6 +134,7 @@ def main(args):
             udp.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
             udp.bind(("", 5353))
             udp.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, socket.inet_aton(GROUP) + interface)
+            print("[pairdiag] stage=publish")
             advertise(control, udp, host, args)
 
 
