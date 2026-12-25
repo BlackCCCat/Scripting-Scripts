@@ -1,3 +1,6 @@
+## v3.1.7
+- fix:scripting assistant无法选择服务商及模型
+
 ## v3.1.6
 - improve:相机准备时增加过度页面
 - improve:OCR页面UI显示问题调整

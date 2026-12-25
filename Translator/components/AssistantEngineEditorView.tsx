@@ -41,19 +41,35 @@ export function AssistantEngineEditorView(props: {
   const [providerId, setProviderId] = useState<AssistantProviderId>(
     normalizeAssistantProviderId(props.initial?.assistantProviderId)
   )
+  const [accountId, setAccountId] = useState(props.initial?.assistantProviderAccountId?.trim() ?? "")
   const [customProvider, setCustomProvider] = useState(String(props.initial?.assistantCustomProvider ?? ""))
   const [modelId, setModelId] = useState(String(props.initial?.assistantModelId ?? ""))
+  const [choosing, setChoosing] = useState(false)
 
   async function chooseProviderAndModel() {
+    if (choosing) return
+    setChoosing(true)
     try {
-      const selected = await Assistant.presentModelPicker({
-        ...(providerId === "custom"
-          ? (customProvider.trim() ? { provider: { custom: customProvider.trim() } } : {})
-          : { provider: providerId }),
-        ...(modelId.trim() ? { modelId: modelId.trim() } : {}),
-      })
+      if (typeof Assistant === "undefined" || typeof Assistant.presentModelPicker !== "function") {
+        throw new Error("当前 Scripting 不支持模型选择器。")
+      }
+
+      // Only preselect an account and model that are still configured.
+      const accounts = accountId && typeof Assistant.getProviders === "function"
+        ? await Assistant.getProviders().catch(() => [])
+        : []
+      const account = accounts.find((item) => item.providerID === accountId)
+      const currentModel = modelId.trim()
+      const selected = account
+        ? await Assistant.presentModelPicker({
+            providerID: account.providerID,
+            ...(currentModel && (currentModel === account.modelId || Object.hasOwn(account.models, currentModel))
+              ? { modelId: currentModel } : {}),
+          })
+        : await Assistant.presentModelPicker()
       if (!selected) return
 
+      setAccountId(selected.providerID ?? "")
       if (typeof selected.provider === "string") {
         setProviderId(selected.provider)
         setCustomProvider("")
@@ -67,6 +83,8 @@ export function AssistantEngineEditorView(props: {
         title: "无法选择服务商和模型",
         message: error instanceof Error ? error.message : String(error),
       })
+    } finally {
+      setChoosing(false)
     }
   }
 
@@ -81,6 +99,7 @@ export function AssistantEngineEditorView(props: {
 
     dismiss({
       assistantProviderId: providerId,
+      assistantProviderAccountId: accountId || undefined,
       assistantCustomProvider: providerId === "custom" ? customProvider.trim() : "",
       assistantModelId: modelId.trim(),
     } satisfies TranslationEngineConfig)
@@ -105,6 +124,7 @@ export function AssistantEngineEditorView(props: {
           topBarTrailing: (
             <Button
               title="保存"
+              disabled={choosing}
               fontWeight="semibold" 
               foregroundStyle="#007AFF"
               action={save}
@@ -125,6 +145,7 @@ export function AssistantEngineEditorView(props: {
           </HStack>
           <Button
             title="选择服务商和模型"
+            disabled={choosing}
             action={() => { void chooseProviderAndModel() }}
           />
         </Section>

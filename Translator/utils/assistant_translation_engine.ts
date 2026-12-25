@@ -56,6 +56,7 @@ function normalizeAssistantTranslation(content: string) {
 }
 
 export function createAssistantTranslationEngine(config?: TranslationEngineConfig) {
+  const accountId = config?.assistantProviderAccountId?.trim()
   const providerId = config?.assistantProviderId ?? "openai"
   const customProvider = String(config?.assistantCustomProvider ?? "").trim()
   const modelId = String(config?.assistantModelId ?? "").trim()
@@ -71,7 +72,7 @@ export function createAssistantTranslationEngine(config?: TranslationEngineConfi
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const stream = await Assistant.requestStreaming({
         systemPrompt: ASSISTANT_TRANSLATION_SYSTEM_PROMPT,
-        provider,
+        ...(accountId ? { providerID: accountId } : { provider }),
         modelId: modelId || undefined,
         messages: {
           role: "user",

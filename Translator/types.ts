@@ -46,6 +46,7 @@ export type TranslationEngineConfig = {
   userAgent?: string
   model?: string
   assistantProviderId?: "openai" | "gemini" | "anthropic" | "deepseek" | "openrouter" | "grok" | "custom"
+  assistantProviderAccountId?: string
   assistantCustomProvider?: string
   assistantModelId?: string
 }
