@@ -58,8 +58,11 @@ const logText = () => debugLogText({ scope: "pairing" })
 
 function usePairingLog() {
   const [, refresh] = useState(0)
-  useEffect(() => observePairingLog(() => refresh((v) => v + 1)), [])
   const [copied, setCopied] = useState(false)
+  useEffect(() => observePairingLog(() => {
+    setCopied(false)
+    refresh((v) => v + 1)
+  }), [])
 
   function copy() {
     copyWithFeedback(logText())
@@ -68,7 +71,6 @@ function usePairingLog() {
 
   function clear() {
     clearDebugLog("pairing")
-    setCopied(false)
   }
 
   return { count: debugLogCount("pairing"), copied, copy, clear }

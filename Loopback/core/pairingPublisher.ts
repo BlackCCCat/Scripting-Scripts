@@ -1,5 +1,6 @@
 import { createServer, type Socket } from "node:net"
-import { utf8 } from "./bytes"
+import { concat, utf8 } from "./bytes"
+import { resolveLocalHostname } from "./bonjourHostname"
 import { tx } from "./i18n"
 import { debugLog } from "./debug"
 import { logPairingOutput } from "./pairingDiagnostics"
@@ -16,7 +17,7 @@ export type LocalPublisher = (args: Record<string, string>) => Promise<ShellExec
 export type PairingSupport = "supported" | "unsupported" | "unknown"
 let pendingCheck: Promise<ShellExecutionResult> | undefined
 
-export async function checkLocalPairing(run: LocalPublisher): Promise<PairingSupport> {
+export async function checkLocalPairing(run: LocalPublisher, signal?: AbortSignal): Promise<PairingSupport> {
   if (!canPairLocally()) {
     debugLog("pairsetup", "Preflight: Python.runFile unavailable")
     return "unsupported"
@@ -27,9 +28,14 @@ export async function checkLocalPairing(run: LocalPublisher): Promise<PairingSup
     pendingCheck ??= run({operation: "checkHostname"}).finally(() => { pendingCheck = undefined })
     const result = await withTimeout(pendingCheck, 10000, "Preflight timeout")
     const detail = logPairingOutput(result.output, result.exitCode)
-    if (result.timedOut || result.cancelled) return "unknown"
-    // Some hosts return no stdout on success. This mode exits normally only
-    // after the same hostname validation used by the real publisher.
+    if (result.timedOut || result.cancelled || signal?.aborted) return "unknown"
+    if (result.exitCode === 0 && /^\[pairdiag\] stage=localhost\r?$/m.test(result.output)) {
+      const lookup = await resolveLocalHostname(signal ?? new AbortController().signal, "preflight")
+      if (lookup.result === "local") return "supported"
+      if (["cancelled", "timeout", "failed"].includes(lookup.result)) return "unknown"
+      return "unsupported"
+    }
+    // Some hosts return no stdout on success. The worker still checks at pairing time.
     if (result.exitCode === 0) return "supported"
     if (detail === "RuntimeError No local Bonjour hostname" || detail === "RuntimeError NSProcessInfo unavailable") {
       return "unsupported"
@@ -42,8 +48,8 @@ export async function checkLocalPairing(run: LocalPublisher): Promise<PairingSup
   return "unknown"
 }
 
-// The worker receives only the public TXT record, listener port and a one-use
-// control token. Its lifetime is bounded by this socket and its own deadline.
+// Keep the resolved hostname out of Python arguments and logs. Only the
+// authenticated worker can request it, and only before signaling readiness.
 export async function publishLocal(port: number, txt: Record<string, string>, run: LocalPublisher,
   failed: (error: Error) => void, signal: AbortSignal) {
   const token = crypto.randomUUID()
@@ -51,6 +57,7 @@ export async function publishLocal(port: number, txt: Record<string, string>, ru
   const peers = new Set<Socket>()
   let worker: Promise<void> | undefined
   let trusted: Socket | undefined
+  let lookup: AbortController | undefined
   let stopped = false
   let ready!: () => void, rejectReady!: (error: Error) => void
   const started = new Promise<void>((resolve, reject) => { ready = resolve; rejectReady = reject })
@@ -74,7 +81,22 @@ export async function publishLocal(port: number, txt: Record<string, string>, ru
       if (stopped || trusted || !equalBytes(credential, expected)) return
       trusted = socket
       await stream.write(utf8("Y"))
-      if (!equalBytes(await reader.readExact(1), utf8("R"))) throw new Error(ended)
+      let status = await reader.readExact(1)
+      if (equalBytes(status, utf8("H"))) {
+        if (stopped || signal.aborted) return
+        debugLog("pairsetup", "NSProcessInfo=localhost source=Bonjour.resolve")
+        lookup = new AbortController()
+        const {hostname} = await resolveLocalHostname(lookup.signal, "pairing")
+        if (stopped || signal.aborted) return
+        if (!hostname) {
+          fail(new Error(tx("无法解析本机 Bonjour 主机名，请查看配对日志。", "Could not resolve the Bonjour hostname. See the pairing log.")))
+          return
+        }
+        const bytes = utf8(hostname)
+        await stream.write(concat(Uint8Array.of(bytes.length), bytes))
+        status = await reader.readExact(1)
+      }
+      if (!equalBytes(status, utf8("R"))) throw new Error(ended)
       ready()
     } catch {
       // Python.runFile reports the actual startup error on an early EOF.
@@ -88,6 +110,7 @@ export async function publishLocal(port: number, txt: Record<string, string>, ru
   server.on("error", fail)
   async function stop() {
     stopped = true
+    lookup?.abort()
     for (const peer of peers) peer.destroy()
     if (server.listening) server.close()
     if (worker) await withTimeout(worker, 3000, ended).catch(() => undefined)

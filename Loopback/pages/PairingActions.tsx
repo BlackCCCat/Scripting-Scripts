@@ -26,11 +26,11 @@ type Props = { busy: boolean; connected: boolean; onSaved: () => void }
 export function PairingActions({ busy, connected, onSaved }: Props) {
   const [prompt, setPrompt] = useState<{ code: string; kept: boolean } | null>(null)
   const [support, setSupport] = useState<PairingSupport | "checking">("checking")
-  const revision = useRef(0)
+  const preflight = useRef<AbortController | null>(null)
   const controller = useRef<AbortController | null>(null)
   useEffect(
     () => () => {
-      revision.current++
+      preflight.current?.abort()
       controller.current?.abort()
     },
     [],
@@ -39,10 +39,12 @@ export function PairingActions({ busy, connected, onSaved }: Props) {
 
   function check() {
     if (connected || controller.current) return
-    const request = ++revision.current
+    preflight.current?.abort()
+    const request = new AbortController()
+    preflight.current = request
     setSupport("checking")
-    void checkPairingSupport().then((result) => {
-      if (revision.current === request) setSupport(result)
+    void checkPairingSupport(request.signal).then((result) => {
+      if (!request.signal.aborted) setSupport(result)
     })
   }
 
@@ -150,9 +152,7 @@ export function PairingActions({ busy, connected, onSaved }: Props) {
       frame={{ maxWidth: "infinity" }}
       padding={{ vertical: 8 }}
       onAppear={check}
-      onDisappear={() => {
-        revision.current++
-      }}
+      onDisappear={() => preflight.current?.abort()}
     >
       <Text font="title3" fontWeight="semibold">
         {tx("配对这台设备", "Pair This Device")}

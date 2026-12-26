@@ -55,10 +55,12 @@ def compare_hostnames(host, timeout=1.5):
         print(f"[pairdiag] {source} {results.get(source, 'timeout')}")
 
 
-def checked_hostname(raw):
+def checked_hostname(raw, on_localhost=None):
     host = (raw or b"").decode().rstrip(".")
     valid, shape = hostname_shape(host)
     print(f"[pairdiag] hostname {shape}")
+    if host.lower() == "localhost" and on_localhost is not None:
+        return on_localhost()
     if not valid:
         try:
             compare_hostnames(host)
@@ -69,8 +71,7 @@ def checked_hostname(raw):
     return host
 
 
-def local_hostname():
-    # Only the original NSProcessInfo result participates in pairing.
+def local_hostname(on_localhost=None):
     objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
     pointer = ctypes.c_void_p
     for lookup in (objc.objc_getClass, objc.sel_registerName):
@@ -86,7 +87,33 @@ def local_hostname():
 
     info = send(objc.objc_getClass(b"NSProcessInfo"), b"processInfo")
     raw = send(send(info, b"hostName"), b"UTF8String", ctypes.c_char_p)
-    return checked_hostname(raw)
+    return checked_hostname(raw, on_localhost)
+
+
+def resolved_hostname(control):
+    # Request a fresh name on the existing authenticated local control stream.
+    # The temporary Bonjour lookup has its own 15-second deadline.
+    previous = control.gettimeout()
+    control.settimeout(20)
+    try:
+        control.sendall(b"H")
+        size = control.recv(1)
+        if not size or not 7 <= size[0] <= 69:
+            raise RuntimeError("No local Bonjour hostname")
+        data = bytearray()
+        while len(data) < size[0]:
+            chunk = control.recv(size[0] - len(data))
+            if not chunk:
+                raise RuntimeError("No local Bonjour hostname")
+            data.extend(chunk)
+    finally:
+        control.settimeout(previous)
+    label, _, suffix = data.partition(b".")
+    if (suffix != b"local" or not label or label.lower() == b"localhost"
+            or label.startswith(b"-") or label.endswith(b"-") or not label.replace(b"-", b"").isalnum()):
+        raise RuntimeError("No local Bonjour hostname")
+    print("[pairdiag] stage=resolved")
+    return data.decode("ascii")
 
 
 def name(value):
@@ -163,7 +190,7 @@ def main(args):
         if control.recv(1) != b"Y":
             return
         print("[pairdiag] stage=hostname")
-        host = local_hostname()
+        host = local_hostname(lambda: resolved_hostname(control))
         print("[pairdiag] stage=socket")
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
             udp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -183,10 +210,9 @@ def main(args):
 
 def run(args):
     if args.get("operation") == "checkHostname":
-        # The pairing page only needs the existing host validation. No listener,
-        # credentials or DNS-SD announcement is involved in this check.
+        # The app performs any Bonjour lookup. No pairing listener or credentials here.
         print("[pairdiag] stage=hostname")
-        local_hostname()
+        local_hostname(lambda: print("[pairdiag] stage=localhost"))
         return
     main(args)
 

@@ -18,8 +18,8 @@ const runLocal: LocalPublisher = queryParameters => {
   return Python.runFile(entry, {cwd, queryParameters})
 }
 
-export function checkPairingSupport() {
-  return checkLocalPairing(runLocal)
+export function checkPairingSupport(signal: AbortSignal) {
+  return checkLocalPairing(runLocal, signal)
 }
 
 export async function pairDevice(signal: AbortSignal,

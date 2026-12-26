@@ -27,7 +27,7 @@ export async function startPairingBackground() {
       if (timer !== undefined) clearTimeout(timer)
       const start = Date.now()
       timer = setTimeout(() => {
-        debugLog("keepalive", "pairing 5s timer elapsed (ms)", Date.now() - start)
+        debugLog("keepalive", "pairing", "5s timer elapsed (ms)", Date.now() - start)
       }, 5000)
     }
   }

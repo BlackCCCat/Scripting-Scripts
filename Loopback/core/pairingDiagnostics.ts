@@ -19,13 +19,13 @@ export function logPairingFiles(cwd: string, entry: string, version: string) {
 
 // Never echo raw stdout, exception arguments, source lines or private paths.
 // Keep all traceback frames, including chained exceptions, in original order.
-const marker = /^(?:stage=(?:control|hostname|socket|publish)|python=[\d.]+|cwdMatchesEntry=(?:True|False)|cwdCheckErrno=(?:\d+|None))$/
+const marker = /^(?:stage=(?:control|hostname|localhost|resolved|socket|publish)|python=[\d.]+|cwdMatchesEntry=(?:True|False)|cwdCheckErrno=(?:\d+|None))$/
 const hostFormat = /^hostname length=\d+ dots=\d+ local=(?:True|False) valid=(?:True|False)(?: isLocalhost=(?:True|False))?$/
 const comparison = /^(?:gethostname|getfqdn) length=\d+ dots=\d+ local=(?:True|False) valid=(?:True|False) isLocalhost=(?:True|False) sameAsNS=(?:True|False|Unknown)(?: sameAsHostname=(?:True|False|Unknown))?$/
 const lookupFailure = /^(?:comparison unavailable|(?:gethostname|getfqdn) (?:timeout|error errno=(?:-?\d+|Unknown)))$/
 
 // Capability only. No discovery, registration or permission prompt.
-function bonjourCapabilities() {
+export function bonjourCapabilities() {
   try {
     if (typeof Bonjour === "undefined" || !Bonjour) return "Bonjour API=unavailable"
     const types = Bonjour.supportedServiceTypes

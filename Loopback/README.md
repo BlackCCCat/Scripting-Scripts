@@ -20,6 +20,8 @@ A composite XML or binary plist (up to 2 MB) for one device can update either re
 
 **Pair on This Device** is experimental. It requires Python in Scripting and uses only the standard library. Enable Developer Mode, disconnect any existing tunnel, and select Pair Device → Pair on This Device. When the six-digit PIN appears, go to Settings → Privacy & Security → Developer Mode and select Pair with Scripting Loopback. Some versions list this under Developer → Pairing. Enter your device passcode and the PIN when prompted.
 
+If the system reports `localhost`, Loopback resolves its Bonjour hostname when you open the pairing page and again when you start pairing. Allow Local Network access. A randomly named service is visible on the local network. Preflight stops it immediately after lookup. During pairing it stays registered until the handshake ends, you cancel, or the attempt times out. Only redacted results are logged. You still need to tap **Pair on This Device** and confirm in Settings.
+
 Pairing temporarily uses the selected keep-alive mode even when tunnel keep-alive is off. The default is coarse location without reading coordinates, with audio as a fallback. The PIN appears on the pairing page and Dynamic Island. If Live Activities are unavailable, Loopback tries a notification. Cancelling, leaving the page, completing the handshake or reaching the three-minute timeout stops publication and clears the PIN. The Keychain record changes only after the connection is verified. You can also import an existing record.
 
 Invocation and pairing behavior:

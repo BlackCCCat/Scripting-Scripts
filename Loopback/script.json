@@ -9,7 +9,7 @@
   "description" : "Share device services through WASM, Python CDTunnel, rsd-sdk or native RSD with a single pairing.",
   "entry" : "index.tsx",
   "color" : "rgba(10, 132, 255, 1)",
-  "version" : "2.6.8",
+  "version" : "2.6.12",
   "remoteResource" : {
     "url" : "https://github.com/BlackCCCat/Scripting-Scripts/releases/download/latest/Loopback.scripting",
     "hash" : "",
