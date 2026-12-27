@@ -4,7 +4,7 @@ import unittest
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import release
 
@@ -58,6 +58,25 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(state, {
             "A": {"tree": "", "commit": "a" * 40, "digest": "sha256:a"},
         })
+
+    def test_new_script_uses_latest_without_advancing_other_baselines(self):
+        head = "b" * 40
+        previous = {"Existing": {"commit": "a" * 40}}
+        with patch.object(release, "run", side_effect=["latest", "", ""]) as run:
+            release.release_notes(["Existing", "New"], [], previous, {}, head, "demo/repo", "now")
+        log = ("git", "log", "--reverse", "--format=%H%x00%B%x00")
+        self.assertEqual(run.call_args_list, [
+            call("git", "tag", "--merged", head, "--list", "latest"),
+            call(*log, "a" * 40 + ".." + head, "--", "Existing"),
+            call(*log, "refs/tags/latest.." + head, "--", "New"),
+        ])
+
+    def test_first_publish_does_not_replay_history(self):
+        head = "b" * 40
+        with patch.object(release, "run", return_value="") as run:
+            notes = release.release_notes(["New"], [], {}, {}, head, "demo/repo", "now")
+        run.assert_called_once_with("git", "tag", "--merged", head, "--list", "latest")
+        self.assertIn("更新脚本：New", notes)
 
     def test_archive_layout_and_reproducibility(self):
         with tempfile.TemporaryDirectory() as tmp:

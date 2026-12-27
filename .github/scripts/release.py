@@ -157,12 +157,17 @@ def select(folders, trees, previous, assets):
 
 
 def release_notes(selected, removed, previous, state, head, repo, timestamp):
-    # Each directory may have been published from a different commit.
-    baseline = run("git", "tag", "--merged", "HEAD", "--list", "v*", "--sort=-version:refname")
-    base = baseline.splitlines()[0] if baseline else ""
+    # New scripts use the previous rolling tag. Never walk the entire history
+    # when neither a per-script baseline nor a reachable release tag exists.
+    base = None
+    if any(name not in previous for name in selected):
+        if run("git", "tag", "--merged", head, "--list", TAG):
+            base = f"refs/tags/{TAG}"
     groups = defaultdict(list)
     for name in selected + removed:
-        groups[previous.get(name, {}).get("commit", base)].append(name)
+        start = previous.get(name, {}).get("commit", base)
+        if start:
+            groups[start].append(name)
 
     lines = [f"更新于 {timestamp}（北京时间） · [{head[:7]}](https://github.com/{repo}/commit/{head})", ""]
     if selected:
@@ -171,7 +176,7 @@ def release_notes(selected, removed, previous, state, head, repo, timestamp):
         lines.extend(["已下架：" + "、".join(removed), ""])
     seen = set()
     for start, names in groups.items():
-        revs = f"{start}..{head}" if start else head
+        revs = f"{start}..{head}"
         log = run("git", "log", "--reverse", "--format=%H%x00%B%x00", revs, "--", *names)
         parts = log.split("\0")
         for sha, message in zip(parts[::2], parts[1::2]):
