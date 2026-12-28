@@ -15,13 +15,11 @@ import { round } from '../shared/theme'
 export default function StatusCard({
   s,
   small,
-  setup,
   pair,
 }: {
   pair?: string
   s: State | null
   small: boolean
-  setup: boolean
 }) {
   const [high, pulse] = useState(false)
   useEffect(() => {
@@ -34,22 +32,16 @@ export default function StatusCard({
     active = s && s.mode !== 'stop',
     lid = s?.lid
   const size = small ? 66 : 94
-  const title = setup
-    ? '连接你的 Mac'
-    : !s
-      ? '等待连接'
-      : lid
-        ? '合盖运行'
-        : bright
-          ? '屏幕常亮'
-          : active
-            ? '保持唤醒'
-            : '未开启唤醒'
-  const note = setup
-    ? '通过 SSH 远程控制'
-    : !s
-      ? 'Awaiting Mac'
-      : s.timer || '普通会话已关闭'
+  const title = !s
+    ? '等待连接'
+    : lid
+      ? '合盖运行'
+      : bright
+        ? '屏幕常亮'
+        : active
+          ? '保持唤醒'
+          : '未开启唤醒'
+  const note = !s ? 'Awaiting Mac' : s.timer || '普通会话已关闭'
   return (
     <VStack
       spacing={small ? 5 : 12}
@@ -105,15 +97,13 @@ export default function StatusCard({
           />
           <Image
             systemName={
-              setup
-                ? 'antenna.radiowaves.left.and.right'
-                : lid
-                  ? 'laptopcomputer'
-                  : bright
-                    ? 'sun.max.fill'
-                    : active
-                      ? 'sunrise.fill'
-                      : 'moon.stars.fill'
+              lid
+                ? 'laptopcomputer'
+                : bright
+                  ? 'sun.max.fill'
+                  : active
+                    ? 'sunrise.fill'
+                    : 'moon.stars.fill'
             }
             font="largeTitle"
             foregroundStyle={bright ? '#FFF0A3' : active ? '#ADFFF1' : '#FFF6DF'}

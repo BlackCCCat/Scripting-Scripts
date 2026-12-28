@@ -1,3 +1,4 @@
+import { deviceBinding } from '../../services/remoteDevice'
 import {binding} from '../../services/cloud'
 import SleepSources from '../../components/SleepSources'
 import {
@@ -28,22 +29,22 @@ export default function HomeView() {
   if (settings)
     return (
       <SettingsView
-        onClose={() => (configured() || binding() ? edit(false) : dismiss())}
+        onClose={() => (configured() || binding() || deviceBinding() ? edit(false) : dismiss())}
         onSaved={saved}
       />
     )
   return (
     <NavigationStack>
       <List
-        navigationTitle={settings ? '连接 Mac' : 'Awake'}
+        navigationTitle="Awake"
         toolbar={{
           cancellationAction: <Button title="完成" action={() => dismiss()} />,
           confirmationAction: (
             <Button
               disabled={!!busy}
-              title={settings ? '返回' : '设置'}
+              title="设置"
               action={() => {
-                edit(!settings)
+                edit(true)
                 clearError()
                 ask(false)
               }}
@@ -51,10 +52,9 @@ export default function HomeView() {
           ),
         }}
       >
-        {!settings ? (
-          <Section>
+        <Section>
             <VStack spacing={0} listRowInsets={0} listRowSeparator="hidden" frame={{ maxWidth: Infinity }}>
-              <StatusCard small s={s} setup={false} />
+              <StatusCard small s={s} />
             <HStack
               padding={{horizontal: 18, top: 20, bottom: 12}}
               background={{
@@ -78,9 +78,8 @@ export default function HomeView() {
               </Button>
             </HStack>
             </VStack>
-          </Section>
-        ) : null}
-        {!settings && s ? (
+        </Section>
+        {s ? (
           <Section disabled={!!busy}>
             <Toggle
               title="保持唤醒"
@@ -102,7 +101,7 @@ export default function HomeView() {
         ) : null}
         {err ? <Text foregroundStyle="orange">{err}</Text> : null}
         <LidControl model={model} />
-        {!settings && s ? (
+        {s ? (
           <SleepSources sources={s.sources} host={s.host} />
         ) : null}
       </List>

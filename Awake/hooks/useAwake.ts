@@ -1,3 +1,4 @@
+import {deviceBinding, resetDevice} from '../services/remoteDevice'
 import {binding} from '../services/cloud'
 import { resetRoute } from '../services/ssh'
 import { useState, useEffect } from 'scripting'
@@ -15,7 +16,7 @@ export function useAwake(changed?: (data: State) => void, initial?: State | null
     [busy, work] = useState(''),
     [err, error] = useState(''),
     [duration, choose] = useState(initial?.minutes ?? 60)
-  const [settings, edit] = useState(!Device.isMac && !configured() && !binding()),
+  const [settings, edit] = useState(!Device.isMac && !configured() && !binding() && !deviceBinding()),
     [confirm, ask] = useState(false)
   async function run(a: Action | 'install' = 'status', keep = false, next = duration, silent = false) {
     if (busy) return
@@ -48,7 +49,7 @@ export function useAwake(changed?: (data: State) => void, initial?: State | null
   }
   useEffect(() => {
     if (!settings) void run('status', false, duration, !!initial)
-    return () => { if (!Device.isMac) resetRoute() }
+    return () => { if (!Device.isMac) { resetDevice(); resetRoute() } }
   }, [])
   useEffect(() => {
     if (!s || busy || settings || confirm) return

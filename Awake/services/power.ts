@@ -1,27 +1,63 @@
-import {binding,cloudRequest} from './cloud'
-import {configured} from './credentials'
-import {route} from './ssh'
-let useCloud=false
-export const currentRoute=()=>useCloud && binding()?'iCloud':route()
+import { binding, cloudRequest } from './cloud'
+import { configured } from './credentials'
+import { route, remote } from './ssh'
+import { deviceBinding, devicePower, checkTarget } from './remoteDevice'
 import type { Action, State } from '../shared/types'
 import { command } from '../helper/commands'
-import { remote } from './ssh'
+
+type Channel = 'device' | 'cloud' | 'ssh'
+type Result = { channel: Channel; data: State }
+let selected: Channel | undefined
+export function currentRoute() {
+  if (selected === 'device') return 'RemoteDevice'
+  if (selected === 'cloud') return 'iCloud'
+  return route()
+}
+
+// 局域网无需等待；非局域网为 RemoteDevice 留出有限的优先窗口。
+async function probe(cmd: string, ssh: boolean, cloud: boolean, device: boolean) {
+  const tasks: Promise<Result>[] = []
+  let settled = false
+  const delay = (ms:number) => new Promise<void>(done=>setTimeout(done, ms))
+  const preferred = device ? devicePower('status',60,false).then(raw=>parse(raw)) : null
+  let deviceReady = false
+  const grace = preferred ? Promise.race([delay(1200),preferred.then(()=>{deviceReady=true},()=>{})]) : null
+  if (preferred) tasks.push(preferred.then(data=>({channel:'device',data})))
+  if (ssh) tasks.push(remote(cmd,true).then(async raw=>{
+    const data = parse(raw)
+    if (grace && !route().startsWith('局域网')) await grace
+    return {channel:'ssh' as const,data}
+  }))
+  if (cloud) tasks.push((async ():Promise<Result>=>{
+    if(grace)await grace
+    if(settled || deviceReady)throw Error('已选路')
+    const data=parse(await cloudRequest('status',60,false))
+    return {channel:'cloud',data}
+  })())
+  try {return await Promise.any(tasks)}
+  catch (e) {throw (e as {errors?:Error[]}).errors?.[0] || e}
+  finally {settled=true}
+}
 export async function execute(action: Action = 'status', minutes = 60, keep = false) {
   const cmd = command(action, minutes, keep)
   if (Device.isMac) return parse(await local(cmd), action)
-  const ssh = configured(), cloud = !!binding()
-  if (!cloud && !ssh) throw Error('请在设置中配置连接')
-  if (action !== 'status') {
-    // 写入不竞速，避免网络切换造成重复执行。
-    if (cloud && (useCloud || !ssh)) return parse(await cloudRequest(action,minutes,keep),action)
-    return parse(await remote(cmd),action)
+  const ssh = configured(), cloud = !!binding(), device = deviceBinding()
+  if (device) checkTarget(device)
+  if (!cloud && !ssh && !device) throw Error('请在设置中配置连接')
+  if (action === 'status') {
+    selected=undefined
+    const best = await probe(cmd,ssh,cloud,!!device)
+    selected=best.channel
+    return best.data
   }
-  const probes:Promise<{data:State;viaCloud:boolean}>[]=[]
-  if(ssh)probes.push(remote(cmd,true).then(raw=>({data:parse(raw),viaCloud:false})))
-  if(cloud)probes.push(cloudRequest(action,minutes,keep).then(raw=>({data:parse(raw),viaCloud:true})))
-  const best=await Promise.any(probes).catch(e=>{throw e.errors?.[0]||e})
-  useCloud=best.viaCloud
-  return best.data
+  // 用户点按只走最后一次确认成功的通道。回执不确定时绝不跨线重放。
+  if (selected==='device' && device) {
+    try {return parse(await devicePower(action,minutes,keep),action)}
+    catch {throw Error('RemoteDevice 未确认操作，请先刷新状态，不要重复点击。')}
+  }
+  if (selected==='cloud' && cloud) return parse(await cloudRequest(action,minutes,keep),action)
+  if (selected==='ssh' && ssh) return parse(await remote(cmd),action)
+  throw Error('连接已变化，请先刷新。')
 }
 export function parse(raw: string, a: Action = 'status'): State {
   const x = raw.match(

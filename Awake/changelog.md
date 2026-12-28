@@ -1,3 +1,8 @@
+## Awake 2.3.0
+
+- iPhone 设置中新增 RemoteDevice，可直接调用 Mac 上同名 Awake 项目。跨网请先配置 Scripting 的 Tailscale 远程连接并在两端授权。
+- 刷新时优先采用快速的局域网或 RemoteDevice，保留原 SSH 与 iCloud 作为备用。开关请求只发送一次。
+
 ## Awake 2.2.1
 - Mac菜单栏UI优化：不再每次展开都检测状态，而是自动在后台进行
 - iOS端首页UI顶部卡片显示优化

@@ -13,7 +13,7 @@ export default function LinkPulse({ busy }: { busy: string }) {
     return () => clearInterval(t)
   }, [busy])
   const line = route().split(' · ')[0]
-  const online = line === 'Tailscale' || line === '局域网' || line === 'iCloud'
+  const online = line === 'Tailscale' || line === '局域网' || line === 'iCloud' || line === 'RemoteDevice'
   return <HStack spacing={8}>
     <HStack spacing={3}>
       {(busy ? [0,1,2] : [0]).map(i => <Circle key={i} fill={busy ? '#5989FF' : online ? '#24B68C' : '#969BA5'}

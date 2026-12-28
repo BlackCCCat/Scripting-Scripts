@@ -1,3 +1,4 @@
+import DeviceControl from '../../components/DeviceControl'
 import CloudControl from '../../components/CloudControl'
 import {
   NavigationStack,
@@ -114,6 +115,7 @@ export default function SettingsView({ onSaved, onClose }: Props) {
           </VStack>
         </Section>
 
+        {step === 0 && typeof RemoteDevice !== 'undefined' ? <DeviceControl saved={onSaved} /> : null}
         {step === 0 ? <CloudControl saved={onSaved} /> : null}
         {step === 0 ? (
           <Section>

@@ -58,7 +58,7 @@ export default function MacPanel({
             </Button>
           }
         </HStack>
-        <StatusCard pair={pairInfo} small={compact} s={s} setup={false} />
+        <StatusCard pair={pairInfo} small={compact} s={s} />
         {!s ? (
           <Text font="caption" foregroundStyle="secondaryLabel">
             {busy ? '合盖组件 · 检查中…' : '合盖组件 · 状态未知，请刷新'}

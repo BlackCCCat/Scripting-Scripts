@@ -1,3 +1,4 @@
+import { deviceIcon } from './remoteDevice'
 import { currentRoute } from './power'
 import { iconCommand } from '../helper/appIcons'
 import { local } from './power'
@@ -17,11 +18,13 @@ export async function iconsFor(host: string, sources: SleepSource[], dark: boole
   const now = Date.now()
   const missing = sources.filter(s => !cache[id(s)] || now - cache[id(s)].time > 3600000)
   const updated: Cache = {}
-  for (let i = 0; i < missing.length && (Device.isMac || currentRoute() !== 'iCloud'); i += 6) {
-    const group = missing.slice(i, i + 6)
+  const viaDevice = !Device.isMac && currentRoute() === 'RemoteDevice'
+  const batch = viaDevice ? 1 : 6
+  for (let i = 0; i < missing.length && (Device.isMac || currentRoute() !== 'iCloud'); i += batch) {
+    const group = missing.slice(i, i + batch)
     const cmd = iconCommand(group.map(s => s.pid), dark)
     try {
-      const output = await (Device.isMac ? local(cmd) : remote(cmd))
+      const output = await (Device.isMac ? local(cmd) : viaDevice ? deviceIcon(group[0].pid,dark) : remote(cmd))
       const data = JSON.parse(output.split('\n').find(line => line.trim().startsWith('{')) || '{}')
       if (!data.exec?.startsWith('iVBOR')) break
       updated[generic] = { time: now, png: data.exec }
