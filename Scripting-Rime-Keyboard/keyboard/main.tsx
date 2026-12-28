@@ -509,12 +509,11 @@ function KeyboardContent(props: {
   );
   const rimeOptionStateRef = useRef<Record<string, boolean>>({});
   const t9FilterStateRef = useRef<T9FilterState>({ digits: "", selected: [] });
-  const pressedKeyIdsRef = useRef<Set<string>>(new Set());
   const pressVisualControllerRef = useRef<KeyPressVisualController | null>(
     null,
   );
   if (pressVisualControllerRef.current == null) {
-    pressVisualControllerRef.current = new KeyPressVisualController();
+    pressVisualControllerRef.current = new KeyPressVisualController(settings.useUIKitRendering);
   }
   const pressedReleaseTimersRef = useRef(new Map<string, any>());
   const activeHitTargetRef = useRef(new Map<string, KeyHitTarget>());
@@ -632,7 +631,6 @@ function KeyboardContent(props: {
         clearTimeout(timer);
       }
       pressedReleaseTimersRef.current.clear();
-      pressedKeyIdsRef.current.clear();
       pressVisualControllerRef.current?.clear();
       clearQueuedKeyboardActions();
       stopRepeatingBackspace();
@@ -901,12 +899,16 @@ function KeyboardContent(props: {
     };
     const previous = rimeStateRef.current;
     const comparisonStartedAt = performanceSample ? performanceNow() : 0;
+    // Rime may return fresh objects even for a caret or highlight change.
+    if (sameCandidates(previous.candidates, nextCandidates)) {
+      nextRimeState.candidates = previous.candidates;
+    }
     const viewUnchanged = previous.preedit === nextRimeState.preedit &&
       previous.preeditCursor === nextRimeState.preeditCursor &&
       previous.highlightedIdx === nextRimeState.highlightedIdx &&
       previous.pageNo === nextRimeState.pageNo &&
       previous.rimePageSize === nextRimeState.rimePageSize &&
-      sameCandidates(previous.candidates, nextRimeState.candidates);
+      previous.candidates === nextRimeState.candidates;
     const unchanged = viewUnchanged &&
       previous.currentSchemaId === nextRimeState.currentSchemaId &&
       previous.ascii === nextRimeState.ascii;
@@ -1137,25 +1139,20 @@ function KeyboardContent(props: {
   }
 
   function setKeyPressed(id: string, pressed: boolean) {
-    const current = pressedKeyIdsRef.current;
-    if (pressed) {
-      schedulePressedFallbackRelease(id, PRESSED_STUCK_RELEASE_DELAY);
-    } else clearPressedReleaseTimer(id);
-    if (pressed === current.has(id)) return;
-    if (pressed) current.add(id);
-    else current.delete(id);
+    // Native machines release the visual in onTouchEnd. Immediate space
+    // dragging cancels its machine early, so it still needs its own fallback.
+    if (!USE_NATIVE_KEY_TOUCH || isSpaceCursorKey(id)) {
+      if (pressed) schedulePressedFallbackRelease(id, PRESSED_STUCK_RELEASE_DELAY);
+      else clearPressedReleaseTimer(id);
+    }
     pressVisualControllerRef.current?.setPressed(id, pressed);
   }
 
   function holdKeyPressedUntilRelease(id: string) {
-    setKeyPressed(id, true);
-    if (
-      USE_NATIVE_KEY_TOUCH &&
-      (id === "backspace" || id === "numeric-backspace" ||
-        id === "t9-backspace")
-    ) {
-      clearPressedReleaseTimer(id);
-    } else schedulePressedFallbackRelease(id, LONG_PRESS_PRESSED_RELEASE_DELAY);
+    pressVisualControllerRef.current?.setPressed(id, true);
+    if (!USE_NATIVE_KEY_TOUCH || isSpaceCursorKey(id)) {
+      schedulePressedFallbackRelease(id, LONG_PRESS_PRESSED_RELEASE_DELAY);
+    }
   }
 
   function releaseAllPressedKeys() {
@@ -1164,8 +1161,6 @@ function KeyboardContent(props: {
     }
     pressedReleaseTimersRef.current.clear();
     performanceDiagnosticsRef.current?.cancelOpenTouches();
-    if (pressedKeyIdsRef.current.size === 0) return;
-    pressedKeyIdsRef.current.clear();
     pressVisualControllerRef.current?.clear();
   }
 
@@ -1181,10 +1176,6 @@ function KeyboardContent(props: {
     ) {
       stopRepeatingCursorMove();
     }
-  }
-
-  function isPressed(id: string) {
-    return pressedKeyIdsRef.current.has(id);
   }
 
   function pressLiteralLetter(ch: string) {
@@ -1341,7 +1332,7 @@ function KeyboardContent(props: {
           : isLongPressDragIntent(details);
       },
       onTouchEnd: () => {
-        clearRowTracking(rowId);
+        if (activeHitTargetRef.current.has(rowId)) clearRowTracking(rowId);
         if (USE_NATIVE_KEY_TOUCH) rowGestureMachineRef.current.delete(rowId);
       },
       onLongPress: () => {
@@ -1646,14 +1637,17 @@ function KeyboardContent(props: {
         handleHitRowGestureEnded(touchKey, event, currentTargets, machine);
       } else {
         machine.cancel({ invokeTouchEnd: true, invokeLongPressEnd: true });
-        clearRowTracking(touchKey);
       }
     } finally {
-      try {
-        machine.dispose();
-      } finally {
-        clearRowTracking(touchKey);
-        rowGestureMachineRef.current.delete(touchKey);
+      // A normal end already released the machine. An immediate space drag
+      // cancels it before lift, leaving the row responsible for cleanup.
+      if (rowGestureMachineRef.current.get(touchKey) === machine) {
+        try {
+          machine.dispose();
+        } finally {
+          rowGestureMachineRef.current.delete(touchKey);
+          if (activeHitTargetRef.current.has(touchKey)) clearRowTracking(touchKey);
+        }
       }
     }
   };
@@ -2672,13 +2666,12 @@ function KeyboardContent(props: {
   const t9LocalComposing = isT9Keyboard &&
     (t9Preedit.length > 0 || t9FilterState.digits.length > 0);
   const composing = rimeComposing || t9LocalComposing;
-  const t9PinyinOptions = t9LocalComposing
-    ? t9PinyinOptionsFromPreedit(
-      t9Preedit,
-      t9FilterState,
-      t9CandidatePinyinFilter,
-    )
-    : [];
+  const t9PinyinOptions = useMemo(
+    () => t9LocalComposing
+      ? t9PinyinOptionsFromPreedit(t9Preedit, t9FilterState, t9CandidatePinyinFilter)
+      : [],
+    [t9LocalComposing, t9Preedit, t9FilterState, t9CandidatePinyinFilter],
+  );
   const usesComposingFunctionRow = composing && !symbolLayer &&
     settings.composingFunctionRowEnabled;
   const usesT9MixedFunctionRow = usesComposingFunctionRow && isT9Keyboard;
@@ -2712,13 +2705,12 @@ function KeyboardContent(props: {
         ),
     [settings.candidateMenuCustomEnabled, settings.candidateMenuActions],
   );
-  const localT9PreeditDisplay = isT9Keyboard
-    ? t9LocalPreeditDisplay(
-      t9Preedit,
-      t9FilterState,
-      t9CandidatePinyinFilter,
-    )
-    : null;
+  const localT9PreeditDisplay = useMemo(
+    () => isT9Keyboard
+      ? t9LocalPreeditDisplay(t9Preedit, t9FilterState, t9CandidatePinyinFilter)
+      : null,
+    [isT9Keyboard, t9Preedit, t9FilterState, t9CandidatePinyinFilter],
+  );
   const keyboardPreedit = isT9Keyboard
     ? withT9VisualDelimiters(
       localT9PreeditDisplay ?? t9Preedit,
@@ -3046,21 +3038,7 @@ function KeyboardContent(props: {
         height={metrics.functionKeyHeight}
         touchHeight={functionRowTouch.touchHeight}
         visualOffsetY={functionRowTouch.visualOffsetY}
-        system
         passive
-        active={isPressed(id)}
-        onPress={() =>
-          hitTargetActionsRef.current.runWithFeedback(() =>
-            hitTargetActionsRef.current.runComposingFunctionPress(key)
-          )}
-        onSwipeUp={() =>
-          hitTargetActionsRef.current.runWithFeedback(() =>
-            hitTargetActionsRef.current.runComposingFunctionSwipe("up", key)
-          )}
-        onSwipeDown={() =>
-          hitTargetActionsRef.current.runWithFeedback(() =>
-            hitTargetActionsRef.current.runComposingFunctionSwipe("down", key)
-          )}
       />
     );
   }
@@ -3081,33 +3059,8 @@ function KeyboardContent(props: {
         height={metrics.functionKeyHeight}
         touchHeight={functionRowTouch.touchHeight}
         visualOffsetY={functionRowTouch.visualOffsetY}
-        system
         passive
-        active={isPressed(id)}
         selected={key === "select" && selectAllActive}
-        onPress={() =>
-          hitTargetActionsRef.current.runWithFeedback(() =>
-            hitTargetActionsRef.current.runIdleFunctionPress(key)
-          )}
-        onLongPress={key === "left"
-          ? () => hitTargetActionsRef.current.startRepeatingCursorMove(-1)
-          : key === "right"
-          ? () => hitTargetActionsRef.current.startRepeatingCursorMove(1)
-          : undefined}
-        onLongPressEnd={key === "left" || key === "right"
-          ? () => hitTargetActionsRef.current.stopRepeatingCursorMove()
-          : undefined}
-        longPressDuration={key === "left" || key === "right"
-          ? CURSOR_REPEAT_DURATION
-          : undefined}
-        onSwipeUp={() =>
-          hitTargetActionsRef.current.runWithFeedback(() =>
-            hitTargetActionsRef.current.runIdleFunctionSwipe("up", key)
-          )}
-        onSwipeDown={() =>
-          hitTargetActionsRef.current.runWithFeedback(() =>
-            hitTargetActionsRef.current.runIdleFunctionSwipe("down", key)
-          )}
       />
     );
   }
@@ -3398,40 +3351,23 @@ function KeyboardContent(props: {
     CustomKeyboard.dismissToHome();
   }
 
-  function pressCandidateSettingsButton() {
-    const url = Script.createRunSingleURLScheme(Script.name, {
-      source: "keyboard-settings",
-    });
-    try {
-      CustomKeyboard.dismiss();
-    } catch {}
-    setTimeout(() => {
-      void Safari.openURL(url);
-    }, 80);
-  }
-
-  function runToolbarScript(scriptName: string) {
+  function runToolbarScript(scriptName: string, source = "keyboard-toolbar") {
     const targetName = scriptName.trim() || Script.name;
-    const url = Script.createRunSingleURLScheme(targetName, {
-      source: "keyboard-toolbar",
-    });
-    try {
-      CustomKeyboard.dismiss();
-    } catch {}
-    setTimeout(() => {
-      void Safari.openURL(url);
-    }, 80);
+    const url = Script.createRunSingleURLScheme(targetName, { source });
+    void openToolbarURL(url);
   }
 
-  function openToolbarURL(value: string) {
+  async function openToolbarURL(value: string) {
     const url = value.trim();
     if (!url) return;
+    // Dismissing the keyboard ends this script, including pending timers.
+    // Let the system switch apps once the URL request has been accepted.
     try {
-      CustomKeyboard.dismiss();
-    } catch {}
-    setTimeout(() => {
-      void Safari.openURL(url);
-    }, 80);
+      if (await Safari.openURL(url)) return;
+    } catch {
+      // The host may also reject the request instead of returning false.
+    }
+    showRimeNotificationToast("无法打开链接或脚本");
   }
 
   function switchKeyboardScript(scriptName: string) {
@@ -3529,7 +3465,7 @@ function KeyboardContent(props: {
       return;
     }
     if (value === "{keyboardSettings}") {
-      pressCandidateSettingsButton();
+      runToolbarScript(Script.name, "keyboard-settings");
       return;
     }
     if (value === "{schemaMenu}") {
@@ -3553,11 +3489,11 @@ function KeyboardContent(props: {
       return;
     }
     if (value.startsWith("url:")) {
-      openToolbarURL(value.slice("url:".length));
+      void openToolbarURL(value.slice("url:".length));
       return;
     }
     if (/^https?:\/\//i.test(value)) {
-      openToolbarURL(value);
+      void openToolbarURL(value);
     }
   }
 
@@ -3584,14 +3520,13 @@ function KeyboardContent(props: {
     : 0;
 
   hitTargetActionsRef.current = {
-    runWithFeedback,
     runCandidateMenuAction,
     selectCandidateFromHeader: (absoluteIndex: number) =>
       runWithFeedback(() => selectCandidateAbsolute(absoluteIndex)),
     runToolbarHeaderAction: (action: string) =>
       runWithFeedbackBeforeAction(
         () => runToolbarAction(action),
-        EXIT_ACTION_FEEDBACK_DELAY,
+        action.trim() === "{keyboardSettings}" ? 0 : EXIT_ACTION_FEEDBACK_DELAY,
       ),
     pressCandidateRightFromHeader: () => {
       const mode = settings.candidateRightButtonMode === "expand" &&
@@ -3668,7 +3603,6 @@ function KeyboardContent(props: {
     pressNativeNumericKey,
     pressT9Digit,
     runT9PunctuationItem,
-    pressT9Delimiter,
     runT9SpaceSwipe,
     selectT9Pinyin,
     pressBackspace,
@@ -3835,7 +3769,6 @@ function KeyboardContent(props: {
                     visualOffsetX={index === 0 ? 0 : KEY_SPACING / 2}
                     visualOffsetY={rowTouch.visualOffsetY}
                     labelFontSize={item.letters.length > 3 ? 20 : 22}
-                    active={isPressed(`t9-${item.digit}`)}
                     popupLabel={label}
                     popupSwipeUpLabel={settings.t9KeySwipeUp[item.digit]}
                     popupSwipeDownLabel={settings.t9KeySwipeDown[item.digit] ||
@@ -3936,9 +3869,7 @@ function KeyboardContent(props: {
               touchHeight={rowTouch.touchHeight}
               visualOffsetX={0}
               visualOffsetY={rowTouch.visualOffsetY}
-              system
               selected={shifted || capsLocked}
-              active={isPressed("shift")}
               onPress={() => hitTargetActionsRef.current.pressShift()}
               onTouchStart={() =>
                 hitTargetActionsRef.current.beginKeyTouch("shift")}
@@ -3994,7 +3925,6 @@ function KeyboardContent(props: {
               touchHeight={rowTouch.touchHeight}
               visualOffsetX={letterVisualOffset(index)}
               visualOffsetY={rowTouch.visualOffsetY}
-              active={isPressed(ch)}
               popupLabel={letterLabel}
               popupSwipeUpLabel={swipeUpLabel}
               popupSwipeUpImage={swipeUpImage}
@@ -4035,8 +3965,6 @@ function KeyboardContent(props: {
               touchHeight={rowTouch.touchHeight}
               visualOffsetX={KEY_SPACING / 2}
               visualOffsetY={rowTouch.visualOffsetY}
-              system
-              active={isPressed("backspace")}
               onPress={() => hitTargetActionsRef.current.pressBackspace()}
               onTouchStart={() =>
                 hitTargetActionsRef.current.beginKeyTouch("backspace")}
@@ -4149,8 +4077,6 @@ function KeyboardContent(props: {
   ]);
   const cachedQwertyBottomRow = useMemo(() => {
     if (symbolLayer || isT9Keyboard) return null;
-    const run = (action: () => void) =>
-      hitTargetActionsRef.current.runWithFeedback(action);
     return (
       <HStack
         spacing={KEY_SPACING}
@@ -4174,11 +4100,7 @@ function KeyboardContent(props: {
               height={metrics.keyHeight}
               touchHeight={bottomRowTouch.touchHeight}
               visualOffsetY={bottomRowTouch.visualOffsetY}
-              system
               passive
-              active={isPressed("next-keyboard")}
-              onPress={() =>
-                run(() => hitTargetActionsRef.current.nextKeyboard())}
             />
           )
           : null}
@@ -4192,13 +4114,7 @@ function KeyboardContent(props: {
           height={metrics.keyHeight}
           touchHeight={bottomRowTouch.touchHeight}
           visualOffsetY={bottomRowTouch.visualOffsetY}
-          system
           passive
-          active={isPressed("numbers")}
-          onPress={() =>
-            run(() => hitTargetActionsRef.current.toggleSymbolLayer())}
-          onSwipeUp={() =>
-            run(() => hitTargetActionsRef.current.pressBacktick())}
         />
         <KeyFace
           id="comma"
@@ -4211,9 +4127,6 @@ function KeyboardContent(props: {
           touchHeight={bottomRowTouch.touchHeight}
           visualOffsetY={bottomRowTouch.visualOffsetY}
           passive
-          active={isPressed("comma")}
-          onPress={() => run(() => hitTargetActionsRef.current.pressComma())}
-          onSwipeUp={() => run(() => hitTargetActionsRef.current.pressPeriod())}
         />
         <KeyFace
           id="space"
@@ -4231,22 +4144,7 @@ function KeyboardContent(props: {
           height={metrics.keyHeight}
           touchHeight={bottomRowTouch.touchHeight}
           visualOffsetY={bottomRowTouch.visualOffsetY}
-          system
           passive
-          active={isPressed("space")}
-          onPress={() => run(() => hitTargetActionsRef.current.pressSpace())}
-          onSwipeUp={() =>
-            run(() =>
-              hitTargetActionsRef.current.processSpaceSwipeCandidate("2")
-            )}
-          onSwipeDown={() =>
-            run(() =>
-              hitTargetActionsRef.current.processSpaceSwipeCandidate("3")
-            )}
-          onSwipeLeft={() =>
-            run(() => hitTargetActionsRef.current.moveCursorSafely(-1))}
-          onSwipeRight={() =>
-            run(() => hitTargetActionsRef.current.moveCursorSafely(1))}
         />
         <KeyFace
           id="mode"
@@ -4265,14 +4163,8 @@ function KeyboardContent(props: {
           height={metrics.keyHeight}
           touchHeight={bottomRowTouch.touchHeight}
           visualOffsetY={bottomRowTouch.visualOffsetY}
-          system
           passive
-          active={isPressed("mode")}
           labelFontSize={18}
-          onPress={() => run(() => hitTargetActionsRef.current.pressMode())}
-          onSwipeUp={() => run(() => hitTargetActionsRef.current.modeSwipeUp())}
-          onSwipeDown={() =>
-            run(() => hitTargetActionsRef.current.modeSwipeDown())}
           contextMenu={schemaMenu != null
             ? { menuItems: schemaMenu }
             : undefined}
@@ -4285,12 +4177,7 @@ function KeyboardContent(props: {
           height={metrics.keyHeight}
           touchHeight={bottomRowTouch.touchHeight}
           visualOffsetY={bottomRowTouch.visualOffsetY}
-          system
           passive
-          active={isPressed("enter")}
-          onPress={() => run(() => hitTargetActionsRef.current.pressReturn())}
-          onSwipeUp={() =>
-            run(() => hitTargetActionsRef.current.insertNewline())}
         />
       </HStack>
     );
@@ -4527,10 +4414,7 @@ function KeyboardContent(props: {
                                   ? 0
                                   : KEY_SPACING / 2}
                                 visualOffsetY={rowTouch.visualOffsetY}
-                                system={rowIndex === 3 ||
-                                  label === "{delete}"}
                                 passive
-                                active={isPressed(id)}
                                 labelFontSize={rowIndex === 0
                                   ? 25
                                   : rowIndex === 3 || label === "#+=" ||
@@ -4546,13 +4430,6 @@ function KeyboardContent(props: {
                                   : undefined}
                                 showPopup={rowIndex === 0 &&
                                   settings.showKeyPopups}
-                                onPress={() => rowIndex === 3
-                                  ? index === 0
-                                    ? switchToLetterLayer()
-                                    : index === 1
-                                    ? pressSpace()
-                                    : pressReturn()
-                                  : pressNativeNumericKey(label)}
                               />
                             );
                           })}
@@ -4681,13 +4558,8 @@ function KeyboardContent(props: {
                                   visualOffsetY={rowTouch.visualOffsetY}
                                   labelFontSize={24}
                                   passive
-                                  active={isPressed(`numeric-${value}`)}
                                   popupLabel={value}
                                   showPopup={settings.showKeyPopups}
-                                  onPress={() =>
-                                    runWithFeedback(() =>
-                                      pressNumericDigit(value)
-                                    )}
                                 />
                               ))}
                             </HStack>
@@ -4713,11 +4585,8 @@ function KeyboardContent(props: {
                             height={metrics.keyHeight}
                             touchHeight={numericBottomTouch.touchHeight}
                             visualOffsetY={numericBottomTouch.visualOffsetY}
-                            system
                             labelFontSize={16}
                             passive
-                            active={isPressed("numeric-abc")}
-                            onPress={() => runWithFeedback(switchToLetterLayer)}
                           />
                           <KeyFace
                             id="numeric-0"
@@ -4729,11 +4598,8 @@ function KeyboardContent(props: {
                             visualOffsetY={numericBottomTouch.visualOffsetY}
                             labelFontSize={24}
                             passive
-                            active={isPressed("numeric-0")}
                             popupLabel="0"
                             showPopup={settings.showKeyPopups}
-                            onPress={() =>
-                              runWithFeedback(() => pressNumericDigit("0"))}
                           />
                           <KeyFace
                             id="numeric-space"
@@ -4743,10 +4609,7 @@ function KeyboardContent(props: {
                             height={metrics.keyHeight}
                             touchHeight={numericBottomTouch.touchHeight}
                             visualOffsetY={numericBottomTouch.visualOffsetY}
-                            system
                             passive
-                            active={isPressed("numeric-space")}
-                            onPress={() => runWithFeedback(pressSpace)}
                           />
                         </HStack>
                       </VStack>
@@ -4771,15 +4634,7 @@ function KeyboardContent(props: {
                           height={metrics.keyHeight}
                           touchHeight={numericTouchFrame(0).touchHeight}
                           visualOffsetY={numericTouchFrame(0).visualOffsetY}
-                          system
                           passive
-                          active={isPressed("numeric-backspace")}
-                          onPress={() => runWithFeedback(pressBackspace)}
-                          onSwipeLeft={() =>
-                            runWithFeedback(backspaceSwipeLeft)}
-                          onSwipeUp={() => runWithFeedback(backspaceSwipeUp)}
-                          onSwipeDown={() =>
-                            runWithFeedback(backspaceSwipeDown)}
                         />
                         <KeyFace
                           id="numeric-dot"
@@ -4790,8 +4645,6 @@ function KeyboardContent(props: {
                           touchHeight={numericTouchFrame(1).touchHeight}
                           visualOffsetY={numericTouchFrame(1).visualOffsetY}
                           passive
-                          active={isPressed("numeric-dot")}
-                          onPress={() => runWithFeedback(pressNumericDot)}
                         />
                         <KeyFace
                           id="numeric-equal"
@@ -4802,14 +4655,6 @@ function KeyboardContent(props: {
                           touchHeight={numericTouchFrame(2).touchHeight}
                           visualOffsetY={numericTouchFrame(2).visualOffsetY}
                           passive
-                          active={isPressed("numeric-equal")}
-                          onPress={() =>
-                            runWithFeedback(() => pressSymbol("="))}
-                          onSwipeUp={() =>
-                            runWithFeedback(() => runConfiguredAction(
-                              settings.numericEqualsSwipeUp,
-                              "rime",
-                            ))}
                         />
                         <KeyFace
                           id="numeric-enter"
@@ -4819,11 +4664,7 @@ function KeyboardContent(props: {
                           height={metrics.keyHeight}
                           touchHeight={numericBottomTouch.touchHeight}
                           visualOffsetY={numericBottomTouch.visualOffsetY}
-                          system
                           passive
-                          active={isPressed("numeric-enter")}
-                          onPress={() => runWithFeedback(pressReturn)}
-                          onSwipeUp={() => runWithFeedback(insertNewline)}
                         />
                       </VStack>
                     </HStack>
@@ -4921,13 +4762,7 @@ function KeyboardContent(props: {
                               height={metrics.keyHeight}
                               touchHeight={bottomRowTouch.touchHeight}
                               visualOffsetY={bottomRowTouch.visualOffsetY}
-                              system
                               passive
-                              active={isPressed("next-keyboard")}
-                              onPress={() =>
-                                runWithFeedback(() =>
-                                  CustomKeyboard.nextKeyboard()
-                                )}
                             />
                           )
                           : null}
@@ -4941,13 +4776,8 @@ function KeyboardContent(props: {
                           height={metrics.keyHeight}
                           touchHeight={bottomRowTouch.touchHeight}
                           visualOffsetY={bottomRowTouch.visualOffsetY}
-                          system
                           selected={symbolLayer}
                           passive
-                          active={isPressed("numbers")}
-                          onPress={() => runWithFeedback(toggleSymbolLayer)}
-                          onSwipeUp={() =>
-                            runWithFeedback(() => pressSymbol("`"))}
                         />
                         <KeyFace
                           id="comma"
@@ -4960,9 +4790,6 @@ function KeyboardContent(props: {
                           touchHeight={bottomRowTouch.touchHeight}
                           visualOffsetY={bottomRowTouch.visualOffsetY}
                           passive
-                          active={isPressed("comma")}
-                          onPress={() => runWithFeedback(pressKeyboardComma)}
-                          onSwipeUp={() => runWithFeedback(pressKeyboardPeriod)}
                         />
                         <KeyFace
                           id="space"
@@ -4980,18 +4807,7 @@ function KeyboardContent(props: {
                           height={metrics.keyHeight}
                           touchHeight={bottomRowTouch.touchHeight}
                           visualOffsetY={bottomRowTouch.visualOffsetY}
-                          system
                           passive
-                          active={isPressed("space")}
-                          onPress={() => runWithFeedback(pressSpace)}
-                          onSwipeUp={() =>
-                            runWithFeedback(() => runT9SpaceSwipe("up"))}
-                          onSwipeDown={() =>
-                            runWithFeedback(() => runT9SpaceSwipe("down"))}
-                          onSwipeLeft={() =>
-                            runWithFeedback(() => moveCursorSafely(-1))}
-                          onSwipeRight={() =>
-                            runWithFeedback(() => moveCursorSafely(1))}
                         />
                         <KeyFace
                           id="mode"
@@ -5012,32 +4828,8 @@ function KeyboardContent(props: {
                           height={metrics.keyHeight}
                           touchHeight={bottomRowTouch.touchHeight}
                           visualOffsetY={bottomRowTouch.visualOffsetY}
-                          system
                           passive
-                          active={isPressed("mode")}
                           labelFontSize={18}
-                          onPress={() =>
-                            runWithFeedback(() =>
-                              hitTargetActionsRef.current.pressMode()
-                            )}
-                          onSwipeUp={() =>
-                            runWithFeedback(() => {
-                              if (composing && settings.modeComposingEnabled) {
-                                runConfiguredAction(
-                                  settings.modeComposingSwipeUp,
-                                  settings.modeComposingSwipeUpMode,
-                                );
-                              }
-                            })}
-                          onSwipeDown={() =>
-                            runWithFeedback(() => {
-                              if (composing && settings.modeComposingEnabled) {
-                                runConfiguredAction(
-                                  settings.modeComposingSwipeDown,
-                                  settings.modeComposingSwipeDownMode,
-                                );
-                              }
-                            })}
                           contextMenu={schemaMenu != null
                             ? { menuItems: schemaMenu }
                             : undefined}
@@ -5071,8 +4863,6 @@ function KeyboardContent(props: {
                         height={metrics.keyHeight}
                         touchHeight={t9TouchFrame(0).touchHeight}
                         visualOffsetY={t9TouchFrame(0).visualOffsetY}
-                        system
-                        active={isPressed("t9-backspace")}
                         onPress={pressBackspace}
                         onTouchStart={() => beginKeyTouch("t9-backspace")}
                         onTouchEnd={() => endKeyTouch("t9-backspace")}
@@ -5100,7 +4890,6 @@ function KeyboardContent(props: {
                         height={metrics.keyHeight}
                         touchHeight={t9TouchFrame(1).touchHeight}
                         visualOffsetY={t9TouchFrame(1).visualOffsetY}
-                        active={isPressed("t9-delimiter")}
                         onPress={pressT9Delimiter}
                         onTouchStart={() => beginKeyTouch("t9-delimiter")}
                         onTouchEnd={() => endKeyTouch("t9-delimiter")}
@@ -5114,8 +4903,6 @@ function KeyboardContent(props: {
                         touchHeight={t9TouchFrame(2).touchHeight +
                           t9PanelBottomInset + bottomRowTouch.touchHeight}
                         visualOffsetY={t9TouchFrame(2).visualOffsetY}
-                        system
-                        active={isPressed("t9-enter")}
                         onPress={pressReturn}
                         onTouchStart={() => beginKeyTouch("t9-enter")}
                         onTouchEnd={() => endKeyTouch("t9-enter")}

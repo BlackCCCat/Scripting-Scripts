@@ -2797,6 +2797,14 @@ function SettingsView() {
             onChanged={(value) => patchSettings({ autoDeployOnLaunch: value })}
           />
         </Section>
+        <Section header={<Text>渲染</Text>}>
+          <Toggle
+            title="UIKit 局部渲染（实验性）"
+            systemImage="square.3.layers.3d"
+            value={settings.useUIKitRendering}
+            onChanged={(value) => patchSettings({ useUIKitRendering: value })}
+          />
+        </Section>
         <Section header={<Text>性能诊断</Text>}>
           <Toggle
             title="性能诊断"

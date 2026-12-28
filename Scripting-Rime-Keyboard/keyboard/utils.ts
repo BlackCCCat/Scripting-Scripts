@@ -628,7 +628,9 @@ export function createTouchIntentMachine(options: {
   let latestDetails: any = null;
   let longPressTimer: any = null;
   let longPressActivationTimer: any = null;
-  let longPressActionSequence = keyboardActionSequence;
+  // A queued callback may outlive its touch. Other fingers and diagnostics
+  // must never invalidate a hold on this machine.
+  let touchGeneration = 0;
   let safetyTimer: any = null;
 
   function clearLongPressTimer() {
@@ -694,7 +696,9 @@ export function createTouchIntentMachine(options: {
 
   function scheduleSafetyRelease(delay: number) {
     clearSafetyTimer();
+    const generation = touchGeneration;
     safetyTimer = setTimeout(() => {
+      if (generation !== touchGeneration) return;
       if (state !== "pending" && state !== "longpress_locked") return;
       if (state === "pending" && options.cancelPendingOnSafetyRelease) {
         finishLifecycle(true, false);
@@ -710,18 +714,19 @@ export function createTouchIntentMachine(options: {
     const duration = typeof options.longPressDuration === "function"
       ? options.longPressDuration()
       : options.longPressDuration;
+    const generation = touchGeneration;
     longPressTimer = setTimeout(() => {
+      if (generation !== touchGeneration) return;
       longPressTimer = null;
       if (state !== "pending") return;
-      if (longPressActionSequence !== keyboardActionSequence) return;
       if (isLongPressEnabled() === false) return;
       if (latestDetails && shouldCancelLongPress(latestDetails)) return;
       // Let an already queued touch-end event cancel this after a synchronous
       // engine operation has delayed gesture delivery.
       longPressActivationTimer = setTimeout(() => {
+        if (generation !== touchGeneration) return;
         longPressActivationTimer = null;
         if (state !== "pending" || isLongPressEnabled() === false) return;
-        if (longPressActionSequence !== keyboardActionSequence) return;
         if (latestDetails && shouldCancelLongPress(latestDetails)) return;
         state = "longpress_locked";
         try {
@@ -766,7 +771,7 @@ export function createTouchIntentMachine(options: {
     start() {
       if (state !== "idle") return;
       state = "pending";
-      longPressActionSequence = keyboardActionSequence;
+      touchGeneration += 1;
       try {
         options.onTouchStart?.();
         const safetyDelay = typeof options.safetyReleaseDelay === "function"

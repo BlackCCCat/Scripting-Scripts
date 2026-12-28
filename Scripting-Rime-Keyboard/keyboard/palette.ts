@@ -1,4 +1,4 @@
-import { type KeyColorScheme, type RimeKeyboardSettings } from "../settings";
+import { SUPPORTS_GLASS, type KeyColorScheme, type RimeKeyboardSettings } from "../settings";
 import type { Palette } from "./types";
 
 export type KeyboardAppearance = "default" | "light" | "dark";
@@ -20,7 +20,7 @@ export function paletteFor(
   settings: RimeKeyboardSettings,
   keyboardAppearance?: KeyboardAppearance,
 ): Palette {
-  const nativeKeyStyle = settings.useNativeKeyStyle;
+  const nativeKeyStyle = SUPPORTS_GLASS && settings.useNativeKeyStyle;
   const customColorScheme = activeCustomColorScheme(
     settings,
     keyboardAppearance,
@@ -83,7 +83,6 @@ export function paletteFor(
       primaryOverrides,
       hintOverrides,
       accent: "#0a84ff",
-      accentText: "#ffffff",
       shadow: "rgba(0,0,0,0.45)",
     };
   }
@@ -106,7 +105,6 @@ export function paletteFor(
       primaryOverrides,
       hintOverrides,
       accent: "#007aff",
-      accentText: "#ffffff",
       shadow: "rgba(0,0,0,0.22)",
     };
   }
@@ -132,7 +130,6 @@ export function paletteFor(
     primaryOverrides,
     hintOverrides,
     accent: "accentColor",
-    accentText: "white",
     shadow: "rgba(0,0,0,0.22)",
   };
 }

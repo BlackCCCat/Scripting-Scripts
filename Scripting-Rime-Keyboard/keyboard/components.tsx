@@ -1,6 +1,5 @@
 import {
   createContext,
-  Device,
   DragGesture,
   Group,
   HStack,
@@ -15,8 +14,11 @@ import {
   VStack,
   ZStack,
   type TouchGestureEvent,
+  type VirtualNode,
 } from "scripting";
 import { BASE_KEY_HEIGHT, KEY_SPACING } from "./constants";
+import { SYSTEM_MAJOR_VERSION } from "../settings";
+import { keyboardRenderer, type PopupLabel } from "./nativeVisuals";
 import type { Palette } from "./types";
 import {
   createTouchIntentMachine,
@@ -41,8 +43,7 @@ const candidateWidthCache = new Map<string, number>();
 type KeyPopupEdge = "center" | "left" | "right";
 
 // iOS 17 ignores onTouchGesture, so keep DragGesture only there.
-export const USE_NATIVE_KEY_TOUCH =
-  Number(String(Device.systemVersion ?? "").match(/\d+/)?.[0] ?? 0) >= 18;
+export const USE_NATIVE_KEY_TOUCH = SYSTEM_MAJOR_VERSION >= 18;
 
 type PressVisualSubscriber = (pressed: boolean) => void;
 
@@ -70,6 +71,7 @@ function releaseManualKeyTouch(owner: ManualKeyTouchOwner) {
 }
 
 export class KeyPressVisualController {
+  readonly renderer: ReturnType<typeof keyboardRenderer>;
   private pressedKeys = new Set<string>();
   private subscribers = new Map<string, Set<PressVisualSubscriber>>();
   private pendingCommits = new Map<
@@ -77,6 +79,10 @@ export class KeyPressVisualController {
     { pressed: boolean; startedAt: number }
   >();
   private commitListener: ((commit: PressVisualCommit) => void) | null = null;
+
+  constructor(useUIKit: boolean) {
+    this.renderer = keyboardRenderer(useUIKit && USE_NATIVE_KEY_TOUCH);
+  }
 
   setCommitListener(listener: ((commit: PressVisualCommit) => void) | null) {
     this.commitListener = listener;
@@ -133,8 +139,9 @@ export const KeyPressVisualContext = createContext<
   KeyPressVisualController | null
 >();
 
-function KeyPopup(props: {
+function keyPopup(props: {
   title: string;
+  titleNode?: VirtualNode;
   titleImage?: string;
   options?: Array<{ label: string; selected: boolean }>;
   keyWidth: number;
@@ -172,6 +179,78 @@ function KeyPopup(props: {
     y: -(bubbleHeight / 2 + bubbleGap),
   };
 
+  const bubble = (
+    <ZStack
+      alignment="center"
+      frame={{ width: popupWidth, height: bubbleHeight }}
+      background={background as any}
+      glassEffect={glassEffect as any}
+      clipShape={KEY_VISUAL_SHAPE}
+      shadow={shadow as any}
+      position={bubblePosition}
+      zIndex={100}
+      allowsHitTesting={false}
+    >
+      {options
+        ? (
+          <HStack
+            spacing={6}
+            frame={{ width: popupWidth, height: bubbleHeight }}
+            padding={{ horizontal: 8 }}
+            allowsHitTesting={false}
+          >
+            {options.map((option) => (
+              <ZStack
+                key={`popup-option-${option.label}`}
+                frame={{
+                  width: Math.max(28, (popupWidth - 22) / 2),
+                  height: Math.max(28, bubbleHeight * 0.72),
+                }}
+                background={option.selected
+                  ? {
+                    style: "accentColor" as any,
+                    shape: { type: "rect", cornerRadius: 8 },
+                  }
+                  : "clear" as any}
+              >
+                <Text
+                  font={Math.min(30, fontSize)}
+                  foregroundStyle={(option.selected
+                    ? "white"
+                    : props.foreground) as any}
+                  lineLimit={1}
+                  minScaleFactor={0.62}
+                >
+                  {option.label}
+                </Text>
+              </ZStack>
+            ))}
+          </HStack>
+        )
+        : titleImage
+        ? (
+          <Image
+            systemName={titleImage}
+            font={fontSize}
+            foregroundStyle={props.foreground as any}
+            frame={{ width: popupWidth, height: bubbleHeight }}
+            allowsHitTesting={false}
+          />
+        )
+        : props.titleNode ?? (
+          <Text
+            font={fontSize}
+            foregroundStyle={props.foreground as any}
+            lineLimit={1}
+            minScaleFactor={0.52}
+            frame={{ width: popupWidth, height: bubbleHeight }}
+            allowsHitTesting={false}
+          >
+            {title}
+          </Text>
+        )}
+    </ZStack>
+  );
   return (
     <ZStack
       alignment="topLeading"
@@ -179,76 +258,7 @@ function KeyPopup(props: {
       zIndex={100}
       allowsHitTesting={false}
     >
-      <ZStack
-        alignment="center"
-        frame={{ width: popupWidth, height: bubbleHeight }}
-        background={background as any}
-        glassEffect={glassEffect as any}
-        clipShape={KEY_VISUAL_SHAPE}
-        shadow={shadow as any}
-        position={bubblePosition}
-        zIndex={100}
-        allowsHitTesting={false}
-      >
-        {options
-          ? (
-            <HStack
-              spacing={6}
-              frame={{ width: popupWidth, height: bubbleHeight }}
-              padding={{ horizontal: 8 }}
-              allowsHitTesting={false}
-            >
-              {options.map((option) => (
-                <ZStack
-                  key={`popup-option-${option.label}`}
-                  frame={{
-                    width: Math.max(28, (popupWidth - 22) / 2),
-                    height: Math.max(28, bubbleHeight * 0.72),
-                  }}
-                  background={option.selected
-                    ? {
-                      style: "accentColor" as any,
-                      shape: { type: "rect", cornerRadius: 8 },
-                    }
-                    : "clear" as any}
-                >
-                  <Text
-                    font={Math.min(30, fontSize)}
-                    foregroundStyle={(option.selected
-                      ? "white"
-                      : props.foreground) as any}
-                    lineLimit={1}
-                    minScaleFactor={0.62}
-                  >
-                    {option.label}
-                  </Text>
-                </ZStack>
-              ))}
-            </HStack>
-          )
-          : titleImage
-          ? (
-            <Image
-              systemName={titleImage}
-              font={fontSize}
-              foregroundStyle={props.foreground as any}
-              frame={{ width: popupWidth, height: bubbleHeight }}
-              allowsHitTesting={false}
-            />
-          )
-          : (
-            <Text
-              font={fontSize}
-              foregroundStyle={props.foreground as any}
-              lineLimit={1}
-              minScaleFactor={0.52}
-              frame={{ width: popupWidth, height: bubbleHeight }}
-              allowsHitTesting={false}
-            >
-              {title}
-            </Text>
-          )}
-      </ZStack>
+      {bubble}
     </ZStack>
   );
 }
@@ -292,7 +302,7 @@ export function candidateButtonNaturalWidth(params: {
     ? estimatedTextWidth(
       commentLine,
       commentFontSize,
-      params.commentFontSize * (params.expanded ? 0.54 : 0.54),
+      params.commentFontSize * 0.54,
     )
     : 0;
   const hasMetaLine = commentLine.length > 0;
@@ -317,7 +327,11 @@ function firstDisplayLine(value: string) {
   return lines.find((line) => line.trim().length > 0) ?? "";
 }
 
-export function KeyFace(props: {
+type KeyPressProps =
+  | { passive: true; onPress?: never }
+  | { passive?: false; onPress: () => void };
+
+export function KeyFace(props: KeyPressProps & {
   id: string;
   label?: string;
   image?: string;
@@ -337,18 +351,13 @@ export function KeyFace(props: {
   touchHeight?: number;
   visualOffsetX?: number;
   visualOffsetY?: number;
-  system?: boolean;
-  accent?: boolean;
   selected?: boolean;
-  active?: boolean;
   plain?: boolean;
-  passive?: boolean;
   labelFontSize?: number;
   bottomRightFontSize?: number;
   foregroundStyle?: string;
   imageScale?: "small" | "medium" | "large";
   palette: Palette;
-  onPress: () => void;
   onLongPress?: () => void;
   onLongPressEnd?: () => void;
   longPressPopupOptions?: { lower: string; upper: string };
@@ -356,18 +365,15 @@ export function KeyFace(props: {
   longPressEnabled?: boolean | (() => boolean);
   onTouchStart?: () => void;
   onTouchEnd?: () => void;
-  onImmediateDrag?: (details: any) => boolean;
   onLongPressMove?: (details: any) => void;
   longPressDuration?: number;
   longPressSafetyReleaseDelay?: number | null;
   onSwipeUp?: () => void;
   onSwipeDown?: () => void;
   onSwipeLeft?: () => void;
-  onSwipeRight?: () => void;
   onSwipeStart?: () => void;
   swipeTriggerDistance?: number | (() => number);
   popupLabel?: string;
-  popupImage?: string;
   popupSwipeUpLabel?: string;
   popupSwipeUpImage?: string;
   popupSwipeDownLabel?: string;
@@ -376,7 +382,8 @@ export function KeyFace(props: {
   contextMenu?: any;
 }) {
   const pressVisualController = useContext(KeyPressVisualContext);
-  const [managedActive, setManagedActive] = useState(() =>
+  const renderer = pressVisualController?.renderer;
+  const [active, setActive] = useState(() =>
     pressVisualController?.isPressed(props.id) ?? false
   );
   const propsRef = useRef(props);
@@ -385,11 +392,10 @@ export function KeyFace(props: {
   const nativeTouchIdRef = useRef<string | null>(null);
   const cancellingNativeTouchRef = useRef(false);
   const touchOwnerRef = useRef<ManualKeyTouchOwner | null>(null);
-  const immediateDragConsumedRef = useRef(false);
   const touchEndedRef = useRef(true);
   const touchStartedAtRef = useRef<number | undefined>(undefined);
   const [swipePopup, setSwipePopupState] = useState<
-    { label?: string; image?: string; key: string } | null
+    { label?: string; image?: string } | null
   >(null);
   const swipePopupKeyRef = useRef("");
   const [longPressPopupSelection, setLongPressPopupSelectionState] = useState<
@@ -402,9 +408,7 @@ export function KeyFace(props: {
     props.id === "t9-enter";
   const baseBg = props.palette.keyOverrides[props.id] ??
     props.palette.keyOverrides[overrideFallbackId] ??
-    (props.accent || usesEnterColor
-      ? props.palette.enterBg
-      : props.palette.keyBg);
+    (usesEnterColor ? props.palette.enterBg : props.palette.keyBg);
   const useNativeKeyStyle = props.palette.nativeKeyStyle && !props.plain;
   const useNativeToolbarStyle = props.palette.nativeToolbarStyle &&
     props.plain;
@@ -414,9 +418,7 @@ export function KeyFace(props: {
     props.palette.primaryOverrides?.[overrideFallbackId] ??
     props.palette.primary;
   const fg = props.foregroundStyle ??
-    (props.accent
-      ? props.palette.accentText
-      : (props.selected ? props.palette.accent : baseFg));
+    (props.selected ? props.palette.accent : baseFg);
   const hintFg = props.palette.hintOverrides?.[props.id] ??
     props.palette.hintOverrides?.[overrideFallbackId] ??
     props.palette.hint;
@@ -630,14 +632,11 @@ export function KeyFace(props: {
     props.bottomRight, props.bottomRightFontSize,
   ]);
   const showPopup = props.showPopup ?? true;
-  const active = pressVisualController ? managedActive : props.active === true;
   const hasSwipePopup = showPopup && active && swipePopup !== null;
   const popupTitle = showPopup && active
     ? hasSwipePopup ? swipePopup?.label : props.popupLabel
     : undefined;
-  const popupImage = showPopup && active
-    ? hasSwipePopup ? swipePopup?.image : props.popupImage
-    : undefined;
+  const popupImage = hasSwipePopup ? swipePopup.image : undefined;
   const popupOptions = showPopup && active && longPressPopupSelection
     ? [
       {
@@ -653,14 +652,14 @@ export function KeyFace(props: {
   const popupForeground = hasSwipePopup ? hintFg : fg;
   const popupVisible = showPopup &&
     !!(popupTitle || popupImage || popupOptions);
-  const popupWidth = popupVisible ? visualWidth + KEY_POPUP_EXTRA_WIDTH : 0;
+  const popupWidth = visualWidth + KEY_POPUP_EXTRA_WIDTH;
   const popupRenderWidth = popupOptions
     ? Math.max(popupWidth + 34, visualWidth * 1.7)
     : popupWidth;
-  const outerEdgeTouchWidth = popupVisible ? touchWidth - width : 0;
+  const outerEdgeTouchWidth = touchWidth - width;
   const touchesOuterLetterEdge = outerEdgeTouchWidth > 0.5 &&
     outerEdgeTouchWidth <= KEY_SPACING / 2 + 0.75;
-  const popupEdge: KeyPopupEdge = !popupVisible || !touchesOuterLetterEdge
+  const popupEdge: KeyPopupEdge = !touchesOuterLetterEdge
     ? "center"
     : visualOffsetX <= Math.max(0.5, visualInset + 0.5)
     ? "left"
@@ -673,26 +672,25 @@ export function KeyFace(props: {
     : popupEdge === "right"
     ? "topTrailing"
     : "top";
-  const keyVisualBackground =
-    (useNativeVisualStyle
-      ? props.palette.usesCustomColors ? baseBg : "clear"
-      : props.plain
-      ? HIT_TEST_BACKGROUND
-      : { style: baseBg as any, shape: KEY_VISUAL_SHAPE }) as any;
-  const keyPressFeedbackBackground = {
-    style: fg as any,
-    shape: KEY_VISUAL_SHAPE,
-  };
-  const keyVisualShadow = useNativeVisualStyle || props.plain
-    ? undefined
-    : { color: props.palette.shadow as any, radius: 1, y: 1 };
-  const hasSwipe = !!(
-    props.onSwipeUp || props.onSwipeDown || props.onSwipeLeft ||
-    props.onSwipeRight
+  const tint = useMemo(
+    () => !props.plain ? renderer?.pressTint(fg, visualWidth, visualHeight, KEY_VISUAL_SHAPE) : null,
+    [renderer, props.id, props.plain, fg, visualWidth, visualHeight],
   );
+  // Cache only the visual subtree. The touch host and its callbacks stay live.
+  type Face = { node: VirtualNode; nativeTint: boolean };
+  const visuals = useMemo<{
+    idle?: Face;
+    pressed?: Face;
+    label?: PopupLabel | null;
+  }>(() => ({}), [
+    props.id, props.palette, props.plain, props.popupLabel,
+    showPopup, popupEdge, legends, tint, useNativeVisualStyle, nativeGlassShape,
+    baseBg, fg, visualWidth, visualHeight, touchWidth, touchHeight, height,
+    visualOffsetX, visualOffsetY,
+  ]);
   const needsManualGesture = !props.passive && !!(
-    hasSwipe || props.onLongPress || props.onTouchStart || props.onTouchEnd ||
-    props.onImmediateDrag
+    props.onSwipeUp || props.onSwipeDown || props.onSwipeLeft ||
+    props.onLongPress || props.onTouchStart || props.onTouchEnd
   );
 
   function dragIntent(details: any) {
@@ -731,7 +729,7 @@ export function KeyFace(props: {
     const key = next ? `${next.label ?? ""}:${next.image ?? ""}` : "";
     if (swipePopupKeyRef.current === key) return;
     swipePopupKeyRef.current = key;
-    setSwipePopupState(next ? { ...next, key } : null);
+    setSwipePopupState(next);
   }
 
   function setLongPressPopupSelection(
@@ -744,7 +742,7 @@ export function KeyFace(props: {
 
   function updateSwipePopup(details: any) {
     if (propsRef.current.showPopup === false) return;
-    if (!propsRef.current.popupLabel && !propsRef.current.popupImage) return;
+    if (!propsRef.current.popupLabel) return;
     const threshold = typeof propsRef.current.swipeTriggerDistance ===
         "function"
       ? propsRef.current.swipeTriggerDistance()
@@ -825,7 +823,7 @@ export function KeyFace(props: {
           ? propsRef.current.onSwipeDown
           : direction === "left"
           ? propsRef.current.onSwipeLeft
-          : propsRef.current.onSwipeRight;
+          : undefined;
         if (!action) return false;
         endTouchOnce();
         enqueueKeyboardAction(
@@ -840,6 +838,7 @@ export function KeyFace(props: {
       onPress: () => {
         const action = propsRef.current.onPress;
         endTouchOnce();
+        if (!action) return;
         enqueueKeyboardAction(
           action,
           propsRef.current.id,
@@ -853,12 +852,25 @@ export function KeyFace(props: {
 
   useEffect(() => {
     if (!pressVisualController) return;
-    return pressVisualController.subscribe(props.id, setManagedActive);
-  }, [pressVisualController, props.id]);
+    if (!tint) return pressVisualController.subscribe(props.id, setActive);
+    return pressVisualController.subscribe(props.id, (pressed) => {
+      tint.setPressed(pressed);
+      setActive(pressed);
+    });
+  }, [pressVisualController, props.id, tint]);
+
+  useEffect(() => () => visuals.label?.dispose(), [visuals]);
 
   useEffect(() => {
-    pressVisualController?.markCommitted(props.id, managedActive);
-  }, [managedActive, pressVisualController, props.id]);
+    pressVisualController?.markCommitted(props.id, active);
+    if (!renderer || active || !showPopup || !props.popupLabel ||
+        !visuals.pressed || visuals.label !== undefined || !tint?.ready()) return;
+    visuals.label = renderer.popup(
+      props.popupLabel, fg, props.popupLabel.length > 2 ? 25 : 36, popupWidth, visualHeight,
+    );
+    if (visuals.label) visuals.pressed = undefined;
+  }, [pressVisualController, props.id, active, renderer, showPopup,
+    props.popupLabel, visuals, tint, fg, popupWidth, visualHeight]);
 
   useEffect(() => {
     return () => {
@@ -889,14 +901,7 @@ export function KeyFace(props: {
     if (nativeTouchIdRef.current !== event.touchId) return;
     if (event.phase === "moved") {
       updateSwipePopup(event);
-      if (immediateDragConsumedRef.current) {
-        propsRef.current.onImmediateDrag?.(event);
-      } else if (propsRef.current.onImmediateDrag?.(event)) {
-        immediateDragConsumedRef.current = true;
-        machine?.cancel();
-      } else {
-        machine?.update(event);
-      }
+      machine?.update(event);
       return;
     }
     cancellingNativeTouchRef.current = event.phase === "cancelled";
@@ -904,15 +909,12 @@ export function KeyFace(props: {
       if (event.phase === "cancelled") {
         machine?.cancel({ invokeTouchEnd: true, invokeLongPressEnd: true });
         endTouchOnce();
-      } else if (immediateDragConsumedRef.current) {
-        endTouchOnce();
       } else {
         machine?.end(event);
       }
     } finally {
       cancellingNativeTouchRef.current = false;
       nativeTouchIdRef.current = null;
-      immediateDragConsumedRef.current = false;
       setSwipePopup(null);
       setLongPressPopupSelection(null);
     }
@@ -933,25 +935,10 @@ export function KeyFace(props: {
             .onChanged((details: any) => {
               gestureMachineRef.current?.start();
               updateSwipePopup(details);
-              if (immediateDragConsumedRef.current) {
-                propsRef.current.onImmediateDrag?.(details);
-                gestureMachineRef.current?.cancel?.();
-                return;
-              }
-              if (propsRef.current.onImmediateDrag?.(details)) {
-                immediateDragConsumedRef.current = true;
-                gestureMachineRef.current?.cancel?.();
-                return;
-              }
               gestureMachineRef.current?.update(details);
             })
             .onEnded((details: any) => {
               setSwipePopup(null);
-              if (immediateDragConsumedRef.current) {
-                immediateDragConsumedRef.current = false;
-                endTouchOnce();
-                return;
-              }
               gestureMachineRef.current?.end(details);
             }),
           mask: "gesture" as any,
@@ -962,24 +949,41 @@ export function KeyFace(props: {
   const tapGesture = useMemo(
     () =>
       !props.passive && !needsManualGesture
-        ? { onTapGesture: () => propsRef.current.onPress() }
+        ? { onTapGesture: () => propsRef.current.onPress?.() }
         : {},
     [needsManualGesture, props.passive],
   );
 
-  return (
-    <ZStack
-      key={props.id}
-      alignment="topLeading"
-      frame={{ width: touchWidth, height: touchHeight }}
-      background={HIT_TEST_BACKGROUND as any}
-      contentShape="rect"
-      zIndex={popupVisible ? 50 : active ? 5 : 0}
-      {...tapGesture}
-      {...(nativeTouchGesture as any)}
-      {...(manualGesture ? { highPriorityGesture: manualGesture } : {})}
-      {...(props.contextMenu ? { contextMenu: props.contextMenu } : {})}
-    >
+  const tintOverlay = tint?.overlayFor(active);
+  const dynamicPopup = hasSwipePopup || !!popupOptions;
+  const slot = active ? "pressed" : "idle";
+  let face = dynamicPopup ? undefined : visuals[slot];
+  if (!face || face.nativeTint !== !!tintOverlay) {
+    const keyVisualBackground =
+      (useNativeVisualStyle
+        ? props.palette.usesCustomColors ? baseBg : "clear"
+        : props.plain
+        ? HIT_TEST_BACKGROUND
+        : { style: baseBg as any, shape: KEY_VISUAL_SHAPE }) as any;
+    const keyVisualShadow = useNativeVisualStyle || props.plain
+      ? undefined
+      : { color: props.palette.shadow as any, radius: 1, y: 1 };
+    const popupContent = popupVisible ? keyPopup({
+      title: popupTitle ?? "",
+      titleNode: dynamicPopup ? undefined : visuals.label?.node,
+      titleImage: popupImage,
+      options: popupOptions,
+      keyWidth: visualWidth,
+      keyHeight: visualHeight,
+      width: popupRenderWidth,
+      background: keyVisualBackground,
+      foreground: popupForeground,
+      fontSize: (popupTitle?.length ?? 0) > 2 ? 25 : 36,
+      edge: popupEdge,
+      glassEffect: useNativeVisualStyle ? nativeGlassShape : undefined,
+      shadow: keyVisualShadow,
+    }) : undefined;
+    const node = (
       <VStack
         spacing={0}
         frame={{
@@ -1005,28 +1009,8 @@ export function KeyFace(props: {
           <ZStack
             alignment="center"
             frame={{ width: visualWidth, height: visualHeight }}
-            overlay={popupVisible
-              ? {
-                alignment: popupAlignment as any,
-                content: (
-                  <KeyPopup
-                    title={popupTitle ?? ""}
-                    titleImage={popupImage}
-                    options={popupOptions}
-                    keyWidth={visualWidth}
-                    keyHeight={visualHeight}
-                    width={popupRenderWidth}
-                    background={keyVisualBackground}
-                    foreground={popupForeground}
-                    fontSize={(popupTitle?.length ?? 0) > 2 ? 25 : 36}
-                    edge={popupEdge}
-                    glassEffect={(useNativeVisualStyle
-                      ? nativeGlassShape
-                      : undefined) as any}
-                    shadow={keyVisualShadow}
-                  />
-                ),
-              }
+            overlay={popupContent
+              ? { alignment: popupAlignment as any, content: popupContent }
               : undefined}
           >
             <ZStack
@@ -1042,20 +1026,20 @@ export function KeyFace(props: {
                 : props.plain
                 ? undefined
                 : KEY_VISUAL_SHAPE}
-              overlay={active && !props.plain
+              overlay={tintOverlay ?? (active && !props.plain
                 ? {
                   alignment: "center" as any,
                   content: (
                     <ZStack
                       frame={{ width: visualWidth, height: visualHeight }}
-                      background={keyPressFeedbackBackground as any}
+                      background={{ style: fg as any, shape: KEY_VISUAL_SHAPE }}
                       clipShape={KEY_VISUAL_SHAPE}
                       opacity={0.16}
                       allowsHitTesting={false}
                     />
                   ),
                 }
-                : undefined}
+                : undefined)}
               shadow={keyVisualShadow}
               scaleEffect={active && !props.plain ? 0.965 : 1}
             >
@@ -1068,6 +1052,25 @@ export function KeyFace(props: {
           </ZStack>
         </HStack>
       </VStack>
+    );
+    face = { node, nativeTint: !!tintOverlay };
+    if (!dynamicPopup) visuals[slot] = face;
+  }
+
+  return (
+    <ZStack
+      key={props.id}
+      alignment="topLeading"
+      frame={{ width: touchWidth, height: touchHeight }}
+      background={HIT_TEST_BACKGROUND as any}
+      contentShape="rect"
+      zIndex={popupVisible ? 50 : active ? 5 : 0}
+      {...tapGesture}
+      {...(nativeTouchGesture as any)}
+      {...(manualGesture ? { highPriorityGesture: manualGesture } : {})}
+      {...(props.contextMenu ? { contextMenu: props.contextMenu } : {})}
+    >
+      {face.node}
     </ZStack>
   );
 }
@@ -1087,30 +1090,25 @@ export function CandidateButton(props: {
   contextMenu?: any;
   onPress: () => void;
 }) {
+  const renderer = useContext(KeyPressVisualContext)?.renderer;
   const displayText = firstDisplayLine(props.candidate.text);
   const comment = firstDisplayLine(props.comment ?? "");
   const showIndex = props.showIndex ?? true;
-  const showComment = comment.length > 0;
   const candidateFontSize = props.candidateFontSize ?? 19;
   const commentFontSize = props.commentFontSize ?? 10;
-  const commentLine = showComment
+  const commentLine = comment
     ? `${props.index + 1} ${comment}`
     : showIndex
     ? `${props.index + 1}`
     : "";
   const frameWidth = props.width;
   const frameHeight = props.height ?? (props.expanded ? 56 : 40);
-  const rootFrame = {
-    ...(frameWidth ? { width: frameWidth } : {}),
-    height: frameHeight,
-    alignment: "leading" as any,
-  };
   const contentFrame = {
     ...(frameWidth ? { width: frameWidth } : {}),
     height: frameHeight,
     alignment: "leading" as any,
   };
-  const naturalWidth = candidateButtonNaturalWidth({
+  const resolvedWidth = frameWidth ?? candidateButtonNaturalWidth({
     text: props.candidate.text,
     comment,
     index: props.index,
@@ -1119,7 +1117,6 @@ export function CandidateButton(props: {
     commentFontSize,
     expanded: props.expanded,
   });
-  const resolvedWidth = frameWidth ?? naturalWidth;
   const candidateBg = props.palette.keyOverrides[`candidate-${props.index}`] ??
     props.palette.keyBg;
   const bg = props.selected
@@ -1139,9 +1136,19 @@ export function CandidateButton(props: {
   const shadow = props.selected && !useNativeStyle
     ? { color: props.palette.shadow as any, radius: 1, y: 1 }
     : undefined;
+  // Keep the original layout for expanded cards and tightly constrained rows.
+  const lineWidth = resolvedWidth - CANDIDATE_LEADING_PADDING - CANDIDATE_TRAILING_PADDING;
+  const commentHeight = commentLine ? Math.ceil(commentFontSize * 1.2) : 0;
+  const textHeight = frameHeight - 8 - (commentLine ? commentHeight + 1 : 0);
+  const nativeText = !props.expanded && renderer?.candidate(
+    displayText, fg, candidateFontSize, lineWidth, textHeight, 0.74,
+  );
+  const nativeComment = nativeText && commentLine && renderer?.candidate(
+    commentLine, hintFg, commentFontSize, lineWidth, commentHeight, 0.62,
+  );
   return (
     <ZStack
-      frame={{ ...rootFrame, width: resolvedWidth }}
+      frame={{ ...contentFrame, width: resolvedWidth }}
       foregroundStyle={fg as any}
       contentShape="rect"
       onTapGesture={props.onPress}
@@ -1158,7 +1165,7 @@ export function CandidateButton(props: {
       >
         <VStack
           alignment="leading"
-          spacing={showComment || commentLine ? 1 : 0}
+          spacing={commentLine ? 1 : 0}
           frame={{ alignment: "leading" as any }}
           padding={{
             leading: CANDIDATE_LEADING_PADDING,
@@ -1166,24 +1173,26 @@ export function CandidateButton(props: {
             vertical: 4,
           }}
         >
-          <Text
-            font={candidateFontSize * (props.expanded ? 1.08 : 1)}
-            foregroundStyle={fg as any}
-            lineLimit={1}
-            minScaleFactor={0.74}
-            allowsTightening
-            frame={{
-              ...(frameWidth ? { maxWidth: "infinity" as any } : {}),
-              maxHeight: showComment || commentLine
-                ? "infinity" as any
-                : frameHeight,
-              alignment: "leading" as any,
-            }}
-          >
-            {displayText}
-          </Text>
+          {nativeText || (
+            <Text
+              font={candidateFontSize * (props.expanded ? 1.08 : 1)}
+              foregroundStyle={fg as any}
+              lineLimit={1}
+              minScaleFactor={0.74}
+              allowsTightening
+              frame={{
+                ...(frameWidth ? { maxWidth: "infinity" as any } : {}),
+                maxHeight: commentLine
+                  ? "infinity" as any
+                  : frameHeight,
+                alignment: "leading" as any,
+              }}
+            >
+              {displayText}
+            </Text>
+          )}
           {commentLine
-            ? (
+            ? nativeComment || (
               <Text
                 font={commentFontSize * (props.expanded ? 1.12 : 1)}
                 foregroundStyle={hintFg as any}

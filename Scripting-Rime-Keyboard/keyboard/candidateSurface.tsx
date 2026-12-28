@@ -1,6 +1,5 @@
 import {
   Button,
-  Device,
   FlowLayout,
   Group,
   HStack,
@@ -11,12 +10,14 @@ import {
   useMemo,
   useRef,
   useState,
+  type VirtualNode,
   VStack,
   ZStack,
 } from "scripting";
 import {
   type CandidateMenuAction,
   type RimeKeyboardSettings,
+  SYSTEM_MAJOR_VERSION,
   TOOLBAR_LEFT_BUTTON_MAX,
 } from "../settings";
 import {
@@ -37,9 +38,7 @@ const PREEDIT_TAIL_SCROLL_KEY = "preedit-tail-anchor";
 const TOOLBAR_BUTTON_WIDTH = 42;
 const CANDIDATE_RIGHT_BUTTON_WIDTH = 42;
 const EXPANDED_PAGER_WIDTH = 42;
-const hideCandidateScrollEffects = Number(
-  String(Device.systemVersion ?? "").match(/\d+/)?.[0] ?? 0,
-) >= 26;
+const hideCandidateScrollEffects = SYSTEM_MAJOR_VERSION >= 26;
 
 export type ExpandedCandidateItem = {
   candidate: Rime.Candidate;
@@ -378,6 +377,205 @@ export function CandidateHeader(props: {
     pageNo,
   ]);
 
+  const preeditRow = useMemo(
+    () => showsPreeditRow
+      ? (
+        <ScrollViewReader>
+          {(proxy) => {
+            preeditScrollProxyRef.current = proxy;
+            return (
+              <ScrollView
+                axes="horizontal"
+                scrollIndicator="hidden"
+                frame={{
+                  width: props.metrics.width,
+                  height: props.metrics.preeditRowHeight,
+                }}
+              >
+                <HStack
+                  spacing={1}
+                  padding={{ leading: 8, trailing: 8 }}
+                  frame={{
+                    height: props.metrics.preeditRowHeight,
+                    alignment: "bottomLeading" as any,
+                  }}
+                >
+                  <Text
+                    font="caption"
+                    lineLimit={1}
+                    fixedSize={{ horizontal: true, vertical: true }}
+                    foregroundStyle={props.palette.primary as any}
+                  >
+                    {preeditBeforeCaret}
+                  </Text>
+                  {showsPreeditCaret
+                    ? (
+                      <Text
+                        font="caption2"
+                        baselineOffset={-7}
+                        foregroundStyle={props.palette.primary as any}
+                        padding={{ bottom: -2 }}
+                      >
+                        ^
+                      </Text>
+                    )
+                    : null}
+                  {showsPreeditCaret
+                    ? (
+                      <VStack
+                        key={PREEDIT_CARET_SCROLL_KEY}
+                        frame={{
+                          width: 1,
+                          height: props.metrics.preeditRowHeight,
+                        }}
+                      />
+                    )
+                    : null}
+                  {preeditAfterCaret
+                    ? (
+                      <Text
+                        font="caption"
+                        lineLimit={1}
+                        fixedSize={{ horizontal: true, vertical: true }}
+                        foregroundStyle={props.palette.primary as any}
+                      >
+                        {preeditAfterCaret}
+                      </Text>
+                    )
+                    : null}
+                  <VStack
+                    key={PREEDIT_TAIL_SCROLL_KEY}
+                    frame={{
+                      width: 1,
+                      height: props.metrics.preeditRowHeight,
+                    }}
+                  />
+                </HStack>
+              </ScrollView>
+            );
+          }}
+        </ScrollViewReader>
+      )
+      : null,
+    [
+      showsPreeditRow, props.metrics.width, props.metrics.preeditRowHeight,
+      props.palette.primary, preeditBeforeCaret, preeditAfterCaret, showsPreeditCaret,
+    ],
+  );
+  const toolbar = useMemo(
+    () => toolbarLeftButtons.map((item) => (
+      <KeyFace
+        key={`toolbar-left-${item.id}`}
+        id={`toolbar-left-${item.id}`}
+        image={item.symbol}
+        palette={props.palette}
+        width={TOOLBAR_BUTTON_WIDTH}
+        height={props.metrics.candidateButtonHeight}
+        plain
+        foregroundStyle={props.palette.primaryOverrides?.[
+          `toolbar-left-${item.id}`
+        ] ?? props.palette.primary}
+        onPress={() => props.onToolbarAction(item.action)}
+        contextMenu={item.action.trim() === "{schemaMenu}" &&
+            props.schemaMenu != null
+          ? { menuItems: props.schemaMenu }
+          : undefined}
+      />
+    )),
+    [toolbarLeftButtons, props.palette, props.metrics.candidateButtonHeight,
+      props.schemaMenu, props.onToolbarAction],
+  );
+  const rightButton = useMemo(
+    () => rightButtonVisible
+      ? (
+        <KeyFace
+          id="candidate-right"
+          image={rightButtonImage}
+          palette={props.palette}
+          width={rightButtonWidth}
+          height={props.metrics.candidateButtonHeight}
+          plain
+          foregroundStyle={props.palette.primaryOverrides?.[
+            "candidate-right"
+          ] ?? props.palette.primary}
+          onPress={props.onRightButton}
+        />
+      )
+      : null,
+    [rightButtonVisible, rightButtonImage, rightButtonWidth,
+      props.metrics.candidateButtonHeight, props.palette, props.onRightButton],
+  );
+
+  // Only cache the current page. Changing page/size also changes the menu
+  // and the absolute index captured by each tap, even for identical text.
+  const cells = useMemo(() => new Array<{
+    text: string;
+    comment: string;
+    selected: boolean;
+    node: VirtualNode;
+  }>(candidateMenus.length), [
+    pageNo, rimePageSize, candidateMenus, props.palette, props.metrics,
+    props.settings.showCandidateComment, props.onSelectCandidate,
+  ]);
+  const candidateStrip = useMemo(() => {
+    const candidateButtons = candidateItems.map((item) => {
+      const { candidate, comment, pageIndex, absoluteIndex } = item;
+      const selected = pageIndex === highlightedIdx;
+      const cached = cells[pageIndex];
+      if (cached && cached.text === candidate.text && cached.comment === comment &&
+          cached.selected === selected) return cached.node;
+      const node = (
+        <CandidateButton
+          key={`${pageNo}-${pageIndex}`}
+          index={pageIndex}
+          candidate={candidate}
+          comment={comment}
+          showIndex={props.settings.showCandidateComment}
+          selected={selected}
+          palette={props.palette}
+          height={props.metrics.candidateButtonHeight}
+          candidateFontSize={props.metrics.candidateFontSize}
+          commentFontSize={props.metrics.candidateCommentFontSize}
+          contextMenu={candidateMenus[pageIndex]}
+          onPress={() => props.onSelectCandidate(absoluteIndex)}
+        />
+      );
+      cells[pageIndex] = { text: candidate.text, comment, selected, node };
+      return node;
+    });
+    return (
+      <ScrollViewReader>
+        {(proxy) => {
+          candidateScrollProxyRef.current = proxy;
+          return (
+            <ScrollView
+              axes="horizontal"
+              scrollIndicator="hidden"
+              frame={{
+                width: candidateBarWidth,
+                height: props.metrics.candidateBarHeight,
+              }}
+            >
+              <HStack
+                spacing={5}
+                buttonStyle="plain"
+                frame={{
+                  minWidth: candidateBarWidth,
+                  height: props.metrics.candidateBarHeight,
+                  alignment: "leading" as any,
+                }}
+                background={"rgba(0,0,0,0.001)" as any}
+                contentShape="rect"
+              >
+                {candidateButtons}
+              </HStack>
+            </ScrollView>
+          );
+        }}
+      </ScrollViewReader>
+    );
+  }, [cells, candidateItems, highlightedIdx, candidateBarWidth]);
+
   return (
     <ZStack
       scrollContentBackground={hideCandidateScrollEffects
@@ -398,85 +596,7 @@ export function CandidateHeader(props: {
           alignment: "leading" as any,
         }}
       >
-        {showsPreeditRow
-          ? (
-            <ScrollViewReader>
-              {(proxy) => {
-                preeditScrollProxyRef.current = proxy;
-                return (
-                  <ScrollView
-                    axes="horizontal"
-                    scrollIndicator="hidden"
-                    frame={{
-                      width: props.metrics.width,
-                      height: props.metrics.preeditRowHeight,
-                    }}
-                  >
-                    <HStack
-                      spacing={1}
-                      padding={{ leading: 8, trailing: 8 }}
-                      frame={{
-                        height: props.metrics.preeditRowHeight,
-                        alignment: "bottomLeading" as any,
-                      }}
-                    >
-                      <Text
-                        font="caption"
-                        lineLimit={1}
-                        fixedSize={{ horizontal: true, vertical: true }}
-                        foregroundStyle={props.palette.primary as any}
-                      >
-                        {preeditBeforeCaret}
-                      </Text>
-                      {showsPreeditCaret
-                        ? (
-                          <Text
-                            font="caption2"
-                            baselineOffset={-7}
-                            foregroundStyle={props.palette.primary as any}
-                            padding={{ bottom: -2 }}
-                          >
-                            ^
-                          </Text>
-                        )
-                        : null}
-                      {showsPreeditCaret
-                        ? (
-                          <VStack
-                            key={PREEDIT_CARET_SCROLL_KEY}
-                            frame={{
-                              width: 1,
-                              height: props.metrics.preeditRowHeight,
-                            }}
-                          />
-                        )
-                        : null}
-                      {preeditAfterCaret
-                        ? (
-                          <Text
-                            font="caption"
-                            lineLimit={1}
-                            fixedSize={{ horizontal: true, vertical: true }}
-                            foregroundStyle={props.palette.primary as any}
-                          >
-                            {preeditAfterCaret}
-                          </Text>
-                        )
-                        : null}
-                      <VStack
-                        key={PREEDIT_TAIL_SCROLL_KEY}
-                        frame={{
-                          width: 1,
-                          height: props.metrics.preeditRowHeight,
-                        }}
-                      />
-                    </HStack>
-                  </ScrollView>
-                );
-              }}
-            </ScrollViewReader>
-          )
-          : null}
+        {preeditRow}
         <HStack
           spacing={KEY_SPACING}
           frame={{
@@ -484,88 +604,9 @@ export function CandidateHeader(props: {
             height: props.metrics.candidateBarHeight,
           }}
         >
-          {toolbarLeftButtons.map((item) => (
-            <KeyFace
-              key={`toolbar-left-${item.id}`}
-              id={`toolbar-left-${item.id}`}
-              image={item.symbol}
-              palette={props.palette}
-              width={TOOLBAR_BUTTON_WIDTH}
-              height={props.metrics.candidateButtonHeight}
-              system
-              plain
-              foregroundStyle={props.palette.primaryOverrides?.[
-                `toolbar-left-${item.id}`
-              ] ?? props.palette.primary}
-              onPress={() => props.onToolbarAction(item.action)}
-              contextMenu={item.action.trim() === "{schemaMenu}" &&
-                  props.schemaMenu != null
-                ? { menuItems: props.schemaMenu }
-                : undefined}
-            />
-          ))}
-          <ScrollViewReader>
-            {(proxy) => {
-              candidateScrollProxyRef.current = proxy;
-              return (
-                <ScrollView
-                  axes="horizontal"
-                  scrollIndicator="hidden"
-                  frame={{
-                    width: candidateBarWidth,
-                    height: props.metrics.candidateBarHeight,
-                  }}
-                >
-                  <HStack
-                    spacing={5}
-                    buttonStyle="plain"
-                    frame={{
-                      minWidth: candidateBarWidth,
-                      height: props.metrics.candidateBarHeight,
-                      alignment: "leading" as any,
-                    }}
-                    background={"rgba(0,0,0,0.001)" as any}
-                    contentShape="rect"
-                  >
-                    {candidateItems.map((item) => (
-                      <CandidateButton
-                        key={`${pageNo}-${item.pageIndex}`}
-                        index={item.pageIndex}
-                        candidate={item.candidate}
-                        comment={item.comment}
-                        showIndex={props.settings.showCandidateComment}
-                        selected={item.pageIndex === highlightedIdx}
-                        palette={props.palette}
-                        height={props.metrics.candidateButtonHeight}
-                        candidateFontSize={props.metrics.candidateFontSize}
-                        commentFontSize={props.metrics.candidateCommentFontSize}
-                        contextMenu={candidateMenus[item.pageIndex]}
-                        onPress={() =>
-                          props.onSelectCandidate(item.absoluteIndex)}
-                      />
-                    ))}
-                  </HStack>
-                </ScrollView>
-              );
-            }}
-          </ScrollViewReader>
-          {rightButtonVisible
-            ? (
-              <KeyFace
-                id="candidate-right"
-                image={rightButtonImage}
-                palette={props.palette}
-                width={rightButtonWidth}
-                height={props.metrics.candidateButtonHeight}
-                system
-                plain
-                foregroundStyle={props.palette.primaryOverrides?.[
-                  "candidate-right"
-                ] ?? props.palette.primary}
-                onPress={props.onRightButton}
-              />
-            )
-            : null}
+          {toolbar}
+          {candidateStrip}
+          {rightButton}
         </HStack>
       </VStack>
       {props.notificationToast
@@ -699,7 +740,6 @@ export function ExpandedCandidatePanel(props: {
           palette={props.palette}
           width={EXPANDED_PAGER_WIDTH}
           height={(props.panelHeight - KEY_SPACING) / 2}
-          system
           foregroundStyle={pageNo > 0
             ? props.palette.primary
             : props.palette.hint}
@@ -711,7 +751,6 @@ export function ExpandedCandidatePanel(props: {
           palette={props.palette}
           width={EXPANDED_PAGER_WIDTH}
           height={(props.panelHeight - KEY_SPACING) / 2}
-          system
           foregroundStyle={props.batchHasMore
             ? props.palette.primary
             : props.palette.hint}

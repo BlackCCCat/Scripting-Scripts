@@ -34,7 +34,6 @@ export type Palette = {
   primaryOverrides: Record<string, string>;
   hintOverrides: Record<string, string>;
   accent: string;
-  accentText: string;
   shadow: string;
 };
 
