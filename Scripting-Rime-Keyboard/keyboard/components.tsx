@@ -18,7 +18,6 @@ import {
 } from "scripting";
 import { BASE_KEY_HEIGHT, KEY_SPACING } from "./constants";
 import { SYSTEM_MAJOR_VERSION } from "../settings";
-import { keyboardRenderer, type PopupLabel } from "./nativeVisuals";
 import type { Palette } from "./types";
 import {
   createTouchIntentMachine,
@@ -71,7 +70,6 @@ function releaseManualKeyTouch(owner: ManualKeyTouchOwner) {
 }
 
 export class KeyPressVisualController {
-  readonly renderer: ReturnType<typeof keyboardRenderer>;
   private pressedKeys = new Set<string>();
   private subscribers = new Map<string, Set<PressVisualSubscriber>>();
   private pendingCommits = new Map<
@@ -79,10 +77,6 @@ export class KeyPressVisualController {
     { pressed: boolean; startedAt: number }
   >();
   private commitListener: ((commit: PressVisualCommit) => void) | null = null;
-
-  constructor(useUIKit: boolean) {
-    this.renderer = keyboardRenderer(useUIKit && USE_NATIVE_KEY_TOUCH);
-  }
 
   setCommitListener(listener: ((commit: PressVisualCommit) => void) | null) {
     this.commitListener = listener;
@@ -141,7 +135,6 @@ export const KeyPressVisualContext = createContext<
 
 function keyPopup(props: {
   title: string;
-  titleNode?: VirtualNode;
   titleImage?: string;
   options?: Array<{ label: string; selected: boolean }>;
   keyWidth: number;
@@ -237,7 +230,7 @@ function keyPopup(props: {
             allowsHitTesting={false}
           />
         )
-        : props.titleNode ?? (
+        : (
           <Text
             font={fontSize}
             foregroundStyle={props.foreground as any}
@@ -382,7 +375,6 @@ export function KeyFace(props: KeyPressProps & {
   contextMenu?: any;
 }) {
   const pressVisualController = useContext(KeyPressVisualContext);
-  const renderer = pressVisualController?.renderer;
   const [active, setActive] = useState(() =>
     pressVisualController?.isPressed(props.id) ?? false
   );
@@ -672,19 +664,13 @@ export function KeyFace(props: KeyPressProps & {
     : popupEdge === "right"
     ? "topTrailing"
     : "top";
-  const tint = useMemo(
-    () => !props.plain ? renderer?.pressTint(fg, visualWidth, visualHeight, KEY_VISUAL_SHAPE) : null,
-    [renderer, props.id, props.plain, fg, visualWidth, visualHeight],
-  );
   // Cache only the visual subtree. The touch host and its callbacks stay live.
-  type Face = { node: VirtualNode; nativeTint: boolean };
   const visuals = useMemo<{
-    idle?: Face;
-    pressed?: Face;
-    label?: PopupLabel | null;
+    idle?: VirtualNode;
+    pressed?: VirtualNode;
   }>(() => ({}), [
     props.id, props.palette, props.plain, props.popupLabel,
-    showPopup, popupEdge, legends, tint, useNativeVisualStyle, nativeGlassShape,
+    showPopup, popupEdge, legends, useNativeVisualStyle, nativeGlassShape,
     baseBg, fg, visualWidth, visualHeight, touchWidth, touchHeight, height,
     visualOffsetX, visualOffsetY,
   ]);
@@ -851,26 +837,12 @@ export function KeyFace(props: KeyPressProps & {
   }
 
   useEffect(() => {
-    if (!pressVisualController) return;
-    if (!tint) return pressVisualController.subscribe(props.id, setActive);
-    return pressVisualController.subscribe(props.id, (pressed) => {
-      tint.setPressed(pressed);
-      setActive(pressed);
-    });
-  }, [pressVisualController, props.id, tint]);
-
-  useEffect(() => () => visuals.label?.dispose(), [visuals]);
+    return pressVisualController?.subscribe(props.id, setActive);
+  }, [pressVisualController, props.id]);
 
   useEffect(() => {
     pressVisualController?.markCommitted(props.id, active);
-    if (!renderer || active || !showPopup || !props.popupLabel ||
-        !visuals.pressed || visuals.label !== undefined || !tint?.ready()) return;
-    visuals.label = renderer.popup(
-      props.popupLabel, fg, props.popupLabel.length > 2 ? 25 : 36, popupWidth, visualHeight,
-    );
-    if (visuals.label) visuals.pressed = undefined;
-  }, [pressVisualController, props.id, active, renderer, showPopup,
-    props.popupLabel, visuals, tint, fg, popupWidth, visualHeight]);
+  }, [pressVisualController, props.id, active]);
 
   useEffect(() => {
     return () => {
@@ -954,11 +926,10 @@ export function KeyFace(props: KeyPressProps & {
     [needsManualGesture, props.passive],
   );
 
-  const tintOverlay = tint?.overlayFor(active);
   const dynamicPopup = hasSwipePopup || !!popupOptions;
   const slot = active ? "pressed" : "idle";
   let face = dynamicPopup ? undefined : visuals[slot];
-  if (!face || face.nativeTint !== !!tintOverlay) {
+  if (!face) {
     const keyVisualBackground =
       (useNativeVisualStyle
         ? props.palette.usesCustomColors ? baseBg : "clear"
@@ -970,7 +941,6 @@ export function KeyFace(props: KeyPressProps & {
       : { color: props.palette.shadow as any, radius: 1, y: 1 };
     const popupContent = popupVisible ? keyPopup({
       title: popupTitle ?? "",
-      titleNode: dynamicPopup ? undefined : visuals.label?.node,
       titleImage: popupImage,
       options: popupOptions,
       keyWidth: visualWidth,
@@ -983,7 +953,7 @@ export function KeyFace(props: KeyPressProps & {
       glassEffect: useNativeVisualStyle ? nativeGlassShape : undefined,
       shadow: keyVisualShadow,
     }) : undefined;
-    const node = (
+    face = (
       <VStack
         spacing={0}
         frame={{
@@ -1026,7 +996,7 @@ export function KeyFace(props: KeyPressProps & {
                 : props.plain
                 ? undefined
                 : KEY_VISUAL_SHAPE}
-              overlay={tintOverlay ?? (active && !props.plain
+              overlay={active && !props.plain
                 ? {
                   alignment: "center" as any,
                   content: (
@@ -1039,7 +1009,7 @@ export function KeyFace(props: KeyPressProps & {
                     />
                   ),
                 }
-                : undefined)}
+                : undefined}
               shadow={keyVisualShadow}
               scaleEffect={active && !props.plain ? 0.965 : 1}
             >
@@ -1053,7 +1023,6 @@ export function KeyFace(props: KeyPressProps & {
         </HStack>
       </VStack>
     );
-    face = { node, nativeTint: !!tintOverlay };
     if (!dynamicPopup) visuals[slot] = face;
   }
 
@@ -1070,7 +1039,7 @@ export function KeyFace(props: KeyPressProps & {
       {...(manualGesture ? { highPriorityGesture: manualGesture } : {})}
       {...(props.contextMenu ? { contextMenu: props.contextMenu } : {})}
     >
-      {face.node}
+      {face}
     </ZStack>
   );
 }
@@ -1090,7 +1059,6 @@ export function CandidateButton(props: {
   contextMenu?: any;
   onPress: () => void;
 }) {
-  const renderer = useContext(KeyPressVisualContext)?.renderer;
   const displayText = firstDisplayLine(props.candidate.text);
   const comment = firstDisplayLine(props.comment ?? "");
   const showIndex = props.showIndex ?? true;
@@ -1136,16 +1104,6 @@ export function CandidateButton(props: {
   const shadow = props.selected && !useNativeStyle
     ? { color: props.palette.shadow as any, radius: 1, y: 1 }
     : undefined;
-  // Keep the original layout for expanded cards and tightly constrained rows.
-  const lineWidth = resolvedWidth - CANDIDATE_LEADING_PADDING - CANDIDATE_TRAILING_PADDING;
-  const commentHeight = commentLine ? Math.ceil(commentFontSize * 1.2) : 0;
-  const textHeight = frameHeight - 8 - (commentLine ? commentHeight + 1 : 0);
-  const nativeText = !props.expanded && renderer?.candidate(
-    displayText, fg, candidateFontSize, lineWidth, textHeight, 0.74,
-  );
-  const nativeComment = nativeText && commentLine && renderer?.candidate(
-    commentLine, hintFg, commentFontSize, lineWidth, commentHeight, 0.62,
-  );
   return (
     <ZStack
       frame={{ ...contentFrame, width: resolvedWidth }}
@@ -1173,26 +1131,24 @@ export function CandidateButton(props: {
             vertical: 4,
           }}
         >
-          {nativeText || (
-            <Text
-              font={candidateFontSize * (props.expanded ? 1.08 : 1)}
-              foregroundStyle={fg as any}
-              lineLimit={1}
-              minScaleFactor={0.74}
-              allowsTightening
-              frame={{
-                ...(frameWidth ? { maxWidth: "infinity" as any } : {}),
-                maxHeight: commentLine
-                  ? "infinity" as any
-                  : frameHeight,
-                alignment: "leading" as any,
-              }}
-            >
-              {displayText}
-            </Text>
-          )}
+          <Text
+            font={candidateFontSize * (props.expanded ? 1.08 : 1)}
+            foregroundStyle={fg as any}
+            lineLimit={1}
+            minScaleFactor={0.74}
+            allowsTightening
+            frame={{
+              ...(frameWidth ? { maxWidth: "infinity" as any } : {}),
+              maxHeight: commentLine
+                ? "infinity" as any
+                : frameHeight,
+              alignment: "leading" as any,
+            }}
+          >
+            {displayText}
+          </Text>
           {commentLine
-            ? nativeComment || (
+            ? (
               <Text
                 font={commentFontSize * (props.expanded ? 1.12 : 1)}
                 foregroundStyle={hintFg as any}

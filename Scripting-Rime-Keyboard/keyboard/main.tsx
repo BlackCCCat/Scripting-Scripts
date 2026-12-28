@@ -513,7 +513,7 @@ function KeyboardContent(props: {
     null,
   );
   if (pressVisualControllerRef.current == null) {
-    pressVisualControllerRef.current = new KeyPressVisualController(settings.useUIKitRendering);
+    pressVisualControllerRef.current = new KeyPressVisualController();
   }
   const pressedReleaseTimersRef = useRef(new Map<string, any>());
   const activeHitTargetRef = useRef(new Map<string, KeyHitTarget>());

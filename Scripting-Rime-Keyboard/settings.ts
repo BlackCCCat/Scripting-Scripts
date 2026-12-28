@@ -125,7 +125,6 @@ export type RimeKeyboardSettings = {
   letterLongPressDuration: number;
   swipeTriggerDistance: number;
   showKeyPopups: boolean;
-  useUIKitRendering: boolean;
   inputClicks: boolean;
   hapticEngineClicks: boolean;
   haptics: boolean;
@@ -587,7 +586,6 @@ export const DEFAULT_RIME_KEYBOARD_SETTINGS: RimeKeyboardSettings = {
   letterLongPressDuration: 520,
   swipeTriggerDistance: 80,
   showKeyPopups: true,
-  useUIKitRendering: false,
   inputClicks: true,
   hapticEngineClicks: false,
   haptics: true,
@@ -1230,7 +1228,6 @@ export function normalizeRimeKeyboardSettings(raw: any): RimeKeyboardSettings {
     showKeyPopups: typeof raw?.showKeyPopups === "boolean"
       ? raw.showKeyPopups
       : DEFAULT_RIME_KEYBOARD_SETTINGS.showKeyPopups,
-    useUIKitRendering: raw?.useUIKitRendering === true,
     inputClicks: typeof raw?.inputClicks === "boolean"
       ? raw.inputClicks
       : typeof raw?.hapticEngineClicks === "boolean"
