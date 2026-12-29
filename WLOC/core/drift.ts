@@ -12,6 +12,8 @@ export interface DriftState {
 
 export interface DriftFix {
   coordinate: Coordinate;
+  east: number;
+  north: number;
   radius: number;
   /** 相对本次下发目标的偏移，不受地图重新选点或路线进度影响。 */
   offsetMetres: number;

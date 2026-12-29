@@ -138,6 +138,8 @@ async function createHandle(
       try {
         options.onDrift?.(candidate ? {
           coordinate: point,
+          east: candidate.east,
+          north: candidate.north,
           radius: candidate.radius,
           offsetMetres: Math.hypot(candidate.east, candidate.north),
         } : null);
