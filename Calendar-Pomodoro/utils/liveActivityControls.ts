@@ -35,7 +35,10 @@ function saveControlSnapshot(snapshot: LiveControlSnapshot, accepted?: LiveContr
   const samePhase = previous?.runId === snapshot.runId && previous.phase === snapshot.phase;
   const phaseVersion = samePhase ? previous.phaseVersion ?? previous.updatedAt : updatedAt;
   const cloudCommand = samePhase ? previous.cloudCommand : accepted;
-  const next = { ...snapshot, updatedAt, phaseVersion, cloudCommand };
+  storeSnapshot({ ...snapshot, updatedAt, phaseVersion, cloudCommand });
+}
+
+function storeSnapshot(next: LiveControlSnapshot) {
   if (!Storage.set(SNAPSHOT_KEY, next, { shared: true })) {
     throw new Error("实时活动会话同步失败");
   }
@@ -83,12 +86,26 @@ export function markControlSaving(runId: string) {
   }
   return {
     savedSegmentEnds: current.savedSegmentEnds,
+    // 日历写入失败时，重试和其他入口都应看到刚核实的笔记，而不是打开编辑器前的版本。
+    onNoteResolved(note: string) {
+      const latest = owned();
+      if (!latest) throw new Error("本次计时已由其他窗口处理");
+      if (latest.note !== note) saveControlSnapshot({ ...latest, note, updatedAt: Date.now() });
+    },
     beforeSegmentSave() {
       if (!owned()) throw new Error("本次计时已由其他窗口处理");
     },
     onSegmentSaved(index: number, endAt: number) {
       const latest = owned();
       if (latest) saveControlSnapshot({ ...latest, savedSegmentEnds: { ...latest.savedSegmentEnds, [index]: endAt }, updatedAt: Date.now() });
+    },
+    // 写入前发现尚未应用的操作时，恢复提交前的版本号，否则会把这些指令当作过期操作。
+    withdraw() {
+      const latest = owned();
+      if (latest) storeSnapshot({
+        ...current, phaseVersion: current.phaseVersion ?? current.updatedAt,
+        updatedAt: Math.max(Date.now(), latest.updatedAt + 1),
+      });
     },
     restore() {
       const latest = owned();

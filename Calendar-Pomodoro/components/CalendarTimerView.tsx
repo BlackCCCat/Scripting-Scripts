@@ -65,7 +65,7 @@ import {
 } from "../utils/taskDurations";
 import {
   checkSavedOnRestore, cloudBinding, cloudTimerDisplay, projectedCloudClock, publishCloudState,
-  pullNoteBeforeStop, saveCloudNote, syncCloud, watchCloud,
+  saveCloudNote, syncCloud, watchCloud,
   type NoteTarget,
 } from "../utils/cloudSync";
 import { useCloudFocus, useCloudPeers } from "./CloudSync";
@@ -81,7 +81,7 @@ import {
   activityState,
   completedSession,
 } from "../utils/activityControl";
-import { saveLocalTimer } from "../utils/cloudStop";
+import { PendingTimerAction, saveLocalTimer, type StopPreflight } from "../utils/cloudStop";
 import {
   clearControlHandlerId,
   controlWithoutMain,
@@ -973,6 +973,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
   const completedSegmentsRef = useRef<TimerSessionSegment[]>([]);
   const staleRefreshAtRef = useRef(0);
   const stoppingRef = useRef(false);
+  const pendingStopNote = useRef<{ runId: string; original: string; text: string } | null>(null);
   const autoRetryAtRef = useRef(0);
   const noteDraftRef = useRef("");
   const noteSaveTimerRef = useRef<number | null>(null);
@@ -2130,6 +2131,12 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
 
     const runId = String(sessionStartAt.getTime());
     const now = new Date();
+    const opening = loadControlSnapshot();
+    const binding = cloudBinding();
+    if (opening?.runId !== runId || opening.phase !== (running ? "running" : "paused")) {
+      await controlSyncRef.current();
+      return false;
+    }
     stoppingRef.current = true;
     async function abortStop() {
       stoppingRef.current = false;
@@ -2143,10 +2150,23 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
     setRunning(false);
     setPaused(false);
     setSaving(true);
-    if (cloudBinding()) {
-      // 按点击时刻结算，不把等候 iCloud 的时间计入专注。先处理对端已提交的取消与笔记。
-      try { await syncCloud(); }
-      catch (error) {
+    // 手动停止立即打开本机笔记。倒计时到期仍先核实其他设备是否已经暂停或取消。
+    const retry = pendingStopNote.current?.runId === runId ? pendingStopNote.current : null;
+    const edit = async (note: string) => {
+      const text = await editNote(retry?.text ?? note, "完成笔记").catch(() => retry?.text ?? null);
+      const original = retry?.original ?? note;
+      // 同步失败时保留尚未提交的编辑，重试时仍按最初的内容判断冲突。
+      pendingStopNote.current = binding && text !== null && text !== original ? { runId, original, text } : null;
+      return { original, text: text ?? original };
+    };
+    const editing = binding && !options?.auto ? edit(opening.note) : null;
+    let preflight: StopPreflight | undefined;
+    if (binding) {
+      try {
+        preflight = await syncCloud(runId);
+        if (cloudBinding()?.id !== binding.id) throw Error("同步设置已变更");
+      } catch (error) {
+        await editing;
         console.warn("结束前未能获取 iCloud 操作", error);
         setRunning(running);
         setPaused(paused);
@@ -2155,7 +2175,10 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
       }
     }
     const before = loadControlSnapshot();
-    if (before?.runId !== runId || before.phase !== (running ? "running" : "paused")) return abortStop();
+    if (before?.runId !== runId || before.phase !== opening.phase) {
+      await editing;
+      return abortStop();
+    }
     const nowMs = now.getTime();
     // 同步期间可能已收到一整组暂停、继续，分段以发起端处理后的记录为准。
     const finishingSession = before.session;
@@ -2166,32 +2189,23 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
     setElapsedMs(total);
     await clearNotifications();
 
-    let finalNoteDraft = before.note;
-    try {
-      finalNoteDraft = await editNote(before.note, "完成笔记") ?? before.note;
-    } catch {
-      // 编辑器无法打开时，仍使用现有笔记保存
-    }
-
-    // 完成页打开期间另一端仍可能保存笔记。未修改或取消编辑时，不以旧文本覆盖新内容。
-    try { await pullNoteBeforeStop(runId); }
-    catch (error) { console.warn("读取最新笔记失败，使用已同步的笔记", error); }
+    const noteEditing = editing ?? edit(before.note);
+    preflight?.renewWhileEditing(noteEditing, () => {
+      const current = loadControlSnapshot();
+      return current?.runId === runId && current.phaseVersion === before.phaseVersion && current.phase === before.phase;
+    });
+    const { original, text } = await noteEditing;
+    const confirmOverwrite = async () => {
+      const overwrite = await Dialog.confirm({ message: "其他设备更新了笔记，是否使用本次编辑覆盖？取消将保留对端笔记。" });
+      if (!overwrite) pendingStopNote.current = null;
+      return overwrite;
+    };
     const latest = loadControlSnapshot();
-    if (latest?.runId === runId && latest.note !== before.note && latest.note !== finalNoteDraft) {
-      if (finalNoteDraft === before.note || !await Dialog.confirm({ message: "其他设备更新了笔记，是否使用本次编辑覆盖？取消将保留对端笔记。" })) {
-        finalNoteDraft = latest.note;
-      }
-    }
-    if (cloudBinding() && latest?.runId === runId && finalNoteDraft !== latest.note) {
-      try {
-        await saveCloudNote({ owner: null, runId, content: latest.note }, finalNoteDraft);
-      } catch (error: any) {
-        setRunning(running);
-        setPaused(paused);
-        if (running) await scheduleNotifications(activeTask);
-        await Dialog.alert({ message: String(error?.message ?? error) });
-        return abortStop();
-      }
+    if (latest?.runId !== runId || latest.phaseVersion !== before.phaseVersion) return abortStop();
+    let finalNoteDraft = text;
+    // 已同步的冲突先在本机处理；申请写入权后只需检查此后是否又有新编辑。
+    if (latest.note !== original && latest.note !== text) {
+      if (text === original || !await confirmOverwrite()) finalNoteDraft = latest.note;
     }
     // 编辑器可能长时间停留，期间不占用写入锁。另一端若已处理，不再提交旧会话。
     const claim = loadControlSnapshot()?.phaseVersion === before.phaseVersion ? markControlSaving(runId) : null;
@@ -2200,7 +2214,9 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
     setNoteDraft(finalNoteDraft);
     let savedDurationMs = 0;
     try {
-      const saved = await saveLocalTimer(activeTask, finishingSession, finalNoteDraft, nowMs, claim);
+      const saved = await saveLocalTimer(activeTask, finishingSession, finalNoteDraft, nowMs, claim,
+        binding ? { bindingId: binding.id, original: latest.note, confirmOverwrite, preflight } : undefined);
+      pendingStopNote.current = null;
       savedDurationMs = saved.savedDurationMs;
       finishControlSession(runId, "stopped");
       lastControlUpdateRef.current = loadControlSnapshot()?.updatedAt ?? 0;
@@ -2213,6 +2229,14 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
         await Dialog.alert({ message });
       }
     } catch (e: any) {
+      if (e instanceof PendingTimerAction) {
+        try {
+          claim.withdraw();
+          await syncCloud();
+        }
+        catch (error) { console.warn("重新同步计时操作失败", error); }
+        return abortStop();
+      }
       try { claim.restore(); }
       catch (error) { console.warn("保存失败后恢复状态失败", error); }
       void publishCloudState();
@@ -2381,6 +2405,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
         await saveCloudNote(target, next, true);
       }
       if (!target.owner && target.runId === String(sessionStartAtRef.current?.getTime())) {
+        pendingStopNote.current = null;
         noteDraftRef.current = next;
         setNoteDraft(next);
       }

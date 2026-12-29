@@ -3,8 +3,8 @@ import { activityState, changeSessionPhase } from "./activityControl"
 import { closeControlSession, controlWithoutMain, loadControlSnapshot, saveControlNote, type LiveControlAction } from "./liveActivityControls"
 import { saveLocalSession, type TimerSession } from "./session"
 import {
-  CONFIG, NOTE, checkPrivate, cloudBinding, flushReceipts, hasPendingReceipts, noteKey, personalEntry,
-  receiptKey, saveSharedTimer, stillConnected, writingCalendar, type Binding,
+  CONFIG, NOTE, checkPrivate, clearIdleReservations, cloudBinding, flushReceipts, hasPendingReceipts, noteKey, personalEntry,
+  preflightStop, receiptKey, saveSharedTimer, stillConnected, validatedNote, writingCalendar, type Binding, type StopPreflight,
 } from "./cloudStop"
 import { localProgress, type ProgressSample } from "./taskDurations"
 
@@ -206,10 +206,6 @@ function enqueue(job: () => Promise<void>) {
   return next
 }
 
-function applyOwnerNote(runId: string, text: unknown) {
-  if (typeof text === "string") saveControlNote(runId, text)
-}
-
 // 恢复前先按本轮 ID 核实回执，避免先重建已结束的实时活动，或触发过期倒计时。
 export async function checkSavedOnRestore(runId: string) {
   const binding = cloudBinding()
@@ -222,16 +218,6 @@ export async function checkSavedOnRestore(runId: string) {
   if (!entry?.value?.done || !personalEntry(entry, binding)) return
   await checkPrivate(store, binding.account)
   if (stillConnected(binding) && loadControlSnapshot()?.runId === runId) await closeControlSession(runId, "stopped")
-}
-
-// 停止时直接按会话读取，不依赖 onChange 是否已经送达。空字符串表示主动清空。
-export async function pullNoteBeforeStop(runId: string) {
-  const binding = cloudBinding()
-  if (!binding) return
-  await enqueue(async () => {
-    const entry = await new CloudSharedData(binding.storeId).get(noteKey(binding.id, runId))
-    if (entry && stillConnected(binding) && personalEntry(entry, binding)) applyOwnerNote(runId, entry.value?.text)
-  })
 }
 
 // 编辑器可能停留很久，必须按打开时的设备及会话提交，不能写到下一轮计时。
@@ -255,11 +241,11 @@ export async function saveCloudNote(target: NoteTarget, text: string, overwrite 
     if (!stillConnected(binding) || receipt?.value?.done || writing || clock?.runId !== target.runId || clock.saving) {
       throw Error("本次计时已结束或已变更，笔记未保存")
     }
-    if (entry && (!personalEntry(entry, binding) || typeof entry.value?.text !== "string")) throw Error("笔记来源异常")
-    if (!overwrite && entry && entry.value.text !== target.content && entry.value.text !== text) {
+    const latestNote = validatedNote(entry, binding)
+    if (!overwrite && latestNote !== undefined && latestNote !== target.content && latestNote !== text) {
       throw Object.assign(Error("另一台设备已修改笔记，是否用本次编辑覆盖？"), { code: "NOTE_CONFLICT" })
     }
-    if (entry?.value?.text !== text) await store.put(key, { text })
+    if (latestNote !== text) await store.put(key, { text })
     if (!stillConnected(binding)) return
     if (!target.owner) saveControlNote(target.runId, text)
     else updateCache(cloudPeers().map(peer => peer.id === owner && peer.clock?.runId === target.runId
@@ -292,10 +278,9 @@ function commandChain(state: DeviceState, commands: QueuedCommand[]) {
 async function stopOnThisDevice(store: CloudSharedData, binding: Binding, peer: CloudPeer,
   stop: QueuedCommand, localTask?: Task) {
   const { target, runId } = stop
-  await saveSharedTimer(store, binding, target, runId, async () => {
-    const [device, note] = await Promise.all([store.get(DEVICE + target), store.get(noteKey(target, runId))])
-    if (!device || !personalEntry(device, binding) || !validState(device.value, DEVICE + target) ||
-        note && (!personalEntry(note, binding) || typeof note.value?.text !== "string")) {
+  await saveSharedTimer(store, binding, target, runId, async note => {
+    const device = await store.get(DEVICE + target)
+    if (!device || !personalEntry(device, binding) || !validState(device.value, DEVICE + target)) {
       throw Error("无法核实计时和笔记，请同步后重试")
     }
     const state: DeviceState = device.value
@@ -336,7 +321,7 @@ async function stopOnThisDevice(store: CloudSharedData, binding: Binding, peer: 
         ? localTask.calendarId : "",
       syncMindfulMinutes: focus.syncMindfulMinutes,
     }
-    return { task, session, note: note?.value.text ?? peer.note ?? "", now: stop.at }
+    return { task, session, note: note ?? peer.note ?? "", now: stop.at }
   })
   for (const [key, cmd] of outgoing) if (cmd.target === target && cmd.runId === runId) outgoing.delete(key)
   if (!stillConnected(binding)) return
@@ -391,6 +376,14 @@ export function sendCloudAction(peer: CloudPeer, action: LiveControlAction, loca
   })
 }
 
+function queuedCommands(personal: CloudSharedData.EntryInfo[]): QueuedCommand[] {
+  return personal.filter(({ key, value }) =>
+    key.startsWith(COMMAND) && value && typeof value.target === "string" &&
+    ["pause", "resume", "stop", "cancel"].includes(value.action) &&
+    validTime(value.at) && value.at <= Date.now() + 300000)
+    .map(({ key, value }) => ({ ...value, key }))
+}
+
 async function reconcile(store: CloudSharedData, binding: Binding) {
   await flushReceipts(store, binding)
   const entries = await store.entries()
@@ -399,12 +392,7 @@ async function reconcile(store: CloudSharedData, binding: Binding) {
   const finished = new Set(personal.filter(entry => entry.value?.done === true).map(entry => entry.key))
   const notes = new Map(personal.filter(entry => entry.key.startsWith(NOTE) && typeof entry.value?.text === "string")
     .map(entry => [entry.key, entry.value.text as string]))
-  const commands: QueuedCommand[] = personal.filter(({ key, value }) =>
-    key.startsWith(COMMAND) && value && typeof value.target === "string" &&
-    ["pause", "resume", "stop", "cancel"].includes(value.action) &&
-    validTime(value.at) && value.at <= Date.now() + 300000)
-    .map(({ key, value }) => ({ ...value, key }))
-    .sort((a, b) => a.at - b.at || a.key.localeCompare(b.key))
+  const commands = queuedCommands(personal).sort((a, b) => a.at - b.at || a.key.localeCompare(b.key))
   const incoming = commands.filter(command => command.target === binding.id)
   const previous = personal.find(entry => entry.key === DEVICE + binding.id)?.value
   const current = loadControlSnapshot()
@@ -416,10 +404,14 @@ async function reconcile(store: CloudSharedData, binding: Binding) {
     if (latest?.runId === current.runId && (latest.phase === "running" || latest.phase === "paused")) {
       await closeControlSession(current.runId, "stopped")
     }
-  } else if (current) applyOwnerNote(current.runId, notes.get(noteKey(binding.id, current.runId)))
-  if (incoming.length || !sameState(previous, deviceState(binding.id))) {
-    await checkPrivate(store, binding.account)
+  } else if (current) {
+    const note = notes.get(noteKey(binding.id, current.runId))
+    if (note !== undefined && note !== current.note) saveControlNote(current.runId, note)
   }
+  // 没有待处理指令且本机状态未变时复用快照；经过异步校验或操作后必须重读。
+  const snapshot = incoming.length ? null : deviceState(binding.id)
+  const needsSync = !snapshot || !sameState(previous, snapshot)
+  if (needsSync) await checkPrivate(store, binding.account)
   const chain = incoming.length ? commandChain(deviceState(binding.id), incoming) : []
   for (const value of chain) {
     if (!stillConnected(binding)) return
@@ -434,9 +426,9 @@ async function reconcile(store: CloudSharedData, binding: Binding) {
     }
   }
   if (!stillConnected(binding)) return
-  const local = deviceState(binding.id)
+  const local = needsSync ? deviceState(binding.id) : snapshot
   // 先确认新状态已写入，再移除命令；即使清理失败，版本也已变化，不能再次写日历。
-  if (!sameState(previous, local)) await store.put(DEVICE + binding.id, local)
+  if (needsSync && !sameState(previous, local)) await store.put(DEVICE + binding.id, local)
   if (!stillConnected(binding)) return
   const list: CloudPeer[] = []
   const pending = [...outgoing.values(), ...commands.filter(command => !outgoing.has(command.key))]
@@ -457,6 +449,7 @@ async function reconcile(store: CloudSharedData, binding: Binding) {
   }
   updateCache(list.sort((a, b) => a.id.localeCompare(b.id)))
   for (const command of incoming) {
+    if (local.clock?.saving && local.clock.runId === command.runId) continue
     if (matches(command, local)) continue
     // 同一批操作可能分次可见，保留依赖尚未送达的指令。
     if (command.after && local.clock?.runId === command.runId && !chain.includes(command) &&
@@ -468,6 +461,8 @@ async function reconcile(store: CloudSharedData, binding: Binding) {
       await store.remove(key)
     }
   }
+  await clearIdleReservations(store, binding, personal, local.clock?.runId)
+  return entries
 }
 
 // CloudKit 返回对象的键顺序不固定，以字段值判断是否需要上传。
@@ -482,10 +477,27 @@ function sameState(previous: DeviceState, local: DeviceState) {
   })
 }
 
-export async function syncCloud() {
+export async function syncCloud(finishingRunId?: string) {
   const binding = cloudBinding()
   if (!binding) return
-  await enqueue(() => reconcile(new CloudSharedData(binding.storeId), binding))
+  let preflight: StopPreflight | undefined
+  await enqueue(async () => {
+    const store = new CloudSharedData(binding.storeId)
+    const checkedAt = Date.now()
+    // 编辑完成笔记时并行核实账户。预约失败仍可在提交时走完整选举。
+    const verified = finishingRunId && checkPrivate(store, binding.account).then(() => true, () => false)
+    const entries = await reconcile(store, binding)
+    if (finishingRunId && entries && await verified && stillConnected(binding)) {
+      const state = deviceState(binding.id)
+      if (state.clock?.runId === finishingRunId && !state.clock.saving) {
+        // 编辑期间可能有新操作尚未触发云端通知，复用提交时的列表检查原计时版本。
+        preflight = await preflightStop(store, binding, finishingRunId, entries, checkedAt, latest =>
+          queuedCommands(latest.filter(entry => personalEntry(entry, binding))).some(command => matches(command, state)))
+          .catch(() => undefined)
+      }
+    }
+  })
+  return preflight
 }
 
 // 这里只发布本机结果，跨端操作由同步流程统一处理。
@@ -496,8 +508,7 @@ export async function publishCloudState() {
     await enqueue(async () => {
       if (!stillConnected(binding)) return
       const store = new CloudSharedData(binding.storeId)
-      await checkPrivate(store, binding.account)
-      await flushReceipts(store, binding)
+      await flushReceipts(store, binding, true)
       if (!stillConnected(binding)) return
       const snapshot = loadControlSnapshot()
       if (snapshot?.note && (snapshot.phase === "running" || snapshot.phase === "paused")) {

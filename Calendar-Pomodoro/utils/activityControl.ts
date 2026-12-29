@@ -58,8 +58,9 @@ export type SaveCheckpoints = {
   onSegmentSaved?: (index: number, endAt: number) => void;
 };
 
-export async function saveCompletedSession(task: Task, session: TimerSession, noteDraft: string, now: number, options?: SaveCheckpoints) {
-  const calendar = await resolveTaskCalendar(task);
+export async function saveCompletedSession(task: Task, session: TimerSession, noteDraft: string, now: number,
+  options?: SaveCheckpoints & { calendar?: Calendar }) {
+  const calendar = options?.calendar ?? await resolveTaskCalendar(task);
   if (!calendar?.isForEvents || !calendar.allowsContentModifications) throw new Error("关联日历不可写，计时尚未结束");
   const { total, segments } = completedSession(session, now);
   const overallStart = segments[0]?.startAt ?? session.sessionStartAt;
