@@ -1,16 +1,22 @@
 {
-  "entry" : "index.tsx",
-  "author" : {
-    "name" : "ios151",
-    "homepage" : "https:\/\/github.com\/ios151",
-    "email" : null
+  "iconImage" : "https:\/\/raw.githubusercontent.com\/BlackCCCat\/Scripting-Scripts\/refs\/heads\/main\/src\/wloc.png",
+  "name" : "WLOC ",
+  "description" : "通过 Loopback 调用苹果开发者接口模拟本机定位。界面基于 BlackCCCat 的同名脚本",
+  "remoteResource" : {
+    "hash" : "9c3d547515ceb6bc2a5bbf6608a32f46",
+    "url" : "https:\/\/github.com\/BlackCCCat\/Scripting-Scripts\/releases\/download\/latest\/WLOC.scripting",
+    "autoUpdateInterval" : 3600
   },
-  "icon" : "location.fill",
+  "version" : "3.1.0",
   "permissions" : [
     "localDevVPN",
     "location"
   ],
-  "iconImage": "https://raw.githubusercontent.com/BlackCCCat/Scripting-Scripts/refs/heads/main/src/wloc.png",
+  "icon" : "location.fill",
+  "intentInputTypes" : [
+    "URLs",
+    "Text"
+  ],
   "color" : "rgba(52, 199, 89,1)",
   "runInApp" : true,
   "contributors" : [
@@ -25,38 +31,32 @@
       "homepage" : "https:\/\/github.com\/BlackCCCat\/Scripting-Scripts"
     }
   ],
-  "version" : "3.1.0",
-  "intentInputTypes" : [
-    "URLs",
-    "Text"
-  ],
-  "remoteResource" : {
-    "hash" : "",
-    "autoUpdateInterval" : 3600,
-    "url" : "https://github.com/BlackCCCat/Scripting-Scripts/releases/download/latest/WLOC.scripting"
+  "localizedDescriptions" : {
+    "fr" : "",
+    "zh" : "通过 Loopback 调用苹果开发者接口模拟本机定位。界面基于 BlackCCCat 的同名脚本",
+    "pt" : "",
+    "de" : "",
+    "it" : "",
+    "ru" : "",
+    "es" : "",
+    "en" : "Simulate this device's location using Loopback and Apple's developer interface. UI based on BlackCCCat's script",
+    "ja" : ""
   },
   "localizedNames" : {
-    "de" : "",
-    "ja" : "",
     "fr" : "",
+    "zh" : "WLOC 虚拟定位",
     "pt" : "",
     "it" : "",
+    "ru" : "",
+    "de" : "",
     "es" : "",
     "en" : "WLOC",
-    "ru" : "",
-    "zh" : "WLOC 虚拟定位"
+    "ja" : ""
   },
-  "name" : "WLOC ",
-  "description" : "通过 Loopback 调用苹果开发者接口模拟本机定位。界面基于 BlackCCCat 的同名脚本",
-  "localizedDescriptions" : {
-    "es" : "",
-    "ru" : "",
-    "en" : "Simulate this device's location using Loopback and Apple's developer interface. UI based on BlackCCCat's script",
-    "it" : "",
-    "zh" : "通过 Loopback 调用苹果开发者接口模拟本机定位。界面基于 BlackCCCat 的同名脚本",
-    "ja" : "",
-    "pt" : "",
-    "fr" : "",
-    "de" : ""
-  }
+  "author" : {
+    "email" : null,
+    "homepage" : "https:\/\/github.com\/BlackCCCat\/Scripting-Scripts",
+    "name" : "BlackCCCat"
+  },
+  "entry" : "index.tsx"
 }
