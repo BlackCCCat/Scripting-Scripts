@@ -29,7 +29,7 @@ let coreHapticsClickUnavailable = false;
 const reusableHapticPlayers = new Map<string, HapticPlayerPool>();
 let reusableClickPlayers: HapticPlayerPool | null = null;
 let lastSystemClickAt = 0;
-let cachedGraphemeSegmenter: any = null;
+let cachedGraphemeSegmenter: Intl.Segmenter | undefined;
 const queuedKeyboardActions: Array<() => void> = [];
 const queuedKeyboardActionYieldModes: number[] = [];
 const queuedKeyboardActionDiagnostics: Array<
@@ -856,20 +856,49 @@ export function nearestHitTarget(
   return bestDistance <= fallbackThresholdSquared ? best : null;
 }
 
+function graphemeSegments(text: string) {
+  if (typeof Intl === "undefined" || typeof Intl.Segmenter !== "function") {
+    return null;
+  }
+  cachedGraphemeSegmenter ??= new Intl.Segmenter(undefined, {
+    granularity: "grapheme",
+  });
+  return cachedGraphemeSegmenter.segment(text);
+}
+
+const needsSegmentation = /[^\x20-\x7e\u3400-\u9fff]/;
+
+// A single visible step can span several UTF-16 units in the host document.
+export function adjacentGraphemeLength(text: string, direction: -1 | 1) {
+  if (text.length < 2) return text.length;
+  const index = direction < 0 ? text.length - 1 : 0;
+  if (
+    !needsSegmentation.test(text[index]) &&
+    !needsSegmentation.test(text[index + direction])
+  ) return 1;
+  const edge = graphemeSegments(text)?.containing?.(index);
+  if (edge) return edge.segment.length;
+  // Without Intl.Segmenter, still avoid splitting a surrogate pair.
+  return text.codePointAt(direction < 0 ? text.length - 2 : 0)! > 0xffff ? 2 : 1;
+}
+
+// deleteBackward consumes one character, not one UTF-16 unit.
+export function graphemeCount(text: string) {
+  if (!needsSegmentation.test(text)) return text.length;
+  let count = 0;
+  for (const _ of graphemeSegments(text) ?? text) count += 1;
+  return count;
+}
+
 export function estimatedTextWidth(
   text: string,
   fontSize: number,
   fallbackCharWidth: number,
 ) {
   let total = 0;
-  const Segmenter = (Intl as any).Segmenter;
-  const segments: string[] = typeof Segmenter === "function"
-    ? Array.from(
-      (cachedGraphemeSegmenter ??= new Segmenter(undefined, {
-        granularity: "grapheme",
-      })).segment(text),
-      (item: any) => item.segment,
-    )
+  const graphemes = graphemeSegments(text);
+  const segments = graphemes
+    ? Array.from(graphemes, (item) => item.segment)
     : Array.from(text);
   for (const segment of segments) {
     if (

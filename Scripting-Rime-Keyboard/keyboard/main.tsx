@@ -77,16 +77,21 @@ import {
 } from "./t9Pinyin";
 import type { KeyHitTarget } from "./types";
 import {
+  displayedPreeditCursor,
   EMPTY_KEYBOARD_RIME_STATE,
   type KeyboardRimeState,
+  rimeMarkedTextLocation,
   RimeViewStateController,
+  withT9VisualDelimiters,
 } from "./rimeViewState";
 import {
+  adjacentGraphemeLength,
   clearQueuedKeyboardActions,
   createTouchIntentMachine,
   disposeConfiguredHaptics,
   enqueueKeyboardAction,
   getCurrentKeyboardActionDiagnosticContext,
+  graphemeCount,
   hapticInterval,
   isBackspaceLongPressDrag,
   keyboardActionDiagnosticTimestamp,
@@ -360,27 +365,6 @@ function t9LocalPreeditDisplay(
     Boolean,
   );
   return t9GreedyPinyinDisplay({ digits: filter.digits, selected }) || null;
-}
-
-function withT9VisualDelimiters(text: string, positions: number[]) {
-  if (!text || positions.length === 0) return text;
-  let output = text;
-  let inserted = 0;
-  const sorted = [...new Set(positions)]
-    .filter((position) => position > 0)
-    .sort((a, b) => a - b);
-  for (const position of sorted) {
-    const index = Math.min(output.length, position + inserted);
-    if (output[index - 1] === "'" || output[index] === "'") continue;
-    output = `${output.slice(0, index)}'${output.slice(index)}`;
-    inserted += 1;
-  }
-  return output;
-}
-
-function t9VisualDelimiterOffset(cursor: number, positions: number[]) {
-  return positions.filter((position) => position > 0 && position <= cursor)
-    .length;
 }
 
 export function KeyboardView(props: {
@@ -825,32 +809,19 @@ function KeyboardContent(props: {
   }
 
   function updateMarkedText(
-    ctx: Rime.Context | null,
-    committed: boolean,
-    forceUnmark = false,
+    preedit: string,
+    cursor: number,
+    forceUnmark: boolean,
   ) {
-    if (forceUnmark || !settings.inlinePreedit || committed || !ctx?.preedit) {
+    if (forceUnmark || !settings.inlinePreedit || !preedit) {
       try {
         CustomKeyboard.unmarkText();
       } catch {}
       return;
     }
     try {
-      CustomKeyboard.setMarkedText(
-        ctx.preedit,
-        ctx.cursorPos ?? ctx.preedit.length,
-        0,
-      );
+      CustomKeyboard.setMarkedText(preedit, cursor, 0);
     } catch {}
-  }
-
-  function displayedPreeditCursor(preedit: string, cursor: number) {
-    const safeCursor = Math.min(preedit.length, Math.max(0, cursor));
-    const tipStart = preedit.indexOf("〔");
-    if (tipStart > 0 && preedit.indexOf("〕", tipStart + 1) > tipStart) {
-      return Math.min(safeCursor, tipStart);
-    }
-    return safeCursor;
   }
 
   function refresh(session = sessionRef.current, options: RefreshOptions = {}) {
@@ -871,25 +842,22 @@ function KeyboardContent(props: {
       ? performanceNow() - commitStartedAt
       : undefined;
     const markedStartedAt = performanceSample ? performanceNow() : 0;
+    const nextPreedit = ctx?.preedit ?? "";
+    const cursor = rimeMarkedTextLocation(nextPreedit, ctx?.cursorPos);
     updateMarkedText(
-      ctx,
-      committed,
-      Boolean(options.suppressInlineMarkedText) ||
+      nextPreedit,
+      cursor,
+      committed || Boolean(options.suppressInlineMarkedText) ||
         suppressSchemaMenuInlineRef.current,
     );
     const markedTextMs = performanceSample
       ? performanceNow() - markedStartedAt
       : undefined;
-    const nextPreedit = ctx?.preedit ?? "";
-    const nextCursor = displayedPreeditCursor(
-      nextPreedit,
-      ctx?.cursorPos ?? nextPreedit.length,
-    );
     const nextCandidates = menu?.candidates ?? [];
     const metadata = rimeMetadataRef.current;
     const nextRimeState = {
       preedit: nextPreedit,
-      preeditCursor: nextCursor,
+      preeditCursor: displayedPreeditCursor(nextPreedit, cursor),
       candidates: nextCandidates,
       highlightedIdx: menu?.highlightedIndex ?? 0,
       pageNo: menu?.pageNo ?? 0,
@@ -1488,14 +1456,11 @@ function KeyboardContent(props: {
     return moved;
   }
 
-  function moveHostCursorByDrag(direction: number) {
-    if (direction < 0 && !(CustomKeyboard.textBeforeCursor ?? "")) {
-      return false;
-    }
-    if (direction > 0 && !(CustomKeyboard.textAfterCursor ?? "")) {
-      return false;
-    }
-    if (!moveCursorSafely(direction)) return false;
+  function moveHostCursorByDrag(direction: -1 | 1) {
+    const text = direction < 0
+      ? CustomKeyboard.textBeforeCursor
+      : CustomKeyboard.textAfterCursor;
+    if (!text || !moveCursorSafely(direction, text)) return false;
     playCursorMoveFeedback();
     return true;
   }
@@ -1859,8 +1824,10 @@ function KeyboardContent(props: {
       );
     } else {
       if (consumeSelectAllForDeletion()) return;
-      const before = CustomKeyboard.textBeforeCursor ?? "";
-      deletedTextRef.current = before.slice(-1) || deletedTextRef.current;
+      const before = CustomKeyboard.textBeforeCursor;
+      if (before) {
+        deletedTextRef.current = before.slice(-adjacentGraphemeLength(before, -1));
+      }
       CustomKeyboard.deleteBackward();
     }
   }
@@ -1903,7 +1870,7 @@ function KeyboardContent(props: {
     }
   }
 
-  function startRepeatingCursorMove(offset: number) {
+  function startRepeatingCursorMove(offset: -1 | 1) {
     stopRepeatingCursorMove();
     stopRepeatingBackspace();
     const repeatToken = ++cursorRepeatTokenRef.current;
@@ -2332,12 +2299,10 @@ function KeyboardContent(props: {
     return joined || CustomKeyboard.allText || "";
   }
 
-  function deleteDeletableTextAroundCursor(): string {
-    const text = selectedTextSnapshot();
+  function deleteDeletableTextAroundCursor(text = selectedTextSnapshot()): string {
     if (!text) return "";
-    const before = CustomKeyboard.textBeforeCursor ?? "";
     const after = CustomKeyboard.textAfterCursor ?? "";
-    const deleteCount = before.length + after.length || text.length;
+    const deleteCount = graphemeCount(text);
     if (after.length > 0) CustomKeyboard.moveCursor(after.length);
     for (let i = 0; i < deleteCount; i += 1) CustomKeyboard.deleteBackward();
     return text;
@@ -2417,11 +2382,7 @@ function KeyboardContent(props: {
         return true;
       }
 
-      const after = CustomKeyboard.textAfterCursor?.length ?? 0;
-      if (after > 0) moveCursorSafely(after, true);
-      for (let i = 0; i < text.length; i += 1) {
-        CustomKeyboard.deleteBackward();
-      }
+      deleteDeletableTextAroundCursor(text);
       CustomKeyboard.setMarkedText(text, 0, text.length);
       setSelectAllActive(true);
       return true;
@@ -2440,7 +2401,7 @@ function KeyboardContent(props: {
       if (CustomKeyboard.selectedText === snapshot.text) {
         CustomKeyboard.insertText(snapshot.text);
         const cursorFromEnd = snapshot.text.length - snapshot.cursorBefore;
-        if (cursorFromEnd !== 0) moveCursorSafely(-cursorFromEnd, true);
+        if (cursorFromEnd !== 0) CustomKeyboard.moveCursor(-cursorFromEnd);
       } else {
         try {
           CustomKeyboard.unmarkText();
@@ -2477,9 +2438,13 @@ function KeyboardContent(props: {
     return true;
   }
 
-  function moveCursorSafely(offset: number, force = false) {
-    if (!force && clearSelectAllForCursorMove(offset)) return false;
-    CustomKeyboard.moveCursor(offset);
+  function moveCursorSafely(direction: -1 | 1, adjacentText?: string) {
+    if (clearSelectAllForCursorMove(direction)) return false;
+    const text = adjacentText ?? (direction < 0
+      ? CustomKeyboard.textBeforeCursor
+      : CustomKeyboard.textAfterCursor);
+    const units = text ? adjacentGraphemeLength(text, direction) : 1;
+    CustomKeyboard.moveCursor(direction * units);
     return true;
   }
 
@@ -2503,7 +2468,7 @@ function KeyboardContent(props: {
       }
       clearSelectAllStateForExternalAction();
       deletedTextRef.current = text;
-      deleteDeletableTextAroundCursor();
+      deleteDeletableTextAroundCursor(text);
     } catch {}
   }
 
@@ -2711,25 +2676,13 @@ function KeyboardContent(props: {
       : null,
     [isT9Keyboard, t9Preedit, t9FilterState, t9CandidatePinyinFilter],
   );
-  const keyboardPreedit = isT9Keyboard
-    ? withT9VisualDelimiters(
-      localT9PreeditDisplay ?? t9Preedit,
-      localT9PreeditDisplay ? [] : t9DelimiterVisualPositions,
-    )
-    : "";
-  const safePreeditCursor = Math.min(
-    keyboardPreedit.length,
-    Math.max(
-      0,
-      localT9PreeditDisplay ? keyboardPreedit.length : t9PreeditCursor +
-        (isT9Keyboard
-          ? t9VisualDelimiterOffset(
-            t9PreeditCursor,
-            t9DelimiterVisualPositions,
-          )
-          : 0),
-    ),
-  );
+  const delimited = isT9Keyboard && !localT9PreeditDisplay &&
+      t9DelimiterVisualPositions.length > 0
+    ? withT9VisualDelimiters(t9Preedit, t9PreeditCursor, t9DelimiterVisualPositions)
+    : null;
+  const keyboardPreedit = localT9PreeditDisplay ?? delimited?.text ?? t9Preedit;
+  const safePreeditCursor = localT9PreeditDisplay?.length ?? delimited?.cursor ??
+    t9PreeditCursor;
   const showNextKeyboardButton = useMemo(() => Device.isiPad, []);
   const bodyRowSpacing = 6;
   const visibleBodyRowCount = (settings.showFunctionRow ? 1 : 0) + 4;
