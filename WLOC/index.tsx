@@ -66,7 +66,7 @@ import { FavoritesPage } from "./pages/FavoritesPage";
 import { DiagnosticsPage } from "./pages/DiagnosticsPage";
 import { SearchPage } from "./pages/SearchPage";
 import { AboutPage } from "./pages/AboutPage";
-import { MovementPanel, type MovementSelection } from "./pages/MovementPanel";
+import { MovementPanel } from "./pages/MovementPanel";
 import { JoystickPad } from "./pages/JoystickPad";
 import { MessageSheet, type MessageAction, type MessageTone } from "./pages/MessageSheet";
 import {
@@ -80,10 +80,10 @@ import { releaseKeepAlive, retainKeepAlive } from "./utils/keepalive";
 import { debugLog, describeError } from "./core/debug";
 import { restoreRealLocation, startLocationSession, type LocationSessionHandle } from "./core/session";
 import type { DriftFix } from "./core/drift";
-import { defaultSpeed, joystickStep, modeInfo, PathWalker, type MovementMode, type WalkState } from "./core/movement";
+import { defaultSpeed, joystickStep, modeInfo, PathWalker, type MovementMode, type MovementSelection, type WalkState } from "./core/movement";
 import { parseGPX } from "./core/gpx";
-import { distanceBetween } from "./core/geo";
-import { delay, withTimeout } from "./core/stream";
+import { pathPreview, point, type RouteDraft, type RoutePreview } from "./core/route";
+import { delay } from "./core/stream";
 import { DEFAULT_GLOBAL_ENDPOINT, reverseGlobalPlace } from "./api/searchApi";
 import { SimulationLiveActivity, type SimulationState } from "./live_activity";
 
@@ -132,13 +132,6 @@ const RECONNECT_TRIES = 5;
  * 没有可以关闭的模态，也不该调 `Script.exit()`。
  */
 const IS_HOME_TAB = Script.env === "home_screen";
-
-interface PlannedRoute {
-  name?: string;
-  coordinates: Coordinate[];
-  distance: number;
-  travelTime: number;
-}
 
 export interface AppProps {
   /**
@@ -192,11 +185,9 @@ export function App({ shared }: AppProps = {}) {
     selectionRef.current = choice;
     setSelection(choice);
   }
-  /** 规划出的全部方案，选中的那条才是要走的。 */
-  const [routes, setRoutes] = useState<PlannedRoute[]>([]);
-  const [routeIndex, setRouteIndex] = useState(0);
-  /** 路线起点；null 表示用当前真实位置。 */
-  const [routeStart, setRouteStart] = useState<Coordinate | null>(null);
+  // 路线编辑独立于主地图选点。预览与移动面板共享同一份折线和选中索引。
+  const routeDraft = useObservable<RouteDraft>({ start: null, end: null, kind: "road" });
+  const routePreview = useObservable<RoutePreview | null>(null);
   const [drawnPath, setDrawnPath] = useState<Coordinate[]>([]);
   /**
    * 手绘模式：开着的时候，点地图就是落一个点。
@@ -247,7 +238,7 @@ export function App({ shared }: AppProps = {}) {
 
   // 当前选点（来自搜索/链接解析/收藏），供 MapPage 监听并跳转
   const pendingCoord = useObservable<PickTarget | null>(null);
-  /** 把镜头移到这个点（摇杆卡片上的准星）。保留当前缩放，不动选中点。 */
+  /** 移动开始或点击摇杆准星时居中，保留缩放和选点。 */
   const recenterCoord = useObservable<Coordinate | null>(null);
 
   // 坐标状态（App 层管理）
@@ -1380,129 +1371,20 @@ export function App({ shared }: AppProps = {}) {
     movementTimer.setValue(timer);
   }
 
-  async function handlePlanRoute(choice: MovementSelection): Promise<void> {
-    if (!coordReady.value) throw new Error("请先在地图上选择终点");
-
-    const began = Date.now();
-    const lap = (tag: string) => debugLog("route", `${tag}（累计 ${Date.now() - began}ms）`);
-
-    let start = routeStart;
-    if (start) {
-      lap("起点已手动指定");
-    } else if (activeLoc.value) {
-      /*
-        正在模拟时，「当前位置」就是我们自己下发的那个坐标，直接拿来用。
-
-        不能去问 Location：模拟中它返回什么由系统说了算，实测会给一个几小时前的
-        缓存——曾经出现过起点落在一千多公里外的陈旧位置上，然后用步行方式
-        去规划，MapKit 自然算不出来。而且这还白等一次定位。
-      */
-      start = { latitude: activeLoc.value.latitude, longitude: activeLoc.value.longitude };
-      lap("起点取自当前模拟位置");
-    } else {
-      /*
-        没在模拟，才去问真实定位。
-
-        这里坚持 `forceRequest`：缓存返回得快，但可能是上一个城市的，
-        拿它当起点规划出来的路线完全是错的。宁可等，也有超时兜底。
-      */
-      setStatusMsg("定位起点…");
-      lap("开始取当前位置");
-      const gps = await withTimeout(
-        Location.requestCurrent({ forceRequest: true }),
-        12000,
-        "取当前位置超时，请在「移动」面板里手动把选中的点设为起点",
-      );
-      lap(`取到当前位置 ${gps ? "成功" : "为空"}`);
-      if (!gps) throw new Error("取不到当前位置，请手动指定起点");
-      // GPS 是 WGS-84，而终点取自地图（地图系），规划前要统一到地图系。
-      start = fromDeviceCoordinate(gps.latitude, gps.longitude);
+  function showRoute(preview: RoutePreview) {
+    // 新路线成功后才清除手绘标记，取消选点或规划失败不丢手绘数据。
+    if (drawnRef.current.length) {
+      drawnRef.current = [];
+      setDrawnPath([]);
     }
-
-    const transport = modeInfo(choice.mode).transportType;
-    const straight = distanceBetween(start, { latitude: coordLat.value, longitude: coordLng.value });
-    debugLog(
-      "route",
-      `规划 ${transport}：${start.latitude.toFixed(5)}, ${start.longitude.toFixed(5)}` +
-        ` → ${coordLat.value.toFixed(5)}, ${coordLng.value.toFixed(5)}，直线 ${(straight / 1000).toFixed(2)} km`,
-    );
-
-    // 步行方式在长距离上 MapKit 经常算很久甚至算不出来，先提醒一句。
-    if (transport === "walking" && straight > 50_000) {
-      debugLog("route", "注意：步行方式 + 超过 50 km，MapKit 很可能拒绝或极慢");
-    }
-
-    setStatusMsg("规划路线…");
-    lap("调用 MapDirections.calculate");
-    // 没有超时参数，自己包一层——不然算不出来会一直挂着，界面上看不出任何动静。
-    const result = await withTimeout(
-      MapDirections.calculate({
-        source: { latitude: start.latitude, longitude: start.longitude },
-        destination: { latitude: coordLat.value, longitude: coordLng.value },
-        transportType: transport,
-        requestsAlternateRoutes: true,
-      }),
-      30000,
-      `路线规划超时（${modeInfo(choice.mode).label} · 直线 ${(straight / 1000).toFixed(0)} km）。` +
-        "距离太远或该方式没有可用路线时会这样——换个交通方式，或者把起点终点拉近一点。",
-    );
-    lap(`calculate 返回 ${result.routes.length} 条`);
-
-    const usable = result.routes
-      .filter((item) => item.coordinates.length >= 2)
-      .map((item) => ({
-        name: item.name,
-        coordinates: item.coordinates.map((c) => ({ latitude: c.latitude, longitude: c.longitude })),
-        distance: item.distance,
-        travelTime: item.expectedTravelTime,
-      }));
-    debugLog(
-      "route",
-      `可用 ${usable.length} 条：` +
-        usable.map((r) => `${(r.distance / 1000).toFixed(2)}km/${Math.round(r.travelTime / 60)}min`).join("、"),
-    );
-    if (usable.length === 0) throw new Error("没有找到可用路线");
-
-    // 路线换成别的来源了，手绘那几个编号点必须跟着清掉——
-    // 不然地图上会同时出现「上一次手绘的 ①②③④」和「这次规划的折线」，
-    // 看起来像是编号标错了位置。
-    applyDrawnPath([]);
-    setRoutes(usable);
-    setRouteIndex(0);
-    updateSelection(choice);
-    setStatusMsg("");
-    lap("完成");
-  }
-
-  function handleSelectRoute(index: number) {
-    if (index >= 0 && index < routes.length) setRouteIndex(index);
-  }
-
-  function handleStartRoute(choice: MovementSelection) {
-    const chosen = routes[routeIndex];
-    if (!chosen) return;
-    void startWalking(chosen.coordinates, choice, "沿路线移动");
-  }
-
-  // ── 起点与手绘路径 ────────────────────────────────────────────────
-
-  function handleUseSelectionAsStart() {
-    if (!coordReady.value) return;
-    setRouteStart({ latitude: coordLat.value, longitude: coordLng.value });
-    fireToast("已把选中的点设为起点");
-  }
-
-  function handleResetStart() {
-    setRouteStart(null);
-    fireToast("起点改回当前位置");
+    routePreview.setValue(preview);
   }
 
   /** 点列变了就同步画出来——复用路线折线那条通道。 */
   function applyDrawnPath(next: Coordinate[]) {
     drawnRef.current = next;
     setDrawnPath(next);
-    setRoutes(next.length > 0 ? [{ coordinates: next, distance: 0, travelTime: 0 }] : []);
-    setRouteIndex(0);
+    routePreview.setValue(next.length > 0 ? pathPreview(next) : null);
   }
 
   function appendDrawnPoint(lat: number, lng: number) {
@@ -1552,9 +1434,7 @@ export function App({ shared }: AppProps = {}) {
     // GPX 按规范是 WGS-84，转成地图系后画在地图上才对得上。
     const path = track.coordinates.map((point) => fromDeviceCoordinate(point.latitude, point.longitude));
 
-    applyDrawnPath([]);
-    setRoutes([{ coordinates: path, distance: 0, travelTime: 0 }]);
-    setRouteIndex(0);
+    showRoute(pathPreview(path));
     await startWalking(path, choice, track.name ? `GPX · ${track.name}` : "GPX 轨迹");
   }
 
@@ -1744,25 +1624,27 @@ export function App({ shared }: AppProps = {}) {
         return (
           <MovementPanel
             initial={selection}
-            routes={routes.map((item, index) => ({
-              label: item.name?.trim() || `方案 ${index + 1}`,
-              detail: describeRoute(item),
-            }))}
-            selectedRouteIndex={routeIndex}
-            onSelectRoute={handleSelectRoute}
-            hasDestination={coordReady.value}
-            startLabel={
-              routeStart
-                ? formatLatLng(routeStart.latitude, routeStart.longitude)
-                : "当前真实位置"
-            }
+            editor={{
+              draft: routeDraft,
+              preview: routePreview,
+              selected: selectedPoint ? point(selectedPoint, placeName.trim() || "主地图选点") : null,
+              active: () => activeLoc.value,
+              favorites,
+              globalEndpoint: settings.globalSearchEndpoint.trim() || DEFAULT_GLOBAL_ENDPOINT,
+              onPreview: (result, choice) => {
+                showRoute(result);
+                if (result.roadKey && movementKindRef.current === "none") updateSelection(choice);
+              },
+              onStart: (path, choice, title) => {
+                recenterCoord.setValue(path[0]);
+                void startWalking(path, choice, title).catch(e => {
+                  showMessage(`启动移动失败：${e instanceof Error ? e.message : String(e)}`);
+                });
+              },
+            }}
             drawnCount={drawnPath.length}
-            onPlanRoute={handlePlanRoute}
-            onStartRoute={handleStartRoute}
             onImportGPX={handleImportGPX}
             onStartJoystick={handleStartJoystick}
-            onUseSelectionAsStart={handleUseSelectionAsStart}
-            onResetStart={handleResetStart}
             onBeginDrawing={handleBeginDrawing}
             onAddDrawnPoint={handleAddDrawnPoint}
             onUndoDrawnPoint={handleUndoDrawnPoint}
@@ -1775,18 +1657,11 @@ export function App({ shared }: AppProps = {}) {
     }
   }
 
-  function describeRoute(item: PlannedRoute): string {
-    if (item.distance <= 0) return `${item.coordinates.length} 个点`;
-    const km = (item.distance / 1000).toFixed(2);
-    // 按所选速度自己算耗时——地图给的是按真实路况估的，与要走的速度对不上。
-    const minutes = Math.max(1, Math.round(item.distance / selection.speed.metresPerSecond / 60));
-    return `${km} km · 按当前速度约 ${minutes} 分钟`;
-  }
-
-  const sheetContent = buildSheetContent(sheetKind.value);
   const selectedPoint = coordReady.value
     ? { latitude: coordLat.value, longitude: coordLng.value }
     : null;
+  const sheetContent = buildSheetContent(sheetKind.value);
+  const preview = routePreview.value;
   const topBtnSize = 24;
   const topBtnPadding = 9;
 
@@ -1994,8 +1869,8 @@ export function App({ shared }: AppProps = {}) {
           coordLng={coordLng}
           activeLoc={activeLoc}
           layer={layer}
-          routes={routes.map((item) => item.coordinates)}
-          selectedRouteIndex={routeIndex}
+          routes={preview?.lines.map(line => line.coordinates) ?? []}
+          selectedRouteIndex={preview?.index ?? 0}
           driftFix={driftFix}
           drawnPath={drawnPath}
           onCoordChange={handleCoordChange}

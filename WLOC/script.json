@@ -25,7 +25,7 @@
       "homepage" : "https:\/\/github.com\/BlackCCCat\/Scripting-Scripts"
     }
   ],
-  "version" : "3.0.0",
+  "version" : "3.1.0",
   "intentInputTypes" : [
     "URLs",
     "Text"

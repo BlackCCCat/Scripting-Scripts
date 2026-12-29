@@ -77,14 +77,7 @@ export function MapPage({
   // POI 选点
   const mapSelection = useObservable<MapSelectionValue | null>(null);
 
-  /**
-   * 当前可视跨度。
-   *
-   * 跟随镜头时必须沿用它。写死 DEFAULT_SPAN 的话，摇杆每走一步都会把用户
-   * 刚放大的视野拽回默认值——表现就是「地图自己缩回去了」。
-   *
-   * 回写成哪种形态由 MapKit 自己定，四种都得能取到跨度。
-   */
+  /** 居中时保留缩放，兼容 MapKit 回写的不同镜头形态。 */
   function currentSpan(): { latitudeDelta: number; longitudeDelta: number } {
     const pos = cameraPosition.value;
     if (pos.region) return pos.region.span;
@@ -131,20 +124,7 @@ export function MapPage({
     return () => pendingCoord.unsubscribe(cb);
   }, []);
 
-  /*
-   * 居中到当前位置。**只在用户主动要求时**（摇杆卡片上的准星按钮）。
-   *
-   * 这里曾经是「摇杆走一步就跟一步」的自动跟随，试过两版都不行：
-   * 每个 tick 写一次 cameraPosition 会直接顶掉用户正在做的捏合和平移，
-   * 手势刚开始就被按回去；改成只在快出视野时才跟，用户一平移就立刻越界、
-   * 照样被拽回中间。根子在于「谁控制相机」，不是判断条件松紧。
-   *
-   * 推摇杆的人本来就盯着地图、自己掌握节奏，不需要我们替他摆镜头。
-   * 走出视野了点一下准星，或者自己滑一把。
-   *
-   * 和 pendingCoord 的区别：那个是「跳到这儿去」，要把缩放规整回默认、
-   * 顺带把选中点也挪过去；这个保留用户当前的缩放，也不动选中点。
-   */
+  // 启动路线或点击摇杆准星时只居中一次，不随移动刷新镜头，以免打断平移和缩放。
   useEffect(() => {
     const cb = (target: Coordinate | null) => {
       if (!target) return;

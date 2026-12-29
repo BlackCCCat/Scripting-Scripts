@@ -14,7 +14,13 @@ export interface MovementSpeed {
   metresPerSecond: number;
 }
 
-export interface MovementModeInfo {
+export interface MovementSelection {
+  mode: MovementMode;
+  speed: MovementSpeed;
+  lapPlan: LapPlan;
+}
+
+interface MovementModeInfo {
   key: MovementMode;
   label: string;
   systemImage: string;
@@ -81,7 +87,7 @@ export function defaultSpeed(mode: MovementMode): MovementSpeed {
   return speeds[Math.min(1, speeds.length - 1)];
 }
 
-export const CUSTOM_SPEED_TITLE = "自定义";
+const CUSTOM_SPEED_TITLE = "自定义";
 
 export function isCustomSpeed(speed: MovementSpeed): boolean {
   return speed.title === CUSTOM_SPEED_TITLE;

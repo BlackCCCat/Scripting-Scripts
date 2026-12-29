@@ -4,8 +4,7 @@ import {
 } from "scripting";
 import type { Coordinate, SessionState } from "../types";
 import type { DriftFix } from "../core/drift";
-import { modeInfo, type WalkState } from "../core/movement";
-import type { MovementSelection } from "./MovementPanel";
+import { modeInfo, type MovementSelection, type WalkState } from "../core/movement";
 import { DriftCoordinates, TargetCoordinates } from "./CoordinateRows";
 import { buttonSurface, cardPhase, cardSurface, phases, type MovementKind } from "./CardGlass";
 
