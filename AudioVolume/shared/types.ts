@@ -15,7 +15,7 @@ export type Page = Sound & {
   playing: boolean
 }
 
-export type AudioProcess = {objectID: number, pid: number, bundleIdentifier: string | null, name: string}
+export type AudioProcess = {objectID: number, pid: number, hostBundle?: string, bundleIdentifier: string | null, name: string}
 
 export type Source = {
   id: string

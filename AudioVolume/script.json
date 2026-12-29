@@ -1,7 +1,7 @@
 {
   "name": "AudioVolume",
   "entry": "index.tsx",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "通过 Core Audio 进程 Tap 和原生音频引擎在 Mac 上调节系统、应用和网页音量。",
   "icon": "speaker.wave.2.fill",
   "color": "systemBlue",

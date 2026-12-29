@@ -7,6 +7,7 @@ export type Source = {
   targets: Target[]
   snapshot?: SourceSnapshot
   inactive?: boolean
+  metering?: boolean
 }
 export type AudioRoute = {
   prepare(): void
@@ -26,6 +27,7 @@ type Channel = {
   route: AudioRoute
   ready: boolean
   guard?: { dispose(): void }
+  idleSince?: number
   waiting?: string
   retired?: boolean
   restore?: () => void
@@ -98,8 +100,14 @@ export class Mixer {
     this.listeners.clear()
     this.reset()
   }
-  verify() {
+  verify(now = Date.now()) {
     for (const c of this.channels.values()) {
+      // Ignore brief slider crossings. A muted channel at 100% still needs its tap.
+      if (c.idleSince != null && now - c.idleSince >= 1200) {
+        this.release(c)
+        this.emit()
+        continue
+      }
       if (c.waiting !== undefined) {
         const key = this.routeKey(c)
         if (key === null) {
@@ -262,6 +270,7 @@ export class Mixer {
       if (c) {
         if (level != null) c.level = level
         if (patch.muted != null) c.muted = patch.muted
+        c.idleSince = !c.source.metering && c.level === 100 && !c.muted ? c.idleSince ?? Date.now() : undefined
         if (c.ready) c.route.gain(c.muted ? 0 : c.level / 100)
         this.emit()
         return

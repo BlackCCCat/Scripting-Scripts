@@ -1,3 +1,4 @@
+import { deviceLocks } from "./services/DeviceLocks"
 import { Button, Image, MacMenuBar, MacMenuBarStatus, Script, useEffect } from "scripting"
 import { browsers } from "./hooks/usePlayback"
 import { checkAccess } from "./macos/Native"
@@ -10,7 +11,11 @@ let presenting = false
 let mounted = false
 
 function monitor() {
-  if (mounted && !presenting && access.ready) browsers.start()
+  if (mounted && !presenting && access.ready) {
+    deviceLocks.start()
+    browsers.start()
+    mixer.background()
+  }
 }
 
 function shutdown() {

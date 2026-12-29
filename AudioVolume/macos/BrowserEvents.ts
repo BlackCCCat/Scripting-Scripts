@@ -1,11 +1,12 @@
 import { createObjectScope, getClass, type NSObject } from "AppKit"
 import {
-  addRunLoopSource, block, borrowed, callback, cfOut, cfString, cfType, context, defineFunction,
-  dispatchQueue, mainQueue, manageCallback, owned,
+  addRunLoopSource, borrowed, callback, cfOut, cfString, cfType, context, defineFunction,
+  manageCallback, owned,
 } from "FFI"
 import { browserFor } from "../services/BrowserMedia"
 import type { Browser } from "../shared/types"
-import { core, four } from "./CoreAudio"
+import { audioEvents } from "./AudioEvents"
+import { core } from "./CoreAudio"
 import { scoped } from "./Native"
 
 export type BrowserEvent = "launch" | "exit" | "focus" | "audio" | "tabs" | "wake" | "sleep"
@@ -67,38 +68,10 @@ function audioBrowser(id: number) {
   })
 }
 
-// Use HAL's main dispatch queue for the pointer-bearing Block. Never call JS
-// on an audio thread or keep the callback's borrowed address array.
 export function observeAudio(notify: Notify) {
-  const {address} = core()
-  const listener = block({returns: "void", parameters: ["uint32_t", address]})
-  const signature = {framework: "CoreAudio", returns: "int32_t",
-    parameters: ["uint32_t", address, dispatchQueue, listener]} as const
-  const add = defineFunction("AudioObjectAddPropertyListenerBlock", signature)
-  const remove = defineFunction("AudioObjectRemovePropertyListenerBlock", signature)
-  const queue = mainQueue()
+  const {watch, dispose} = audioEvents()
   let closed = false
   let timer: number | undefined
-  function watch(id: number, code: string, changed: () => void, scope = "glob") {
-    const property = address.allocate()
-    let registered = false
-    const token = listener.bind(() => { if (registered && !closed) changed() })
-    try {
-      property.write(0, {selector: four(code), scope: four(scope), element: 0})
-      registered = add(id, property, queue, token) === 0
-      if (!registered) return
-      return () => {
-        if (!registered) return
-        registered = false
-        try { remove(id, property, queue, token) }
-        catch { /* A retired HAL object no longer has a listener list. */ }
-        finally { token.dispose(); property.dispose() }
-      }
-    } finally {
-      if (!registered) { token.dispose(); property.dispose() }
-    }
-  }
-
   // On some Macs piro reads change without a piro notification. Running
   // and output-device changes both wake us, including duplex streams.
   function watchOutput(id: number, changed: () => void) {
@@ -141,7 +114,7 @@ export function observeAudio(notify: Notify) {
     try {
       unlist?.()
       for (const entry of watched.values()) entry.stop()
-    } finally { queue.dispose() }
+    } finally { dispose() }
   }
   try {
     unlist = watch(1, "prs#", () => {

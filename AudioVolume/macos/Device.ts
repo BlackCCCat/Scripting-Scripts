@@ -49,7 +49,7 @@ function bind() {
       a.dispose()
     }
   }
-  function writeWord(id: number, code: "fsiz" | "dIn ", value: number) {
+  function writeWord(id: number, code: "fsiz" | "dIn " | "dOut", value: number) {
     const a = address.allocate(),
       bits = word.allocate(),
       ok = flag.allocate()
@@ -82,6 +82,78 @@ export function output(id = core().number(1, "dOut"), patch?: Adjustment) {
   return (device ??= bind()).info(id, patch)
 }
 
+export type AudioDevice = { id: number; uid: string; name: string }
+
+export type Side = "inpt" | "outp"
+
+function selectable(id: number, side: Side): AudioDevice | undefined {
+  const h = core()
+  if (!id || !h.number(id, "livn") || !h.number(id, "dflt", side)) return
+  const uid = h.string(id, "uid ")
+  if (!uid || uid.startsWith("AudioVolume.")) return
+  try { if (h.number(id, "hidn")) return } catch { /* Optional device property. */ }
+  const name = h.string(id, "lnam")
+  if (name) return {id, uid, name}
+}
+
+export function listDevices(side: Side) {
+  const devices: AudioDevice[] = []
+  if (!permissions.ready) return devices
+  try {
+    for (const id of core().ids(1, "dev#")) {
+      try {
+        const device = selectable(id, side)
+        if (device) devices.push(device)
+      } catch { /* One disconnected endpoint must not hide the others. */ }
+    }
+  } catch { /* HAL may be restarting. */ }
+  return devices
+}
+
+// HAL IDs can be reused after disconnection. Never choose by name or apply the
+// old scalar to the new endpoint. Only write the requested direction.
+export function selectDevice(target: AudioDevice, side: Side) {
+  if (!permissions.ready) return false
+  try {
+    const h = core()
+    if (!h.ids(1, "dev#").includes(target.id) || selectable(target.id, side)?.uid !== target.uid) return false
+    const key = side === "inpt" ? "dIn " : "dOut"
+    const ok = h.number(1, key) === target.id || (device ??= bind()).writeWord(1, key, target.id)
+    if (ok && side === "inpt" && lease) lease.cancelled = true
+    return ok
+  } catch { return false }
+}
+
+export function builtInDevice(devices: AudioDevice[], side: Side) {
+  const uid = side === "inpt" ? "BuiltInMicrophoneDevice" : "BuiltInSpeakerDevice"
+  const candidates = devices.filter(d => {
+    try { return core().number(d.id, "tran") === four("bltn") } catch { return false }
+  })
+  // Do not substitute a built-in headphone jack for the internal speakers.
+  return candidates.find(d => d.uid === uid) ?? candidates.find(d => !/headphone|headset|line(out|in)/i.test(d.uid))
+}
+
+export function matchesDevice(id: number, uid: string) {
+  try { return !!id && core().string(id, "uid ") === uid } catch { return false }
+}
+
+export function currentDevice(side: Side) {
+  if (permissions.ready) {
+    try { return core().number(1, side === "inpt" ? "dIn " : "dOut") } catch {}
+  }
+  return 0
+}
+
+export function deviceIcon(device: AudioDevice, input: boolean) {
+  try {
+    const portType = fourString(core().number(device.id, "tran"))
+    if (portType === "bltn") return input ? "mic.fill" : "laptopcomputer"
+    if (!input || portType === "blue" || portType === "blea")
+      return describeOutput({portType, portName: device.name}).icon
+  } catch {}
+  return input ? "mic.fill" : "speaker.wave.2.fill"
+}
+
 // Read the label, transport and gain from the same HAL object. Reject edits from
 // a previous output even if a route change lands between two slider events.
 export function readOutput(edit?: {id: number; patch: Adjustment}): OutputSnapshot {
@@ -111,7 +183,7 @@ export function privateBuffer(id: number, frames: number) {
 // only while building engines and only when the two endpoints match.
 export const bluetooth = { enabled: false }
 
-let lease: { users: number; restore: () => void } | undefined
+let lease: { users: number; cancelled?: boolean; restore: () => void } | undefined
 export function acquireInput(): (() => void) | undefined {
   if (!bluetooth.enabled) return
   const h = core()
@@ -124,7 +196,7 @@ export function acquireInput(): (() => void) | undefined {
     return () => {
       if (--active.users === 0) {
         lease = undefined
-        active.restore()
+        if (!active.cancelled) active.restore()
       }
     }
   }

@@ -13,12 +13,12 @@ export function sources(processes: readonly Process[], controlled: Source[]): So
     if (live.has(id)) continue
     live.add(id)
     if (owned?.has(id)) continue
-    const browser = browserFor(p.bundleIdentifier, p.name)
-    const ownerBundle = browser ? undefined : helperOwner(p)
+    const browser = browserFor(p.hostBundle || p.bundleIdentifier, p.name)
+    const ownerBundle = browser ? undefined : p.hostBundle || helperOwner(p)
     const name =
       browser ??
       (ownerBundle === "com.endel.endel" ? "Endel" : p.name || p.bundleIdentifier || "进程 " + p.pid)
-    const group = p.bundleIdentifier && p.name ? p.bundleIdentifier + "/" + p.name : id
+    const group = p.bundleIdentifier && p.name ? (p.hostBundle ?? "") + "/" + p.bundleIdentifier + "/" + p.name : id
     const existing = groups.get(group)
     if (existing) existing.processes.push(p)
     else groups.set(group, { id, name, browser, ownerBundle, processes: [p] })

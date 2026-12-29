@@ -1,6 +1,7 @@
+import { deviceLocks } from "../services/DeviceLocks"
 import {
   Button, Divider, GeometryReader, HStack, Image, NativeView, ScrollView, Spacer, Text,
-  VStack, useEffect, useMemo, useState,
+  VStack, useEffect, useMemo, useRef, useState,
 } from "scripting"
 import { preparePlayback, usePlayback } from "../hooks/usePlayback"
 import { readOutput } from "../macos/Device"
@@ -12,20 +13,22 @@ import { mixer } from "../services/AudioMixer"
 import { displayRows } from "../services/Playback"
 import type { Player } from "../shared/types"
 import { ApplicationRow } from "./ApplicationRow"
+import { DevicePanel } from "./DevicePanel"
 import { SystemVolume } from "./SystemVolume"
 
 function mixerRows(players: Player[]) {
   const sources = mixer.rows
   const hasBrowser = sources.some(s => s.browser) || players.some(p => p.browser)
-  return displayRows(sources, players, {
+  return mixer.visible(displayRows(sources, players, {
     browsers: hasBrowser ? runningBrowsers() ?? [] : undefined,
     resolve: runningApplication,
     controlled: id => !!mixer.channel(id),
-  })
+  }))
 }
 
 export async function prepareMixer() {
   await checkAccess()
+  deviceLocks.start()
   await mixer.show()
   const initial = readOutput()
   const sourceSnapshot = mixer.rows
@@ -62,31 +65,57 @@ export function MixerView({compact = false, panel, initial, opening, sourceSnaps
   const pane = mixer.needsCapture ? "ScreenCapture" : !problem && !hint ? denied?.pane : undefined
   const retry = async () => {
     await checkAccess(true)
+    deviceLocks.start()
     dismiss(false)
     mixer.clearIssue()
     transport.clear()
     transport.refresh()
     await mixer.show()
   }
-  const [bodyHeight, setBodyHeight] = useState(0)
-  const fallback = compact ? panelHeight(rows, !!warning) : 0
-  const height = rows.length && bodyHeight ? menuHeight(0, !!warning) + bodyHeight : fallback
-  useEffect(() => { panel?.resize(Math.min(520, height)) }, [height])
-  useEffect(() => { if (!rows.length) setBodyHeight(0) }, [rows.length])
+  const [expanded, setExpanded] = useState(false)
+  const devices = expanded && access.ready
+  const hasBody = devices || rows.length > 0
+  // Keep measurements off the render path. Resize immediately on reversal
+  // and use the current layout report to correct any device or player changes.
+  const measured = useRef({plain: 0, expanded: 0}).current
+  const header = menuHeight(0, !!warning)
+  function fit(body: number) {
+    panel?.resize(Math.min(520, header + body))
+  }
+  function report(body: number) {
+    if (devices) measured.expanded = body
+    else measured.plain = body
+    fit(body)
+  }
+  function toggle() {
+    if (devices) fit(rows.length ? measured.plain || panelHeight(rows, false) - menuHeight(0) : 0)
+    else if (measured.expanded) fit(measured.expanded)
+    setExpanded(v => !v)
+  }
+  useEffect(() => {
+    if (!hasBody) report(0)
+    else {
+      const body = devices ? measured.expanded : measured.plain
+      if (body) fit(body)
+    }
+  }, [header, hasBody])
   const inset = compact ? 14 : 20
   return <VStack spacing={0} frame={{maxWidth: "infinity", maxHeight: "infinity", alignment: "top"}}
     background={panel ? {
       alignment: "topLeading",
       content: <NativeView allowsHitTesting={false} mount={panel.mount} frame={{width: 1, height: 1}} accessibilityHidden />,
     } : undefined}>
-    <SystemVolume initial={initial} compact={compact} refresh={retry}
-      restore={mixer.count > 0 ? () => void mixer.restore() : undefined} />
-    {(!compact || rows.length > 0 || !!warning) && <Divider />}
-    {rows.length ? <ScrollView>
+    <SystemVolume expanded={devices} toggle={toggle} initial={initial} compact={compact} refresh={retry}
+      restore={mixer.count > 0 || mixer.hasSaved ? () => void mixer.restore() : undefined} />
+    {(!compact || hasBody || !!warning) && <Divider />}
+    {hasBody ? <ScrollView>
       <VStack spacing={compact ? 0 : 10} padding={{horizontal: inset, vertical: compact ? 0 : 14}}
+        animation={panel && !panel.reduceMotion ? {animation: Animation.easeOut(0.16), value: devices} : undefined}
         background={panel ? <GeometryReader allowsHitTesting={false}>
-          {proxy => <HeightReport value={proxy.size.height} report={setBodyHeight} />}
+          {proxy => <HeightReport value={proxy.size.height} report={report} />}
         </GeometryReader> : undefined}>
+        {devices && <DevicePanel />}
+        {devices && rows.length > 0 && <Divider />}
         {rows.map((row, index) => {
           const c = mixer.channel(row.id)
           return <VStack key={row.key} spacing={0}>

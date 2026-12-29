@@ -99,8 +99,8 @@ function bindHAL() {
       }
     })
   }
-  function number(id: number, code: string) {
-    return property(code, "glob", (a, n) => {
+  function number(id: number, code: string, scope = "glob") {
+    return property(code, scope, (a, n) => {
       const value = u32.allocate()
       try {
         n.write(0, 4)

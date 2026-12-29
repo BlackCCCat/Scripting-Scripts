@@ -4,6 +4,7 @@ import { VolumeControls } from "../components/VolumeControls"
 import { openPrivacy } from "../macos/Native"
 import type { AppBadge } from "../services/AppIcons"
 import { mixer } from "../services/AudioMixer"
+import { appID } from "../services/Preferences"
 import { primaryPage } from "../services/Playback"
 import type { DisplayRow, Sound, Transport } from "../shared/types"
 import { BrowserPages, type PageCache } from "./BrowserPages"
@@ -37,6 +38,8 @@ export function ApplicationRow({source, transport, compact, appBadge, level, mut
   const title = source.duplicate ? name + " · " + (source.processes[0]?.pid ?? source.pid) : name
   const size = compact ? 28 : 34
 
+  const app = appID(source)
+  const pinned = app && mixer.preference(app)?.pinned
   const heading = <HStack spacing={8} frame={{maxWidth: "infinity"}} contentShape="rect">
     {icon ? <Image image={icon} resizable frame={{width: size, height: size}} accessibilityHidden />
       : <Image systemName={symbol(source.name)} font={compact ? 14 : 17}
@@ -52,7 +55,11 @@ export function ApplicationRow({source, transport, compact, appBadge, level, mut
   return <VStack spacing={7}
     padding={{vertical: 12, horizontal: compact ? 0 : 14}}
     background={compact ? undefined : {style: "quaternarySystemFill", shape: {type: "rect", cornerRadius: 14}}}>
-    <HStack spacing={4}>
+    <HStack spacing={4} contextMenu={app ? {menuItems: <>
+      <Button title={pinned ? "取消置顶" : "置顶"} action={() => mixer.organize(app, name, {pinned: !pinned})} />
+      <Button title="隐藏应用" action={() => mixer.organize(app, name, {visibility: "hidden"})} />
+      <Button title="加入黑名单并恢复原声" action={() => mixer.organize(app, name, {visibility: "blocked"})} />
+    </>} : undefined}>
       {browser ? <Button buttonStyle="plain" action={() => setExpanded(v => !v)}
         accessibilityLabel={(expanded ? "收起 " : "展开 ") + title + " 网页"}
         help={permission || (browser === "Safari" ? "Safari 当前窗口的网页播放器" : "Chrome 普通窗口的网页播放器")}>

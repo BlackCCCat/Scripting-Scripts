@@ -126,7 +126,8 @@ export class Route {
       this.tap = h.tap(desc)
       const tapUID = h.string(this.tap.idValue, "tuid")
       if (!tapUID) throw Error("无法获取 Tap UID")
-      this.aggregate = h.aggregate("AudioVolume.Native." + tapUID, tapUID, uid)
+      const owners = this.targets.map(t => t.id + ":" + t.pid).join("/")
+      this.aggregate = h.aggregate("AudioVolume.Native." + tapUID + "/" + owners + "/", tapUID, uid)
     })
   }
 

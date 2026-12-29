@@ -37,30 +37,44 @@ export function preparePopover(initialHeight: number) {
       }
 
       function resize(height: number) {
-        if (disposed || height === target) return
+        if (disposed || !Number.isFinite(height) || height === target) return
+        // A late battery label or separator can change the measurement by
+        // a few points. Land on the new size without restarting the clock.
+        const adjust = timer != null && Math.abs(target - height) <= 12
         target = height
+        if (adjust) return
         if (timer != null) clearTimeout(timer)
+        timer = undefined
         const pop = popover
         if (!pop) return
         try {
           const size = scope.run(() => pop.send<CGSize>("contentSize"))
           if (size.height === height) return
           const start = Date.now()
+          const duration = reduceMotion || Math.abs(height - size.height) <= 2 ? 0 : 170
           let last = size.height
-          // Scripting disables NSPopover animations. Drive just contentSize,
-          // keeping the anchor, focus and all mounted controls intact.
-          const tick = () => {
+          // Schedule against absolute deadlines. Native layout time should
+          // not be added to every frame interval, even after a slow frame.
+          function tick() {
             timer = undefined
-            if (disposed || height !== target) return
+            if (disposed || !pop) return
             try {
-              const t = reduceMotion || Math.abs(height - size.height) <= 1 ? 1 : Math.min(1, Math.max(0, Date.now() - start) / 145)
-              const next = Math.round(size.height + (height - size.height) * t * t * (3 - 2 * t))
+              const t = duration ? Math.min(1, Math.max(0, Date.now() - start) / duration) : 1
+              const next = Math.round(size.height + (target - size.height) * t * t * (3 - 2 * t))
               if (next !== last) {
-                if (!scope.run(() => pop.send<boolean>("isShown"))) return
-                scope.run(() => pop.send("setContentSize:", {width: size.width, height: next}))
+                const shown = scope.run(() => {
+                  if (!pop.send<boolean>("isShown")) return false
+                  pop.send("setContentSize:", {width: size.width, height: next})
+                  return true
+                })
+                if (!shown) return
                 last = next
               }
-              if (next !== height) timer = setTimeout(tick, 16)
+              if (next !== target) {
+                const elapsed = Math.max(0, Date.now() - start)
+                const deadline = Math.min(duration, (Math.floor(elapsed / 16) + 1) * 16)
+                timer = setTimeout(tick, Math.max(1, deadline - elapsed))
+              }
             } catch { /* Closing the host also invalidates its native handles. */ }
           }
           tick()
@@ -91,7 +105,7 @@ export function preparePopover(initialHeight: number) {
         tokens.push(token)
       }
       return {
-        mount, resize, visible,
+        mount, resize, visible, reduceMotion,
         dispose() {
           disposed = true
           shown(false)
