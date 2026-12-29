@@ -3,7 +3,6 @@
 // - Hooks（useState/useEffect/useMemo/useRef）
 // - 系统能力（LiveActivity/Notification/Script）
 import {
-  AppEvents,
   Button,
   Capsule,
   Circle,
@@ -49,7 +48,6 @@ import type { Task, TimerActivityState } from "../types";
 import { loadTasks, saveTasks } from "../utils/storage";
 // 本地持久化（计时会话）
 import {
-  clearSession,
   loadSession,
   saveSession,
   type TimerSession,
@@ -58,17 +56,9 @@ import {
 // 任务总时长缓存：先显示缓存，再异步校准日历数据
 import {
   loadTaskDurationsCache,
-  mergeProgress,
-  recordProgress,
   saveTaskDurationsCache,
   type TaskDurationCache,
 } from "../utils/taskDurations";
-import {
-  checkSavedOnRestore, cloudBinding, cloudTimerDisplay, projectedCloudClock, publishCloudState,
-  saveCloudNote, syncCloud, watchCloud,
-  type NoteTarget,
-} from "../utils/cloudSync";
-import { useCloudFocus, useCloudPeers } from "./CloudSync";
 // 全局设置：主题色、日历账户筛选等
 import {
   DEFAULT_THEME_COLOR,
@@ -81,15 +71,15 @@ import {
   activityState,
   completedSession,
 } from "../utils/activityControl";
-import { PendingTimerAction, saveLocalTimer, type StopPreflight } from "../utils/cloudStop";
 import {
+  cancelControlSession,
   clearControlHandlerId,
   controlWithoutMain,
-  finishControlSession,
-  markControlSaving,
   loadControlSnapshot,
   publishControlSession,
   saveControlHandlerId,
+  saveControlNote,
+  saveControlTimer,
   type LiveControlSnapshot,
 } from "../utils/liveActivityControls";
 // 任务新增/编辑页面
@@ -885,6 +875,8 @@ function OverallReportSheet(props: { tasks: Task[] }) {
   return <OverallReportView tasks={props.tasks} onExit={() => dismiss()} />;
 }
 
+type NoteTarget = { runId: string; content: string };
+
 type HomeRoute =
   | { kind: "report" | "settings" | "add" }
   | { kind: "edit" | "stats"; task: Task };
@@ -912,15 +904,9 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
   const [showFocusPage, setShowFocusPage] = useState(false);
   const [restoringAtLaunch, setRestoringAtLaunch] = useState(true);
   const [macNote, setMacNote] = useState<{ target: NoteTarget; code: boolean } | null>(null);
-  const [savingNote, setSavingNote] = useState(false);
   const [macPlainNote, setMacPlainNote] = useState("");
-  const [focusModeText, setFocusModeText] = useState("正计时");
   const [taskDurations, setTaskDurations] = useState<TaskDurationCache>({});
   const durationRefreshRef = useRef(0);
-  const devices = useCloudPeers();
-  const shownDurations = useMemo(() => mergeProgress(taskDurations,
-    devices.binding ? devices.list.flatMap(peer => peer.progress) : []),
-    [taskDurations, devices]);
   const [taskDurationsLoading, setTaskDurationsLoading] = useState(false);
   const [themeColor, setThemeColor] = useState(DEFAULT_THEME_COLOR);
   const [, setUiTick] = useState(Date.now());
@@ -945,9 +931,6 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
   const [running, setRunning] = useState(false);
   const [paused, setPaused] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [syncedBinding, setSyncedBinding] = useState<string | null>(null);
-  const cloud = useCloudFocus(devices, !!sessionStartAt || running || paused || saving,
-    !restoringAtLaunch && syncedBinding === devices.binding?.id && !homeRoute && !releaseNotesSheet.isPresented, tasks);
   // 笔记草稿
   const [noteDraft, setNoteDraft] = useState("");
   // 当前环境是否支持脚本最小化。这里同步判断，避免首帧后再插入按钮导致导航栏抖动。
@@ -973,10 +956,8 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
   const completedSegmentsRef = useRef<TimerSessionSegment[]>([]);
   const staleRefreshAtRef = useRef(0);
   const stoppingRef = useRef(false);
-  const pendingStopNote = useRef<{ runId: string; original: string; text: string } | null>(null);
   const autoRetryAtRef = useRef(0);
   const noteDraftRef = useRef("");
-  const noteSaveTimerRef = useRef<number | null>(null);
   const tasksLoadedRef = useRef(false);
   const restoreDoneRef = useRef(false);
   const controlSyncRef = useRef<() => Promise<void>>(async () => {});
@@ -1019,22 +1000,6 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
     };
   }, []);
   useEffect(() => {
-    if (restoringAtLaunch || !devices.binding || typeof CloudSharedData === "undefined") return;
-    const binding = devices.binding;
-    const watcher = watchCloud(binding, async () => {
-      await controlSyncRef.current();
-      setSyncedBinding(binding.id);
-    });
-    const onPhase = (phase: string) => {
-      if (phase === "active") watcher.refresh();
-    };
-    AppEvents.scenePhase.addListener(onPhase);
-    return () => {
-      AppEvents.scenePhase.removeListener(onPhase);
-      watcher.stop();
-    };
-  }, [restoringAtLaunch, devices.binding?.id]);
-  useEffect(() => {
     // 首次进入：加载任务
     void refreshTasks().finally(() => {
       if (!tasksLoadedRef.current) setRestoringAtLaunch(false);
@@ -1057,12 +1022,12 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
 
   useEffect(() => {
     // 保留独立的 UI 刷新信号；显示时间由渲染时的 Date.now() 计算。
-    if (!running && !paused && !showFocusPage && !cloud.visible) return;
+    if (!running && !paused && !showFocusPage) return;
     const update = () => setUiTick(Date.now());
     update();
     const id = setRepeatingTimer(update, 1000);
     return () => clearRepeatingTimer(id);
-  }, [running, paused, showFocusPage, !!cloud.visible]);
+  }, [running, paused, showFocusPage]);
 
   useEffect(() => {
     // 任务加载完成后尝试恢复计时会话
@@ -1077,15 +1042,10 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
     if (!activeTaskId) return null;
     return tasks.find((t) => t.id === activeTaskId) ?? null;
   }, [tasks, activeTaskId]);
-  const focusHistory = useFocusHistory(cloud.visible ? cloud.visibleTask ?? null : activeTask);
+  const focusHistory = useFocusHistory(activeTask);
   useEffect(() => {
-    if (!macNote) return;
-    const target = macNote.target;
-    if (target.owner !== (cloud.visible?.id ?? null) ||
-        target.runId !== (cloud.visible?.clock.runId ?? String(sessionStartAt?.getTime()))) {
-      setMacNote(null);
-    }
-  }, [macNote, cloud.visible?.id, cloud.visible?.clock.runId, sessionStartAt]);
+    if (macNote && macNote.target.runId !== String(sessionStartAt?.getTime())) setMacNote(null);
+  }, [macNote, sessionStartAt]);
 
   useEffect(() => {
     // 将关键状态同步到 ref，供 Live Activity 回调使用
@@ -1118,13 +1078,8 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
   }, [activeTask, paused, running, selectedTaskId, tasks]);
 
   // 当前任务的计时模式
-  const effectiveCountdownSeconds =
-    runtimeCountdownSeconds ??
-    (activeTask?.useCountdown ? (activeTask.countdownSeconds ?? 0) : 0);
-  const isCountdown = effectiveCountdownSeconds > 0;
-  const countdownTotalMs = isCountdown
-    ? effectiveCountdownSeconds * 1000
-    : 0;
+  const countdownTotalMs = (runtimeCountdownSeconds ?? 0) * 1000;
+  const isCountdown = countdownTotalMs > 0;
   const focusTimerNowMs = Date.now();
   const focusLiveElapsedMs =
     running && segmentStartAt
@@ -1141,40 +1096,6 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
     : new Date(focusTimerFrom.getTime() + COUNT_UP_WINDOW_MS);
   const focusTimerPauseTime =
     paused || !running ? new Date(focusTimerNowMs) : undefined;
-
-  useEffect(() => {
-    // 切换任务时同步笔记草稿
-    if (!activeTask) {
-      setNoteDraft("");
-      return;
-    }
-    const current = loadControlSnapshot();
-    const nextNote = current?.runId === String(sessionStartAt?.getTime())
-      ? current.note : activeTask.noteDraft ?? "";
-    noteDraftRef.current = nextNote;
-    setNoteDraft(nextNote);
-  }, [activeTaskId, tasks]);
-
-  useEffect(() => {
-    // 跨端笔记独立于任务文件，避免另一台设备刷新任务时把旧草稿写回。
-    if (!activeTask || devices.binding) return;
-    if (noteDraft === (activeTask.noteDraft ?? "")) return;
-    if (noteSaveTimerRef.current != null)
-      clearTimeout(noteSaveTimerRef.current);
-    noteSaveTimerRef.current = setTimeout(() => {
-      setTasks((prev) => {
-        const next = prev.map((t) =>
-          t.id === activeTask.id ? { ...t, noteDraft } : t,
-        );
-        void saveTasks(next);
-        return next;
-      });
-    }, 300);
-    return () => {
-      if (noteSaveTimerRef.current != null)
-        clearTimeout(noteSaveTimerRef.current);
-    };
-  }, [noteDraft, activeTask, devices.binding?.id]);
 
   useEffect(() => {
     // 暂停和保存过程中仍保留会话，直到操作真正完成才释放后台保活。
@@ -1204,8 +1125,8 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
       const ms = accumulatedMs + (Date.now() - segmentStartAt.getTime());
       setElapsedMs(ms);
       // 倒计时到期自动结束
-      if (isCountdown && countdownTotalMs > 0 && ms >= countdownTotalMs) {
-        // 同步暂不可用时保留已到期的计时，避免状态恢复触发连续保存请求。
+      if (isCountdown && ms >= countdownTotalMs) {
+        // 日历暂不可写时保留已到期的计时，避免状态恢复触发连续保存请求。
         const wait = autoRetryAtRef.current - Date.now();
         if (wait > 0) {
           timerIdRef.current = setTimeout(tick, wait);
@@ -1245,13 +1166,6 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
     }
   }
 
-  function sessionCountdownSecondsForTask(task: Task | null): number | undefined {
-    const seconds =
-      runtimeCountdownSecondsRef.current ??
-      (task?.useCountdown ? (task.countdownSeconds ?? 0) : 0);
-    return seconds > 0 ? seconds : undefined;
-  }
-
   function buildCurrentSessionSnapshot(): TimerSession | null {
     // 将当前内存中的计时状态整理成可持久化的会话快照
     const task = activeTaskRef.current;
@@ -1264,13 +1178,13 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
     return {
       taskId: task.id,
       sessionStartAt: sessionStart.getTime(),
-      // 保存真实片段起点，避免编辑笔记、最小化后跨端暂停丢掉前半段。
+      // 保存真实片段起点，避免编辑笔记、最小化后从实时活动暂停丢掉前半段。
       segmentStartAt: isRunning ? segmentStart?.getTime() : undefined,
       accumulatedMs: accumulatedMsRef.current,
       segments: completedSegmentsRef.current,
       running: isRunning,
       paused: pausedRef.current,
-      countdownSeconds: sessionCountdownSecondsForTask(task),
+      countdownSeconds: runtimeCountdownSecondsRef.current ?? undefined,
       activityId: activityRef.current?.activityId,
     };
   }
@@ -1282,10 +1196,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
         await controlSyncRef.current();
         const task = activeTaskRef.current;
         const snapshot = buildCurrentSessionSnapshot();
-        if (snapshot) {
-          if (!await persistSessionState(snapshot)) return;
-        }
-        if (!task || !snapshot) return;
+        if (!task || !snapshot || !persistSessionState(snapshot)) return;
         await updateLiveActivity(
           task,
           new Date(),
@@ -1303,7 +1214,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
         const task = activeTaskRef.current;
         const snapshot = buildCurrentSessionSnapshot();
         if (task && snapshot) {
-          if (!await persistSessionState(snapshot)) return;
+          if (!persistSessionState(snapshot)) return;
           await updateLiveActivity(
             task,
             new Date(),
@@ -1335,14 +1246,10 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
     return [...base, { startAt: startAtMs, endAt: endAtMs }];
   }
 
-  async function persistSessionState(next: TimerSession | null, allowTransition = false): Promise<boolean> {
+  function persistSessionState(next: TimerSession | null, allowTransition = false): boolean {
     try {
-      if (!next) {
-        await clearSession();
-        return true;
-      }
       const task = activeTaskRef.current;
-      if (task && task.id === next.taskId) {
+      if (next && task && task.id === next.taskId) {
         if (!publishControlSession(task, next, noteDraftRef.current, allowTransition)) return false;
         const current = loadControlSnapshot();
         lastControlUpdateRef.current = current?.updatedAt ?? 0;
@@ -1351,7 +1258,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
           setNoteDraft(current.note);
         }
       }
-      await saveSession(next);
+      saveSession(next);
       return true;
     } catch (error) {
       console.warn("计时会话保存失败", error);
@@ -1366,7 +1273,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
       const savedTaskId = await loadSettings()
         .then((settings) => settings.selectedTaskId)
         .catch(() => undefined);
-      const cachedDurations = await loadTaskDurationsCache();
+      const cachedDurations = loadTaskDurationsCache();
       const visibleDurations: TaskDurationCache = {};
       for (const task of list) {
         visibleDurations[task.id] = cachedDurations[task.id] ?? 0;
@@ -1401,22 +1308,18 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
 
   async function refreshTaskDurations(list: Task[], initial?: TaskDurationCache) {
     const request = ++durationRefreshRef.current;
-    const since = Date.now();
     if (!list.length) {
       setTaskDurations({});
       setTaskDurationsLoading(false);
-      recordProgress({}, [], since);
       return;
     }
 
     setTaskDurationsLoading(true);
     try {
-      const { totals, lastEvent } = await loadTaskHistory(list);
+      const { totals } = await loadTaskHistory(list);
       if (durationRefreshRef.current !== request) return;
-      recordProgress(totals, list.map(task => task.id), since, lastEvent);
       setTaskDurations({ ...(initial ?? taskDurations), ...totals });
-      if (cloudBinding()) void publishCloudState();
-      else if (Object.keys(totals).length === list.length) await saveTaskDurationsCache(totals);
+      if (Object.keys(totals).length === list.length) saveTaskDurationsCache(totals);
     } catch (error) {
       console.warn("[Calendar Pomodoro] 保留已缓存的任务进度", error);
     } finally {
@@ -1439,11 +1342,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
 
   async function restoreSessionIfNeeded() {
     try {
-      const savedSession = await loadSession();
-      if (savedSession) {
-        try { await checkSavedOnRestore(String(savedSession.sessionStartAt)); }
-        catch (error) { console.warn("恢复时暂时无法核实日历回执", error); }
-      }
+      const savedSession = loadSession();
       const control = loadControlSnapshot();
       if (control && (control.phase === "stopped" || control.phase === "cancelled") &&
           savedSession?.sessionStartAt === Number(control.runId)) {
@@ -1462,14 +1361,14 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
       // 没有进行中的会话时，清理掉残留的 Live Activity，避免“幽灵计时”
       if (!session || (!session.running && !session.paused)) {
         await endActivities(activities, null);
-        await clearSession();
+        saveSession(null);
         setCompletedSegments([]);
         return;
       }
 
       const task = tasks.find((t) => t.id === session.taskId);
       if (!task) {
-        await clearSession();
+        saveSession(null);
         await endActivities(activities, null);
         setCompletedSegments([]);
         return;
@@ -1479,7 +1378,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
       const sessionStart = new Date(session.sessionStartAt);
       sessionStartAtRef.current = sessionStart;
       activeTaskRef.current = task;
-      noteDraftRef.current = control?.runId === String(session.sessionStartAt) ? control.note : (task.noteDraft ?? "");
+      noteDraftRef.current = control?.runId === String(session.sessionStartAt) ? control.note : "";
       setNoteDraft(noteDraftRef.current);
       const segmentStart = session.segmentStartAt
         ? new Date(session.segmentStartAt)
@@ -1497,15 +1396,8 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
       setRunning(session.running);
       setPaused(session.paused);
       setSegmentStartAt(session.running ? segmentStart : null);
-      const restoredCountdownSeconds =
-        session.countdownSeconds ??
-        (task.useCountdown ? (task.countdownSeconds ?? 0) : 0);
-      setRuntimeCountdownSeconds(
-        restoredCountdownSeconds > 0 ? restoredCountdownSeconds : null,
-      );
-      runtimeCountdownSecondsRef.current =
-        restoredCountdownSeconds > 0 ? restoredCountdownSeconds : null;
-      setFocusModeText(restoredCountdownSeconds > 0 ? "倒计时" : "正计时");
+      setRuntimeCountdownSeconds(session.countdownSeconds ?? null);
+      runtimeCountdownSecondsRef.current = session.countdownSeconds ?? null;
       setSelectedTaskId(task.id);
       setShowFocusPage(true);
 
@@ -1514,7 +1406,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
       let keepId = session.activityId;
       if (!keepId && activities.length) {
         keepId = activities[0]?.id;
-        await saveSession({ ...session, activityId: keepId });
+        saveSession({ ...session, activityId: keepId });
       }
 
       for (const item of activities) {
@@ -1536,7 +1428,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
             elapsed,
             session.paused ? now : undefined,
           );
-          await persistSessionState({ ...session, activityId: activityRef.current?.activityId ?? keepId });
+          persistSessionState({ ...session, activityId: activityRef.current?.activityId ?? keepId });
           return;
         }
         activityRef.current = null;
@@ -1545,7 +1437,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
 
       if (session.running || session.paused) {
         const activityId = await startLiveActivity(task, now, elapsed);
-        await persistSessionState({ ...session, activityId: activityId ?? undefined });
+        persistSessionState({ ...session, activityId: activityId ?? undefined });
       }
     } catch {
       // ignore restore errors
@@ -1643,8 +1535,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
   }
 
   function taskIsTiming(task: Task) {
-    return ((running || paused) && activeTaskId === task.id) ||
-      cloud.timers.some(timer => timer.clock.taskId === task.id);
+    return (running || paused) && activeTaskId === task.id;
   }
 
   async function editTask(task: Task) {
@@ -1798,7 +1689,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
       accumulatedMs: elapsed,
       running: false,
       paused: Boolean(pausedAt),
-      countdownSeconds: sessionCountdownSecondsForTask(task),
+      countdownSeconds: runtimeCountdownSecondsRef.current ?? undefined,
     };
     return activityState(task, session, now.getTime());
   }
@@ -1931,7 +1822,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
       if (activityRef.current?.activityId === activityId) await endLiveActivity(task, now, elapsed);
       return;
     }
-    await persistSessionState({ ...latest.session, activityId });
+    persistSessionState({ ...latest.session, activityId });
   }
 
   async function endLiveActivity(task: Task, now: Date, elapsed: number) {
@@ -1983,7 +1874,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
       setRunning(true);
       setPaused(false);
       // 先提交本机阶段，再刷新实时活动，避免紧接着点停止时读取到暂停前的状态。
-      await persistSessionState({
+      persistSessionState({
         taskId: task.id,
         sessionStartAt: sessionStartAt.getTime(),
         segmentStartAt: resumeAt.getTime(),
@@ -1991,10 +1882,9 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
         segments: completedSegments,
         running: true,
         paused: false,
-        countdownSeconds: sessionCountdownSecondsForTask(task),
+        countdownSeconds: runtimeCountdownSecondsRef.current ?? undefined,
         activityId: activityRef.current?.activityId,
       }, true);
-      void publishCloudState();
       if (activityRef.current?.started) {
         await updateLiveActivity(task, resumeAt, accumulatedMs);
       } else {
@@ -2006,10 +1896,6 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
     // 校验日历
     const calendar = await resolveCalendar(task);
     if (!calendar) return;
-    if (task.useCountdown && (task.countdownSeconds ?? 0) <= 0) {
-      await Dialog.alert({ message: "倒计时时长无效" });
-      return;
-    }
 
     // 启动新会话；若时间轴选择了过去时间，则将会话起点回拨到该时间。
     const now = new Date();
@@ -2018,7 +1904,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
     autoRetryAtRef.current = 0;
     sessionStartAtRef.current = start;
     activeTaskRef.current = task;
-    noteDraftRef.current = cloudBinding() ? "" : task.noteDraft ?? "";
+    noteDraftRef.current = "";
     setNoteDraft(noteDraftRef.current);
     setActiveTaskId(task.id);
     setSessionStartAt(start);
@@ -2040,10 +1926,9 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
       segments: [],
       running: true,
       paused: false,
-      countdownSeconds: sessionCountdownSecondsForTask(task),
+      countdownSeconds: runtimeCountdownSecondsRef.current ?? undefined,
     };
-    await persistSessionState(initial);
-    void publishCloudState();
+    persistSessionState(initial);
     await scheduleNotifications(task);
     const current = loadControlSnapshot();
     if (current?.runId !== String(initial.sessionStartAt) || current.phase !== "running") return;
@@ -2068,7 +1953,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
     setRunning(false);
     setPaused(true);
     if (activeTask && sessionStartAt) {
-      await persistSessionState({
+      persistSessionState({
         taskId: activeTask.id,
         sessionStartAt: sessionStartAt.getTime(),
         segmentStartAt: undefined,
@@ -2076,10 +1961,9 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
         segments: nextSegments,
         running: false,
         paused: true,
-        countdownSeconds: sessionCountdownSecondsForTask(activeTask),
+        countdownSeconds: runtimeCountdownSecondsRef.current ?? undefined,
         activityId: activityRef.current?.activityId,
       }, true);
-      void publishCloudState();
     }
     await clearNotifications();
     const latest = loadControlSnapshot();
@@ -2091,11 +1975,10 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
   async function cancelTimer() {
     // 取消计时但不写入日历事件
     if (!activeTask || !sessionStartAt || (!running && !paused)) return;
-    if (!finishControlSession(String(sessionStartAt.getTime()), "cancelled")) return;
+    if (!cancelControlSession(String(sessionStartAt.getTime()))) return;
     setShowFocusPage(false);
     resetTimelineToNow();
     lastControlUpdateRef.current = loadControlSnapshot()?.updatedAt ?? 0;
-    void publishCloudState();
     const now = new Date();
     const segmentElapsed =
       running && segmentStartAt ? now.getTime() - segmentStartAt.getTime() : 0;
@@ -2111,16 +1994,9 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
     runtimeCountdownSecondsRef.current = null;
     await clearNotifications();
     await endLiveActivity(activeTask, now, total);
-    await persistSessionState(null);
+    persistSessionState(null);
 
-    // 取消后不应保留本次会话草稿，避免下次启动同任务时带出旧笔记。
-    setTasks((prev) => {
-      const next = prev.map((t) =>
-        t.id === activeTask.id ? { ...t, noteDraft: "" } : t,
-      );
-      void saveTasks(next);
-      return next;
-    });
+    noteDraftRef.current = "";
     setNoteDraft("");
     setSessionStartAt(null);
   }
@@ -2132,121 +2008,52 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
     const runId = String(sessionStartAt.getTime());
     const now = new Date();
     const opening = loadControlSnapshot();
-    const binding = cloudBinding();
     if (opening?.runId !== runId || opening.phase !== (running ? "running" : "paused")) {
       await controlSyncRef.current();
       return false;
     }
-    stoppingRef.current = true;
-    async function abortStop() {
-      stoppingRef.current = false;
-      setSaving(false);
-      await controlSyncRef.current();
+
+    // 截止到点击停止的时刻，编辑完成笔记的时间不计入专注。
+    const nowMs = now.getTime();
+    const { total } = completedSession(opening.session, nowMs);
+    if (options?.auto && opening.session.countdownSeconds && total < opening.session.countdownSeconds * 1000) {
       return false;
     }
-    // 先在点击时刻冻结本机计时；同步与完成笔记仍在提交日历前处理。
+    stoppingRef.current = true;
     clearTimer();
-    setElapsedMs(accumulatedMs + (running && segmentStartAt ? Math.max(0, now.getTime() - segmentStartAt.getTime()) : 0));
+    setElapsedMs(total);
     setRunning(false);
     setPaused(false);
     setSaving(true);
-    // 手动停止立即打开本机笔记。倒计时到期仍先核实其他设备是否已经暂停或取消。
-    const retry = pendingStopNote.current?.runId === runId ? pendingStopNote.current : null;
-    const edit = async (note: string) => {
-      const text = await editNote(retry?.text ?? note, "完成笔记").catch(() => retry?.text ?? null);
-      const original = retry?.original ?? note;
-      // 同步失败时保留尚未提交的编辑，重试时仍按最初的内容判断冲突。
-      pendingStopNote.current = binding && text !== null && text !== original ? { runId, original, text } : null;
-      return { original, text: text ?? original };
-    };
-    const editing = binding && !options?.auto ? edit(opening.note) : null;
-    let preflight: StopPreflight | undefined;
-    if (binding) {
-      try {
-        preflight = await syncCloud(runId);
-        if (cloudBinding()?.id !== binding.id) throw Error("同步设置已变更");
-      } catch (error) {
-        await editing;
-        console.warn("结束前未能获取 iCloud 操作", error);
-        setRunning(running);
-        setPaused(paused);
-        if (!options?.auto) await Dialog.alert({ message: "无法核实其他设备的保存状态，已保留本次计时。请联网后重试。" });
-        return abortStop();
-      }
-    }
-    const before = loadControlSnapshot();
-    if (before?.runId !== runId || before.phase !== opening.phase) {
-      await editing;
-      return abortStop();
-    }
-    const nowMs = now.getTime();
-    // 同步期间可能已收到一整组暂停、继续，分段以发起端处理后的记录为准。
-    const finishingSession = before.session;
-    const { total } = completedSession(finishingSession, nowMs);
-    if (options?.auto && finishingSession.countdownSeconds && total < finishingSession.countdownSeconds * 1000) {
-      return abortStop();
-    }
-    setElapsedMs(total);
-    await clearNotifications();
 
-    const noteEditing = editing ?? edit(before.note);
-    preflight?.renewWhileEditing(noteEditing, () => {
-      const current = loadControlSnapshot();
-      return current?.runId === runId && current.phaseVersion === before.phaseVersion && current.phase === before.phase;
-    });
-    const { original, text } = await noteEditing;
-    const confirmOverwrite = async () => {
-      const overwrite = await Dialog.confirm({ message: "其他设备更新了笔记，是否使用本次编辑覆盖？取消将保留对端笔记。" });
-      if (!overwrite) pendingStopNote.current = null;
-      return overwrite;
-    };
-    const latest = loadControlSnapshot();
-    if (latest?.runId !== runId || latest.phaseVersion !== before.phaseVersion) return abortStop();
-    let finalNoteDraft = text;
-    // 已同步的冲突先在本机处理；申请写入权后只需检查此后是否又有新编辑。
-    if (latest.note !== original && latest.note !== text) {
-      if (text === original || !await confirmOverwrite()) finalNoteDraft = latest.note;
-    }
-    // 编辑器可能长时间停留，期间不占用写入锁。另一端若已处理，不再提交旧会话。
-    const claim = loadControlSnapshot()?.phaseVersion === before.phaseVersion ? markControlSaving(runId) : null;
-    if (!claim) return abortStop();
-    noteDraftRef.current = finalNoteDraft;
-    setNoteDraft(finalNoteDraft);
-    let savedDurationMs = 0;
+    let savedDurationMs: number;
     try {
-      const saved = await saveLocalTimer(activeTask, finishingSession, finalNoteDraft, nowMs, claim,
-        binding ? { bindingId: binding.id, original: latest.note, confirmOverwrite, preflight } : undefined);
-      pendingStopNote.current = null;
+      await clearNotifications();
+      const text = await editNote(opening.note, "完成笔记").catch(() => null);
+      const saved = await saveControlTimer(opening, nowMs, text);
+      if (!saved) {
+        stoppingRef.current = false;
+        await controlSyncRef.current();
+        return false;
+      }
       savedDurationMs = saved.savedDurationMs;
-      finishControlSession(runId, "stopped");
       lastControlUpdateRef.current = loadControlSnapshot()?.updatedAt ?? 0;
-      void publishCloudState();
       if (!options?.auto) {
-        const message =
-          saved.alreadySaved ? "本次计时已在其他设备保存" : saved.savedCount > 0
-            ? `已保存到日历（共 ${saved.savedCount} 段）`
-            : "有效计时时长为 0，未写入日历";
-        await Dialog.alert({ message });
+        const message = saved.savedCount > 0
+          ? `已保存到日历（共 ${saved.savedCount} 段）`
+          : "有效计时时长为 0，未写入日历";
+        await Dialog.alert({ message }).catch(error => console.warn("显示保存结果失败", error));
       }
     } catch (e: any) {
-      if (e instanceof PendingTimerAction) {
-        try {
-          claim.withdraw();
-          await syncCloud();
-        }
-        catch (error) { console.warn("重新同步计时操作失败", error); }
-        return abortStop();
-      }
-      try { claim.restore(); }
-      catch (error) { console.warn("保存失败后恢复状态失败", error); }
-      void publishCloudState();
-      if (!options?.auto) await Dialog.alert({ message: String(e?.message ?? e) });
-      else console.error("保存计时失败", e);
+      stoppingRef.current = false;
       setRunning(running);
       setPaused(paused);
       setElapsedMs(accumulatedMs);
-      if (running) await scheduleNotifications(activeTask);
-      stoppingRef.current = false;
+      await controlSyncRef.current();
+      const latest = loadControlSnapshot();
+      if (running && latest?.runId === runId && latest.phase === "running") await scheduleNotifications(activeTask);
+      if (!options?.auto) await Dialog.alert({ message: String(e?.message ?? e) });
+      else console.error("保存计时失败", e);
       return false;
     } finally {
       setSaving(false);
@@ -2254,19 +2061,12 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
 
     // 清理 Live Activity，并刷新主页任务总时长。
     await endLiveActivity(activeTask, now, total);
-    await persistSessionState(null);
+    persistSessionState(null);
     const refreshedBase =
       addTaskDurationToCache(activeTask.id, savedDurationMs) ?? taskDurations;
     void refreshTaskDurations(tasks, refreshedBase);
 
-    // 清空该任务的笔记草稿
-    setTasks((prev) => {
-      const next = prev.map((t) =>
-        t.id === activeTask.id ? { ...t, noteDraft: "" } : t,
-      );
-      void saveTasks(next);
-      return next;
-    });
+    noteDraftRef.current = "";
     setNoteDraft("");
 
     setSessionStartAt(null);
@@ -2312,13 +2112,9 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
       setRuntimeCountdownSeconds(null);
       setShowFocusPage(false);
       setNoteDraft("");
-      const saved = await loadSession();
-      if (saved?.sessionStartAt === Number(current.runId)) await clearSession();
+      const saved = loadSession();
+      if (saved?.sessionStartAt === Number(current.runId)) saveSession(null);
       await clearNotifications();
-      const list = await loadTasks();
-      const next = list.map(task => task.id === current.task.id ? { ...task, noteDraft: "" } : task);
-      await saveTasks(next);
-      setTasks(next);
       if (current.phase === "stopped") void refreshTasks({ waitForDurations: true });
       return;
     }
@@ -2347,7 +2143,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
     setPaused(session.paused);
     setRuntimeCountdownSeconds(session.countdownSeconds ?? null);
     setNoteDraft(current.note);
-    await saveSession(session);
+    saveSession(session);
     if (session.activityId && activityRef.current?.activityId !== session.activityId) {
       activityRef.current = await LiveActivity.from<TimerActivityState>(session.activityId, ACTIVITY_NAME);
       activityReadyRef.current = Boolean(activityRef.current);
@@ -2378,10 +2174,8 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
   }
 
   async function openNoteEditor() {
-    const peer = cloud.visible;
-    const target: NoteTarget = peer
-      ? { owner: peer.id, runId: peer.clock.runId, content: peer.note ?? "" }
-      : { owner: null, runId: String(sessionStartAt?.getTime()), content: noteDraft };
+    if (!sessionStartAt) return;
+    const target = { runId: String(sessionStartAt.getTime()), content: noteDraft };
     if (Device.isMac && !props.homeScreenMode) {
       const settings = await loadSettings().catch(() => null);
       setMacPlainNote(target.content);
@@ -2396,16 +2190,8 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
 
   async function saveFocusNote(target: NoteTarget, next: string) {
     if (next === target.content) return true;
-    setSavingNote(true);
     try {
-      try { await saveCloudNote(target, next); }
-      catch (error: any) {
-        if (error?.code !== "NOTE_CONFLICT") throw error;
-        if (!await Dialog.confirm({ message: error.message })) return false;
-        await saveCloudNote(target, next, true);
-      }
-      if (!target.owner && target.runId === String(sessionStartAtRef.current?.getTime())) {
-        pendingStopNote.current = null;
+      if (saveControlNote(target.runId, next) && target.runId === String(sessionStartAtRef.current?.getTime())) {
         noteDraftRef.current = next;
         setNoteDraft(next);
       }
@@ -2413,16 +2199,10 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
     } catch (error: any) {
       await Dialog.alert({ title: "笔记未保存", message: String(error?.message ?? error) });
       return false;
-    } finally {
-      setSavingNote(false);
     }
   }
 
   async function toggleSelectedTimer() {
-    if (cloud.primary) {
-      cloud.open(cloud.primary);
-      return;
-    }
     if (running || paused) {
       setShowFocusPage(true);
       return;
@@ -2431,30 +2211,13 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
       await Dialog.alert({ message: "请先添加或选择一个任务" });
       return;
     }
-    const other = cloud.timers.find(timer => timer.clock.taskId === selectedTask.id);
-    if (other && !await Dialog.confirm({
-      message: `${other.name} 上的「${selectedTask.name}」尚未结束。仍要在本机另开一次独立计时吗？`,
-    })) return;
     const countdownSeconds = Math.max(0, timelineOffset) * 60;
     const initialElapsedMs = timelineOffset < 0 ? Math.abs(timelineOffset) * 60000 : 0;
-    const taskForSession: Task =
-      countdownSeconds > 0
-        ? {
-            ...selectedTask,
-            useCountdown: true,
-            countdownSeconds,
-          }
-        : {
-            ...selectedTask,
-            useCountdown: false,
-            countdownSeconds: undefined,
-          };
     setRuntimeCountdownSeconds(countdownSeconds > 0 ? countdownSeconds : null);
     runtimeCountdownSecondsRef.current =
       countdownSeconds > 0 ? countdownSeconds : null;
-    setFocusModeText(countdownSeconds > 0 ? "倒计时" : "正计时");
     void selectTask(selectedTask.id);
-    await startTask(taskForSession, { initialElapsedMs, openFocus: true });
+    await startTask(selectedTask, { initialElapsedMs, openFocus: true });
   }
 
   function openOverallReport() {
@@ -2482,7 +2245,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
       return;
     }
     const next = await Navigation.present<AppSettings>({
-      element: <SettingsView refreshProgress={() => refreshTaskDurations(tasks)} />,
+      element: <SettingsView onCalendarMappingChanged={() => refreshTaskDurations(tasks)} />,
     });
     if (next?.themeColor) {
       setThemeColor(next.themeColor);
@@ -2497,7 +2260,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
     if (!activeTask || !sessionStartAt) {
       const activities = await collectLiveActivities();
       await endActivities(activities, null);
-      await persistSessionState(null);
+      persistSessionState(null);
       return;
     }
     const segmentElapsed =
@@ -2514,7 +2277,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
     } else {
       activityId = await startLiveActivity(activeTask, now, elapsed);
     }
-    await persistSessionState({
+    persistSessionState({
       taskId: activeTask.id,
       sessionStartAt: sessionStartAt.getTime(),
       segmentStartAt:
@@ -2523,7 +2286,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
       segments: completedSegments,
       running,
       paused,
-      countdownSeconds: sessionCountdownSecondsForTask(activeTask),
+      countdownSeconds: runtimeCountdownSecondsRef.current ?? undefined,
       activityId: activityId ?? undefined,
     });
   }
@@ -2545,26 +2308,20 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
   };
 
   // 状态文案
-  const selectedTaskTitle = cloud.primary?.clock.title ?? selectedTask?.name ?? "未选择任务";
+  const selectedTaskTitle = selectedTask?.name ?? "未选择任务";
   const totalDurationMs = tasks.reduce(
-    (sum, task) => sum + (shownDurations[task.id] ?? 0),
+    (sum, task) => sum + (taskDurations[task.id] ?? 0),
     0,
   );
   const minTimelineOffset = -Math.max(0, floorToTimelineStep(currentTimelineMinutes));
   const maxTimelineOffset = Math.max(0, floorToTimelineStep(TIMELINE_MAX_MINUTES - currentTimelineMinutes));
   const timelineOffset = Math.max(minTimelineOffset, Math.min(maxTimelineOffset, focusMinutes));
   const countdownMinutes = Math.max(0, timelineOffset);
-  const currentClock = cloud.primary ? projectedCloudClock(cloud.primary) : null;
-  const hasTimer = running || paused || !!currentClock;
-  const targetClock = formatClockTime(new Date(currentClock
-    ? currentClock.countsDown ? currentClock.to : Number(currentClock.runId)
-    : Date.now() + timelineOffset * 60000));
+  const hasTimer = running || paused;
+  const targetClock = formatClockTime(new Date(Date.now() + timelineOffset * 60000));
   const startButtonTitle = hasTimer ? "计时中" : "Start";
-  const axisMinutes = currentClock
-    ? currentClock.countsDown ? Math.ceil((currentClock.countdownTotalMs ?? currentClock.to - currentClock.from) / 60000) : 0
-    : countdownMinutes;
-  const timerModeText = axisMinutes > 0
-    ? formatCompactDuration(axisMinutes * 60000)
+  const timerModeText = countdownMinutes > 0
+    ? formatCompactDuration(countdownMinutes * 60000)
     : "Count Up";
   const taskRowPreviewWidth = Math.max(260, Device.screen.width - 36);
 
@@ -2595,8 +2352,6 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
       setTimelineTouched(false);
     }
     await refreshTasks({ waitForDurations: true });
-    try { await syncCloud(); }
-    catch (error) { console.warn("刷新 iCloud 计时失败", error); }
   }
 
   async function stopFromFocusPage() {
@@ -2606,7 +2361,6 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
   }
 
   function returnToHomeFromFocusPage() {
-    cloud.close();
     setShowFocusPage(false);
   }
 
@@ -2619,37 +2373,29 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
     }
   }
 
-  const peer = cloud.visible;
-  const peerDisplay = peer ? cloudTimerDisplay(peer, focusTimerNowMs) : null;
-  const focusTask = peer
-    ? { name: peer.clock.title, calendarTitle: cloud.visibleTask?.calendarTitle || peer.name }
-    : activeTask;
-  const presentingTimer = !!peer || (showFocusPage && !!activeTask);
-  const focusPage = focusTask ? (
+  const presentingTimer = showFocusPage && !!activeTask;
+  const focusPage = activeTask ? (
     <FocusTimerPage
-      key={peer ? peer.id + ":" + peer.clock.runId : "local"}
-      task={focusTask}
+      task={activeTask}
       history={focusHistory}
-      noteDraft={peer ? peer.note ?? "" : noteDraft}
-      {...(peerDisplay ?? {
-        timerFrom: focusTimerFrom,
-        timerTo: focusTimerTo,
-        timerPauseTime: focusTimerPauseTime,
-        timerCountsDown: isCountdown,
-        elapsedMs: focusLiveElapsedMs,
-        countdownTotalMs,
-        modeText: focusModeText,
-        statusText: running ? "计时中" : paused ? "已暂停" : "已停止",
-        paused,
-      })}
+      noteDraft={noteDraft}
+      timerFrom={focusTimerFrom}
+      timerTo={focusTimerTo}
+      timerPauseTime={focusTimerPauseTime}
+      timerCountsDown={isCountdown}
+      elapsedMs={focusLiveElapsedMs}
+      countdownTotalMs={countdownTotalMs}
+      modeText={isCountdown ? "倒计时" : "正计时"}
+      statusText={running ? "计时中" : paused ? "已暂停" : "已停止"}
+      paused={paused}
       themeColor={themeColor}
-      saving={savingNote || (peer ? cloud.disabled : saving)}
+      saving={saving}
       embeddedInNavigation={Device.isMac || props.homeScreenMode}
       navigationTransition={homeZoom("home-start")}
       onHome={withButtonHaptic(returnToHomeFromFocusPage)}
-      onCancel={withButtonHaptic(peer ? () => cloud.send("cancel") : cancelTimer)}
-      onPause={withButtonHaptic(peerDisplay ? () => cloud.send(peerDisplay.paused ? "resume" : "pause") : togglePauseFromFocusPage)}
-      onStop={withButtonHaptic(peer ? () => cloud.send("stop") : stopFromFocusPage)}
+      onCancel={withButtonHaptic(cancelTimer)}
+      onPause={withButtonHaptic(togglePauseFromFocusPage)}
+      onStop={withButtonHaptic(stopFromFocusPage)}
       onNote={withButtonHaptic(openNoteEditor)}
     />
   ) : (
@@ -2659,7 +2405,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
   const homeRouteContent = homeRoute?.kind === "report" ? (
     <OverallReportView tasks={tasks} onExit={() => setHomeRoute(null)} embeddedInNavigation navigationTransition={homeZoom("home-menu")} />
   ) : homeRoute?.kind === "settings" ? (
-    <SettingsView embeddedInNavigation navigationTransition={homeZoom("home-menu")} refreshProgress={() => refreshTaskDurations(tasks)} onDone={() => {
+    <SettingsView embeddedInNavigation navigationTransition={homeZoom("home-menu")} onCalendarMappingChanged={() => refreshTaskDurations(tasks)} onDone={() => {
       setHomeRoute(null);
       void refreshSettings();
     }} />
@@ -2686,7 +2432,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
         navigationTitle="日历番茄钟"
         navigationBarTitleDisplayMode="inline"
         toolbar={{
-          topBarLeading: props.homeScreenMode ? (
+          topBarLeading: homeRoute?.kind === "stats" ? undefined : props.homeScreenMode ? (
             <Menu menuIndicator="hidden" label={
               <Image
                 systemName="ellipsis.circle"
@@ -2791,7 +2537,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
                 active={activeReorderTask}
                 onMove={moveTasks}
                 builder={(task) => {
-                  const duration = shownDurations[task.id] ?? 0;
+                  const duration = taskDurations[task.id] ?? 0;
                   const ratio = totalDurationMs > 0 ? duration / totalDurationMs : 0;
                   const isActive = taskIsTiming(task);
                   return (
@@ -2863,18 +2609,11 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
                   </HStack>
                 }
               >
-                {cloud.timers.map(timer => (
-                  <Button key={timer.id} title={timer.clock.title + " · " + timer.name}
-                    action={withButtonHaptic(() => cloud.open(timer))} />
-                ))}
                 {tasks.map((task) => (
                   <Button
                     key={task.id}
                     title={task.name}
-                    action={withButtonHaptic(() => {
-                      cloud.selectLocal();
-                      return selectTask(task.id);
-                    })}
+                    action={withButtonHaptic(() => selectTask(task.id))}
                   />
                 ))}
               </Menu>
@@ -2884,13 +2623,13 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
                 buttonStyle="borderedProminent"
                 tint={hasTimer ? "systemRed" : themeColor as any}
                 matchedTransitionSource={homeZoomNamespace ? { id: "home-start", namespace: homeZoomNamespace } : undefined}
-                disabled={(!selectedTask && !currentClock) || saving || (!!sessionStartAt && !running && !paused)}
+                disabled={!selectedTask || saving || (!!sessionStartAt && !running && !paused)}
                 action={withButtonHaptic(toggleSelectedTimer)}
               />
             </HStack>
 
             <TimeAxis
-              value={currentClock ? axisMinutes : focusMinutes}
+              value={focusMinutes}
               targetLabel={targetClock}
               durationLabel={timerModeText}
               currentMinute={currentTimelineMinutes}
@@ -2912,7 +2651,7 @@ export function CalendarTimerView(props: { homeScreenMode?: boolean; zoomNamespa
   }
 
   async function finishMacNote(value: string | null) {
-    if (savingNote || !macNote) return;
+    if (!macNote) return;
     if (value === null || await saveFocusNote(macNote.target, value)) setMacNote(null);
   }
 

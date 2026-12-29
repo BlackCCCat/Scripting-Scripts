@@ -20,7 +20,6 @@ export async function loadTaskHistory(tasks: Task[]) {
   const byTitle = new Map<string, Map<string, Task>>();
   const selected = new Map<string, Calendar>();
   const totals: Record<string, number> = {};
-  const lastEvent: Record<string, number> = {};
   for (const task of tasks) {
     const calendar = matchTaskCalendar(task, calendars);
     if (!calendar) continue;
@@ -50,12 +49,11 @@ export async function loadTaskHistory(tasks: Task[]) {
         if (!(durationMs > 0)) continue;
         result.set(event.identifier, { id: event.identifier, taskId: task.id, taskName: task.name, startAt, endAt, durationMs });
         totals[task.id] += durationMs;
-        lastEvent[task.id] = Math.max(lastEvent[task.id] ?? 0, endAt.getTime());
       }
       cursor = next;
     }
   }
-  return { records: [...result.values()], totals, lastEvent };
+  return { records: [...result.values()], totals };
 }
 
 export function isSameTaskRecord(event: CalendarEvent, task: Task): boolean {

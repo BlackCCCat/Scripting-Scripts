@@ -164,7 +164,6 @@ export function TaskEditView(props: {
       ...binding,
       useNotification: useNotification,
       notificationIntervalMinutes: notificationMinutes,
-      noteDraft: props.initial?.noteDraft ?? "",
       syncMindfulMinutes: appleHealthEnabled
         ? syncMindfulMinutes
         : Boolean(props.initial?.syncMindfulMinutes ?? false),

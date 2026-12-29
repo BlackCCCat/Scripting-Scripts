@@ -475,11 +475,6 @@ export function TaskStatsView(props: { task: Task; embeddedInNavigation?: boolea
         navigationTransition={props.navigationTransition}
         navigationTitle={`${props.task.name} 统计`}
         navigationBarTitleDisplayMode="inline"
-        toolbar={{
-          cancellationAction: props.embeddedInNavigation ? undefined : (
-            <Button title="完成" action={() => dismiss()} />
-          ),
-        }}
       >
         <Section header={<Text>概览</Text>}>
           {loading ? (
@@ -679,5 +674,17 @@ export function TaskStatsView(props: { task: Task; embeddedInNavigation?: boolea
         </Section>
       </GroupedPage>
   );
-  return props.embeddedInNavigation ? content : <NavigationStack>{content}</NavigationStack>;
+  // 首页导航栈和 Mac 窗口各自提供返回入口；只有独立弹窗需要自己的关闭按钮。
+  if (props.embeddedInNavigation) return content;
+  return (
+    <NavigationStack>
+      <VStack
+        spacing={0}
+        navigationBarBackButtonHidden
+        toolbar={{ topBarLeading: <Button title="完成" action={() => dismiss()} /> }}
+      >
+        {content}
+      </VStack>
+    </NavigationStack>
+  );
 }

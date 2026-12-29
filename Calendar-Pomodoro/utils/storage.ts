@@ -20,7 +20,7 @@ function pickRootDir(): string {
 }
 
 // 组合脚本私有数据目录
-function getBaseDir(): string {
+export function getBaseDir(): string {
   return Path.join(pickRootDir(), BASE_DIR_NAME)
 }
 
@@ -57,6 +57,21 @@ async function ensureStorage(): Promise<void> {
   await ensureDir(getBaseDir())
 }
 
+// 读写共用字段白名单，避免旧任务中的草稿和计时状态随任务排序、编辑再次上传。
+function taskDefinition(item: Task): Task {
+  return {
+    id: String(item?.id ?? ""),
+    name: String(item?.name ?? ""),
+    calendarId: String(item?.calendarId ?? ""),
+    calendarSourceTitle: typeof item?.calendarSourceTitle === "string" ? item.calendarSourceTitle : undefined,
+    calendarSourceType: typeof item?.calendarSourceType === "string" ? item.calendarSourceType : undefined,
+    syncMindfulMinutes: Boolean(item?.syncMindfulMinutes),
+    calendarTitle: String(item?.calendarTitle ?? ""),
+    useNotification: Boolean(item?.useNotification ?? false),
+    notificationIntervalMinutes: Number(item?.notificationIntervalMinutes ?? 0) || 0,
+  }
+}
+
 // 读取任务列表（容错：字段缺失时填默认值）
 export async function loadTasks(): Promise<Task[]> {
   await ensureStorage()
@@ -68,32 +83,19 @@ export async function loadTasks(): Promise<Task[]> {
     const list = JSON.parse(String(raw ?? ""))
     if (!Array.isArray(list)) return []
     return list
-      .map((item) => ({
-        id: String(item?.id ?? ""),
-        name: String(item?.name ?? ""),
-        calendarId: String(item?.calendarId ?? ""),
-        calendarSourceTitle: typeof item?.calendarSourceTitle === "string" ? item.calendarSourceTitle : undefined,
-        calendarSourceType: typeof item?.calendarSourceType === "string" ? item.calendarSourceType : undefined,
-        syncMindfulMinutes: Boolean(item?.syncMindfulMinutes),
-        calendarTitle: String(item?.calendarTitle ?? ""),
-        useCountdown: Boolean(item?.useCountdown ?? false),
-        countdownSeconds: Number(item?.countdownSeconds ?? 0) || 0,
-        useNotification: Boolean(item?.useNotification ?? false),
-        notificationIntervalMinutes: Number(item?.notificationIntervalMinutes ?? 0) || 0,
-        noteDraft: String(item?.noteDraft ?? ""),
-      }))
+      .map(taskDefinition)
       .filter((item) => item.id && item.name && item.calendarId)
   } catch {
     return []
   }
 }
 
-// 保存任务列表到本地
+// 任务定义和日历关联可跨设备共享，计时状态与草稿不属于任务。
 export async function saveTasks(tasks: Task[]): Promise<void> {
   await ensureStorage()
   const fm = fmOrThrow()
   const path = getTasksPath()
-  const text = JSON.stringify(tasks, null, 2)
+  const text = JSON.stringify(tasks.map(taskDefinition), null, 2)
   if (typeof fm.writeAsString === "function") {
     await fm.writeAsString(path, text)
     return

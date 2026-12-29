@@ -1,6 +1,5 @@
 import { AppIntentManager, AppIntentProtocol, Notification, Script } from "scripting";
 import { registerPomodoroLiveActivity } from "./live_activity_ui";
-import { publishCloudState, syncCloud } from "./utils/cloudSync";
 import {
   controlWithoutMain, loadControlHandlerId, loadControlSnapshot, type LiveControlAction,
 } from "./utils/liveActivityControls";
@@ -47,13 +46,7 @@ const register = (name: string, action: LiveControlAction) => AppIntentManager.r
   perform: async params => {
     try {
       console.log(`[Calendar Pomodoro][Intent] ${action}:begin`, params.runId);
-      const requestedAt = Date.now();
-      if (action === "stop") {
-        // 主页面可能不在运行，锁屏停止也要先处理其他设备提交的分段和保存回执。
-        await syncCloud();
-      }
-      await dispatch(action, params, requestedAt);
-      await publishCloudState();
+      await dispatch(action, params, Date.now());
     } catch (error) {
       console.error(`[Calendar Pomodoro] 实时活动 ${action} 失败`, error);
       const reason = error instanceof Error ? error.message : String(error);

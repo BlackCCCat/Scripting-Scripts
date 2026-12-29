@@ -10,16 +10,10 @@ export type Task = {
   calendarSourceType?: CalendarSourceType
   // 关联日历名称（用于展示）
   calendarTitle: string
-  // 是否使用倒计时
-  useCountdown?: boolean
-  // 倒计时总秒数
-  countdownSeconds?: number
   // 是否使用通知
   useNotification?: boolean
   // 通知间隔分钟数
   notificationIntervalMinutes?: number
-  // 笔记草稿（自动保存）
-  noteDraft?: string
   // 是否将该任务的专注时间同步为 Apple Health 正念分钟
   syncMindfulMinutes?: boolean
 }

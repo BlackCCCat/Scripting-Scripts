@@ -28,7 +28,6 @@ import {
   saveSettings,
   type AppSettings,
 } from "../utils/settings"
-import { CloudSyncSection } from "./CloudSync"
 import { localCalendarId, matchTaskCalendar, rememberTaskCalendar } from "../utils/calendarBinding"
 import { loadTasks } from "../utils/storage"
 import type { Task } from "../types"
@@ -87,7 +86,7 @@ export function SettingsView(props: {
   embeddedInNavigation?: boolean
   navigationTransition?: CommonViewProps["navigationTransition"]
   onDone?: () => void
-  refreshProgress: () => Promise<void>
+  onCalendarMappingChanged: () => Promise<void>
 }) {
   const dismiss = Navigation.useDismiss()
   const [settings, setSettings] = useState<AppSettings>({
@@ -193,9 +192,8 @@ export function SettingsView(props: {
                   value={settings.useEditorForNotes} onChanged={value => void updateUseEditorForNotes(value)} />
               </HStack>
             </Section>
-            <CloudSyncSection refreshProgress={props.refreshProgress} />
             <Section header={<Text>日历账户</Text>}>
-              <CalendarMappings onChanged={props.refreshProgress} />
+              <CalendarMappings onChanged={props.onCalendarMappingChanged} />
               <HStack>
                 <Button title="可用账户" systemImage={sourcesExpanded ? "chevron.down" : "chevron.right"}
                   buttonStyle="plain" action={() => setSourcesExpanded(!sourcesExpanded)} />
@@ -263,9 +261,8 @@ export function SettingsView(props: {
             </Toggle>
           </Section>
 
-          <CloudSyncSection refreshProgress={props.refreshProgress} />
           <Section header={<Text>日历账户</Text>}>
-            <CalendarMappings onChanged={props.refreshProgress} />
+            <CalendarMappings onChanged={props.onCalendarMappingChanged} />
             <DisclosureGroup
               label={
                 <HStack>

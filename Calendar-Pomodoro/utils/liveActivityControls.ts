@@ -1,8 +1,7 @@
 import { LiveActivity, Notification } from "scripting";
 import type { Task, TimerActivityState } from "../types";
 import type { TimerSession } from "./session";
-import { ACTIVITY_NAME, activityState, changeSessionPhase } from "./activityControl";
-import { saveLocalTimer } from "./cloudStop";
+import { ACTIVITY_NAME, activityState, changeSessionPhase, saveCompletedSession } from "./activityControl";
 
 const SNAPSHOT_KEY = "calendar-pomodoro:live-control-snapshot";
 const HANDLER_KEY = "calendar-pomodoro:live-control-handler";
@@ -18,10 +17,7 @@ export type LiveControlSnapshot = {
   updatedAt: number;
   // 只在计时状态切换时递增。编辑笔记、更新活动 ID 不应使待处理的操作失效。
   phaseVersion?: number;
-  // 连续的跨端操作以实际点击时刻衔接，不能把收到上一条指令的时间当作暂停或继续的时间。
-  cloudCommand?: { key: string; at: number };
   savingId?: string;
-  saveFailed?: boolean;
   savedSegmentEnds?: Record<number, number>;
 };
 
@@ -29,17 +25,12 @@ export function loadControlSnapshot(): LiveControlSnapshot | null {
   return Storage.get<LiveControlSnapshot>(SNAPSHOT_KEY, { shared: true });
 }
 
-function saveControlSnapshot(snapshot: LiveControlSnapshot, accepted?: LiveControlSnapshot["cloudCommand"]): void {
+function saveControlSnapshot(snapshot: LiveControlSnapshot): void {
   const previous = loadControlSnapshot();
   const updatedAt = Math.max(snapshot.updatedAt, (previous?.updatedAt ?? 0) + 1);
   const samePhase = previous?.runId === snapshot.runId && previous.phase === snapshot.phase;
   const phaseVersion = samePhase ? previous.phaseVersion ?? previous.updatedAt : updatedAt;
-  const cloudCommand = samePhase ? previous.cloudCommand : accepted;
-  storeSnapshot({ ...snapshot, updatedAt, phaseVersion, cloudCommand });
-}
-
-function storeSnapshot(next: LiveControlSnapshot) {
-  if (!Storage.set(SNAPSHOT_KEY, next, { shared: true })) {
+  if (!Storage.set(SNAPSHOT_KEY, { ...snapshot, updatedAt, phaseVersion }, { shared: true })) {
     throw new Error("实时活动会话同步失败");
   }
 }
@@ -50,7 +41,7 @@ export function publishControlSession(task: Task, session: TimerSession, note: s
   if (previous?.runId === runId && (previous.phase === "saving" || previous.phase === "stopped" || previous.phase === "cancelled")) return false;
   if (previous?.runId === runId && !allowTransition && previous.phase !== (session.paused ? "paused" : "running")) return false;
   saveControlSnapshot({
-    // 暂停、最小化等回调可能仍持有旧笔记。已有会话只由显式编辑或云端拉取更新笔记。
+    // 暂停、最小化等回调可能仍持有旧笔记。已有会话只由显式编辑更新笔记。
     runId, task, session, note: previous?.runId === runId ? previous.note : note,
     phase: session.paused ? "paused" : "running",
     updatedAt: Date.now(),
@@ -59,61 +50,62 @@ export function publishControlSession(task: Task, session: TimerSession, note: s
   return true;
 }
 
-export function finishControlSession(runId: string, phase: "stopped" | "cancelled"): boolean {
+export function cancelControlSession(runId: string): boolean {
   const current = loadControlSnapshot();
-  if (current?.runId !== runId || current.phase === "stopped" || current.phase === "cancelled" ||
-      (current.phase === "saving" && phase === "cancelled")) return false;
-  saveControlSnapshot({ ...current, phase, savingId: undefined, updatedAt: Date.now() });
+  if (current?.runId !== runId || (current.phase !== "running" && current.phase !== "paused")) return false;
+  saveControlSnapshot({
+    ...current, phase: "cancelled", note: "", updatedAt: Date.now(),
+    session: { ...current.session, running: false, paused: false },
+  });
   return true;
 }
 
-export function saveControlNote(runId: string, note: string): void {
+export function saveControlNote(runId: string, note: string): boolean {
   const current = loadControlSnapshot();
-  if (current?.runId === runId && current.note !== note && (current.phase === "running" || current.phase === "paused")) {
-    saveControlSnapshot({ ...current, note, updatedAt: Date.now() });
-  }
+  if (current?.runId !== runId || (current.phase !== "running" && current.phase !== "paused")) return false;
+  if (current.note !== note) saveControlSnapshot({ ...current, note, updatedAt: Date.now() });
+  return true;
 }
 
-// 页面、实时活动和云端指令共用同一保存入口。先占用会话，再异步访问日历。
-export function markControlSaving(runId: string) {
+// 页面和实时活动共用本机写入保护。编辑期间若已暂停、取消或停止，不再提交旧会话。
+export async function saveControlTimer(opening: LiveControlSnapshot, at: number, editedNote?: string | null) {
   const current = loadControlSnapshot();
-  if (current?.runId !== runId || !["running", "paused"].includes(current.phase)) return null;
+  if (current?.runId !== opening.runId || current.phase !== opening.phase ||
+      current.phaseVersion !== opening.phaseVersion || (current.phase !== "running" && current.phase !== "paused")) return null;
+
+  const note = editedNote == null || editedNote === opening.note ? current.note : editedNote;
   const savingId = UUID.string();
-  saveControlSnapshot({ ...current, phase: "saving", savingId, updatedAt: Date.now() });
+  saveControlSnapshot({ ...current, note, phase: "saving", savingId, updatedAt: Date.now() });
   function owned() {
     const latest = loadControlSnapshot();
-    return latest?.runId === runId && latest.phase === "saving" && latest.savingId === savingId ? latest : null;
+    if (latest?.runId !== opening.runId || latest.phase !== "saving" || latest.savingId !== savingId) {
+      throw new Error("本次计时已由其他窗口处理");
+    }
+    return latest;
   }
-  return {
-    savedSegmentEnds: current.savedSegmentEnds,
-    // 日历写入失败时，重试和其他入口都应看到刚核实的笔记，而不是打开编辑器前的版本。
-    onNoteResolved(note: string) {
-      const latest = owned();
-      if (!latest) throw new Error("本次计时已由其他窗口处理");
-      if (latest.note !== note) saveControlSnapshot({ ...latest, note, updatedAt: Date.now() });
-    },
-    beforeSegmentSave() {
-      if (!owned()) throw new Error("本次计时已由其他窗口处理");
-    },
-    onSegmentSaved(index: number, endAt: number) {
-      const latest = owned();
-      if (latest) saveControlSnapshot({ ...latest, savedSegmentEnds: { ...latest.savedSegmentEnds, [index]: endAt }, updatedAt: Date.now() });
-    },
-    // 写入前发现尚未应用的操作时，恢复提交前的版本号，否则会把这些指令当作过期操作。
-    withdraw() {
-      const latest = owned();
-      if (latest) storeSnapshot({
-        ...current, phaseVersion: current.phaseVersion ?? current.updatedAt,
-        updatedAt: Math.max(Date.now(), latest.updatedAt + 1),
-      });
-    },
-    restore() {
-      const latest = owned();
-      if (latest) saveControlSnapshot({
-        ...latest, phase: current.phase, savingId: undefined, saveFailed: true, updatedAt: Date.now(),
-      });
-    },
-  };
+  try {
+    const result = await saveCompletedSession(current.task, current.session, note, at, {
+      savedSegmentEnds: current.savedSegmentEnds,
+      beforeSegmentSave: owned,
+      onSegmentSaved(index, endAt) {
+        const latest = owned();
+        saveControlSnapshot({ ...latest, savedSegmentEnds: { ...latest.savedSegmentEnds, [index]: endAt }, updatedAt: Date.now() });
+      },
+    });
+    const latest = owned();
+    saveControlSnapshot({
+      ...latest, phase: "stopped", savingId: undefined, updatedAt: Date.now(),
+      session: { ...latest.session, running: false, paused: false },
+    });
+    return result;
+  } catch (error) {
+    // 保留完成笔记和已保存的分段，重试只写缺少的部分。
+    const latest = loadControlSnapshot();
+    if (latest?.savingId === savingId) {
+      saveControlSnapshot({ ...latest, phase: current.phase, savingId: undefined, updatedAt: Date.now() });
+    }
+    throw error;
+  }
 }
 
 export function loadControlHandlerId(): string | null {
@@ -146,7 +138,7 @@ async function endControlActivity(snapshot: LiveControlSnapshot): Promise<void> 
   }
 }
 
-export async function controlWithoutMain(action: LiveControlAction, runId: string, requestedAt = Date.now(), commandKey?: string): Promise<void> {
+export async function controlWithoutMain(action: LiveControlAction, runId: string, requestedAt = Date.now()): Promise<void> {
   const snapshot = loadControlSnapshot();
   if (!snapshot || snapshot.runId !== runId) throw new Error("计时会话已变更");
   if (snapshot.phase === "saving") throw new Error("正在保存计时，请稍后");
@@ -154,7 +146,7 @@ export async function controlWithoutMain(action: LiveControlAction, runId: strin
     if (action === "stop" || action === "cancel") await endControlActivity(snapshot);
     return;
   }
-  const now = Math.min(Date.now(), Math.max(snapshot.cloudCommand?.at ?? snapshot.phaseVersion ?? snapshot.updatedAt, requestedAt));
+  const now = Math.min(Date.now(), Math.max(snapshot.phaseVersion ?? snapshot.updatedAt, requestedAt));
   const session = snapshot.session;
 
   if (action === "pause" || action === "resume") {
@@ -164,10 +156,7 @@ export async function controlWithoutMain(action: LiveControlAction, runId: strin
     const activityId = session.activityId;
     const nextSession = changeSessionPhase(session, action === "pause", now);
     const phase = action === "pause" ? "paused" : "running";
-    saveControlSnapshot(
-      { ...snapshot, session: nextSession, phase, saveFailed: false, updatedAt: Date.now() },
-      commandKey ? { key: commandKey, at: now } : undefined,
-    );
+    saveControlSnapshot({ ...snapshot, session: nextSession, phase, updatedAt: Date.now() });
     // Mac 没有实时活动；iPhone 的活动即使被系统移除，也不能阻止计时状态切换。
     if (activityId) {
       try {
@@ -200,31 +189,11 @@ export async function controlWithoutMain(action: LiveControlAction, runId: strin
   }
 
   if (action === "stop") {
-    const saving = markControlSaving(runId);
-    if (!saving) return;
-    try {
-      await saveLocalTimer(snapshot.task, session, snapshot.note, now, saving);
-    } catch (error) {
-      saving.restore();
-      throw error;
-    }
-  }
+    if (!await saveControlTimer(snapshot, now)) return;
+  } else if (!cancelControlSession(runId)) return;
 
-  await closeControlSession(runId, action === "stop" ? "stopped" : "cancelled");
-}
-
-// 收到其他设备的保存回执时只结束本机计时和实时活动，不再次调用日历。
-export async function closeControlSession(runId: string, phase: "stopped" | "cancelled"): Promise<void> {
-  const latest = loadControlSnapshot();
-  if (latest?.runId !== runId) throw new Error("计时会话已变更");
-  const ended: LiveControlSnapshot = {
-    ...latest,
-    savingId: undefined,
-    session: { ...latest.session, running: false, paused: false },
-    phase,
-    updatedAt: Date.now(),
-  };
-  saveControlSnapshot(ended);
+  const ended = loadControlSnapshot();
+  if (ended?.runId !== runId) return;
   try { await Notification.removeAllPendingsOfCurrentScript(); }
   catch (error) { console.warn("结束后清理通知失败", error); }
   await endControlActivity(ended);
