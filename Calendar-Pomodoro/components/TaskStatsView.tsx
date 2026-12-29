@@ -201,10 +201,10 @@ function buildWeekdayColorScale() {
   } as const;
 }
 
-export async function loadCalendarEventsByChunks(task: Task): Promise<CalendarEvent[]> {
+async function loadCalendarEventsByChunks(task: Task): Promise<CalendarEvent[]> {
   // 避免一次性查询跨 20 多年区间导致系统返回空结果，这里按季度分片拉取。
   const calendar = await resolveTaskCalendar(task);
-  if (!calendar) return [];
+  if (!calendar) throw new Error("未匹配到本机日历，请在设置中检查「本机日历映射」。");
   const boundTask = { ...task, calendarId: calendar.identifier };
   const results = new Map<string, CalendarEvent>();
   const now = new Date();
@@ -218,7 +218,7 @@ export async function loadCalendarEventsByChunks(task: Task): Promise<CalendarEv
       cursor.getMonth() + 3,
       1,
     );
-    const events = await CalendarEvent.getAll(cursor, chunkEnd);
+    const events = await CalendarEvent.getAll(cursor, chunkEnd, [calendar]);
     for (const event of events ?? []) {
       if (!isSameTaskRecord(event, boundTask)) continue;
       results.set(event.identifier, event);

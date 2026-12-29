@@ -149,10 +149,19 @@ export function TaskEditView(props: {
     const notificationMinutes = useNotification
       ? NOTIFICATION_INTERVAL_OPTIONS[notificationIdx]?.minutes ?? 0
       : 0
+    // 只改任务名称、通知等设置时，不把本机的日历映射写回共享任务。
+    const binding = props.initial && picked.identifier === initialCalendarId
+      ? {
+          calendarId: props.initial.calendarId,
+          calendarTitle: props.initial.calendarTitle,
+          calendarSourceTitle: props.initial.calendarSourceTitle,
+          calendarSourceType: props.initial.calendarSourceType,
+        }
+      : calendarBinding(picked)
     const task: Task = {
       id: props.initial?.id ?? newTaskId(),
       name: trimmedName,
-      ...calendarBinding(picked),
+      ...binding,
       useNotification: useNotification,
       notificationIntervalMinutes: notificationMinutes,
       noteDraft: props.initial?.noteDraft ?? "",

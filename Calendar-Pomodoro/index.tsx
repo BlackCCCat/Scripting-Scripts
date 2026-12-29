@@ -11,5 +11,4 @@ async function run() {
   })
 }
 
-// 启动脚本
-run()
+void run()

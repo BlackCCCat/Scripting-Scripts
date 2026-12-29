@@ -1,7 +1,7 @@
 import { Path } from "scripting"
 import { BASE_DIR_NAME } from "../constants"
 
-// 计时会话持久化结构（用于恢复 UI 状态）
+// 一段连续的专注时间，不含暂停。
 export type TimerSessionSegment = {
   startAt: number
   endAt: number
@@ -21,6 +21,12 @@ export type TimerSession = {
 }
 
 const SESSION_FILE_NAME = "session.json"
+const LOCAL_SESSION = "calendar-pomodoro:local-session"
+
+// 只恢复本机发起的会话，关闭同步后也不能重新载入其他设备的旧会话。
+export function saveLocalSession(session: TimerSession | null) {
+  if (!Storage.set(LOCAL_SESSION, { session })) throw new Error("无法在本机保存计时会话")
+}
 
 // 获取 FileManager，环境不支持时抛错
 function fmOrThrow(): any {
@@ -76,6 +82,8 @@ async function ensureStorage(): Promise<void> {
 
 // 读取会话，失败时返回 null
 export async function loadSession(): Promise<TimerSession | null> {
+  const local = Storage.get<{ session: TimerSession | null }>(LOCAL_SESSION)
+  if (local) return local.session
   await ensureStorage()
   const fm = fmOrThrow()
   const path = getSessionPath()
@@ -109,6 +117,7 @@ export async function loadSession(): Promise<TimerSession | null> {
 
 // 保存会话
 export async function saveSession(session: TimerSession): Promise<void> {
+  if (Storage.contains(LOCAL_SESSION)) return saveLocalSession(session)
   await ensureStorage()
   const fm = fmOrThrow()
   const path = getSessionPath()
@@ -126,6 +135,7 @@ export async function saveSession(session: TimerSession): Promise<void> {
 
 // 清空会话
 export async function clearSession(): Promise<void> {
+  if (Storage.contains(LOCAL_SESSION)) return saveLocalSession(null)
   await ensureStorage()
   const fm = fmOrThrow()
   const path = getSessionPath()

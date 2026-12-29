@@ -9,6 +9,7 @@ import {
   HStack,
   Navigation,
   NavigationStack,
+  Picker,
   Section,
   Divider,
   Spacer,
@@ -27,8 +28,67 @@ import {
   saveSettings,
   type AppSettings,
 } from "../utils/settings"
+import { CloudSyncSection } from "./CloudSync"
+import { localCalendarId, matchTaskCalendar, rememberTaskCalendar } from "../utils/calendarBinding"
+import { loadTasks } from "../utils/storage"
+import type { Task } from "../types"
 
-export function SettingsView(props: { embeddedInNavigation?: boolean; navigationTransition?: CommonViewProps["navigationTransition"]; onDone?: () => void } = {}) {
+function CalendarMappings(props: { onChanged: () => Promise<void> }) {
+  const [expanded, setExpanded] = useState(false)
+  const [tasks, setTasks] = useState<Task[]>([])
+  const [calendars, setCalendars] = useState<Calendar[]>([])
+  const [message, setMessage] = useState("")
+
+  async function expand(value: boolean) {
+    setExpanded(value)
+    if (!value) return
+    setMessage("正在读取本机日历…")
+    try {
+      const [list, all] = await Promise.all([loadTasks(), Calendar.forEvents()])
+      const writable = all.filter(item => item.isForEvents && item.allowsContentModifications)
+      setTasks(list)
+      setCalendars(writable)
+      setMessage(!list.length ? "暂无任务" : !writable.length ? "没有可写日历，请检查日历权限" : "")
+    } catch {
+      setMessage("无法读取日历，请检查本机日历权限")
+    }
+  }
+
+  return (
+    <DisclosureGroup label={<Text>本机日历映射</Text>} isExpanded={expanded} onChanged={expand}>
+      <Text font="caption" foregroundStyle="secondaryLabel">日历名称或账户不同，可在这里为任务指定本机日历。不会修改其他设备的关联。</Text>
+      {message ? <Text foregroundStyle="secondaryLabel">{message}</Text> : tasks.map(task => {
+        const match = matchTaskCalendar(task, calendars)
+        const local = localCalendarId(task)
+        const selected = match && local === match.identifier ? local : ""
+        const missing = !match && !!local && local !== task.calendarId
+        return (
+          <Picker key={task.id} title={task.name} pickerStyle="menu"
+            value={missing ? "missing" : selected}
+            onChanged={(id: string) => {
+              if (id === "missing") return
+              rememberTaskCalendar(task, id)
+              setTasks([...tasks])
+              void props.onChanged()
+            }}>
+            {missing && <Text tag="missing">本机日历已失效</Text>}
+            <Text tag="">{selected || missing ? "恢复自动匹配" : match ? "自动 · " + match.title : "未匹配 · " + task.calendarTitle}</Text>
+            {calendars.map(cal => (
+              <Text key={cal.identifier} tag={cal.identifier}>{cal.source?.title} · {cal.title}</Text>
+            ))}
+          </Picker>
+        )
+      })}
+    </DisclosureGroup>
+  )
+}
+
+export function SettingsView(props: {
+  embeddedInNavigation?: boolean
+  navigationTransition?: CommonViewProps["navigationTransition"]
+  onDone?: () => void
+  refreshProgress: () => Promise<void>
+}) {
   const dismiss = Navigation.useDismiss()
   const [settings, setSettings] = useState<AppSettings>({
     selectedCalendarSourceIds: [],
@@ -133,7 +193,9 @@ export function SettingsView(props: { embeddedInNavigation?: boolean; navigation
                   value={settings.useEditorForNotes} onChanged={value => void updateUseEditorForNotes(value)} />
               </HStack>
             </Section>
-            <Section header={<Text>日历账户</Text>}> 
+            <CloudSyncSection refreshProgress={props.refreshProgress} />
+            <Section header={<Text>日历账户</Text>}>
+              <CalendarMappings onChanged={props.refreshProgress} />
               <HStack>
                 <Button title="可用账户" systemImage={sourcesExpanded ? "chevron.down" : "chevron.right"}
                   buttonStyle="plain" action={() => setSourcesExpanded(!sourcesExpanded)} />
@@ -201,7 +263,9 @@ export function SettingsView(props: { embeddedInNavigation?: boolean; navigation
             </Toggle>
           </Section>
 
+          <CloudSyncSection refreshProgress={props.refreshProgress} />
           <Section header={<Text>日历账户</Text>}>
+            <CalendarMappings onChanged={props.refreshProgress} />
             <DisclosureGroup
               label={
                 <HStack>

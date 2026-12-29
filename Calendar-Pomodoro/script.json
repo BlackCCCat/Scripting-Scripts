@@ -11,10 +11,15 @@
     "it" : "",
     "zh" : ""
   },
-  "permissions" : null,
+  "permissions" : [
+    "fileSystem",
+    "calendar",
+    "health",
+    "cloudSharedData"
+  ],
   "remoteDefinitionId" : null,
   "name" : "Calendar Pomodoro",
-  "version" : "3.0.6",
+  "version" : "3.0.7",
   "intentInputTypes" : [
 
   ],

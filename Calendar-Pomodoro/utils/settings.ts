@@ -18,6 +18,7 @@ export const DEFAULT_THEME_COLOR = "rgba(252, 124, 93,1)"
 
 // 设置文件名
 const SETTINGS_FILE_NAME = "settings.json"
+const SOURCE_IDS_KEY = "calendar-pomodoro:local-calendar-sources"
 
 // 默认设置
 const DEFAULT_SETTINGS: AppSettings = {
@@ -84,13 +85,14 @@ export async function loadSettings(): Promise<AppSettings> {
   await ensureStorage()
   const fm = fmOrThrow()
   const path = getSettingsPath()
-  if (!(await exists(path))) return { ...DEFAULT_SETTINGS }
+  const localSources = Storage.get<string[]>(SOURCE_IDS_KEY)
+  if (!(await exists(path))) return { ...DEFAULT_SETTINGS, selectedCalendarSourceIds: localSources ?? [] }
   try {
     const raw = await fm.readAsString(path)
     const data = JSON.parse(String(raw ?? ""))
-    const selectedCalendarSourceIds = Array.isArray(data?.selectedCalendarSourceIds)
+    const selectedCalendarSourceIds = localSources ?? (Array.isArray(data?.selectedCalendarSourceIds)
       ? data.selectedCalendarSourceIds.filter((item: any) => typeof item === "string")
-      : DEFAULT_SETTINGS.selectedCalendarSourceIds
+      : DEFAULT_SETTINGS.selectedCalendarSourceIds)
     const themeColor =
       typeof data?.themeColor === "string" && data.themeColor.trim()
         ? data.themeColor
@@ -126,7 +128,10 @@ export async function saveSettings(settings: AppSettings): Promise<void> {
   await ensureStorage()
   const fm = fmOrThrow()
   const path = getSettingsPath()
-  const text = JSON.stringify(settings, null, 2)
+  // EventKit 的账户 ID 属于本机，不能随 iCloud 设置覆盖其他设备的筛选。
+  const { selectedCalendarSourceIds, ...sharedSettings } = settings
+  Storage.set(SOURCE_IDS_KEY, selectedCalendarSourceIds)
+  const text = JSON.stringify(sharedSettings, null, 2)
   if (typeof fm.writeAsString === "function") {
     await fm.writeAsString(path, text)
     return

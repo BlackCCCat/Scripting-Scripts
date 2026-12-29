@@ -21,17 +21,10 @@ import {
 } from "scripting";
 
 import type { Task } from "../types";
+import { loadTaskHistory, type AggregateRecord } from "../utils/taskCalendarEvents";
+import { GroupedPage } from "./GroupedPage";
 
 type ReportRange = "day" | "week" | "month" | "year" | "all";
-
-type AggregateRecord = {
-  id: string;
-  taskId: string;
-  taskName: string;
-  startAt: Date;
-  endAt: Date;
-  durationMs: number;
-};
 
 const RANGE_OPTIONS: Array<{ label: string; value: ReportRange }> = [
   { label: "日", value: "day" },
@@ -43,12 +36,6 @@ const RANGE_OPTIONS: Array<{ label: string; value: ReportRange }> = [
 
 function pad2(value: number): string {
   return `${value}`.padStart(2, "0");
-}
-
-function normalizeText(value: string | null | undefined): string {
-  return String(value ?? "")
-    .trim()
-    .replace(/\s+/g, " ");
 }
 
 function formatDurationLong(ms: number): string {
@@ -77,75 +64,6 @@ function startOfDay(date: Date): Date {
 
 function addDays(date: Date, offset: number): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate() + offset);
-}
-
-function buildTaskLookup(tasks: Task[]) {
-  const byTitle = new Map<string, Task[]>();
-  for (const task of tasks) {
-    const title = normalizeText(task.name);
-    const list = byTitle.get(title) ?? [];
-    list.push(task);
-    byTitle.set(title, list);
-  }
-  return byTitle;
-}
-
-import { GroupedPage } from "./GroupedPage";
-import { matchTaskCalendar } from "../utils/calendarBinding";
-
-function resolveTaskForEvent(
-  event: CalendarEvent,
-  byTitle: Map<string, Task[]>,
-): Task | null {
-  const title = normalizeText(event.title);
-  if (!title) return null;
-  const candidates = byTitle.get(title) ?? [];
-  if (!candidates.length) return null;
-  const calendarId = String(event.calendar?.identifier ?? "");
-  return (
-    candidates.find((task) => !task.calendarId || task.calendarId === calendarId) ??
-    candidates.find(task => !task.calendarSourceTitle) ??
-    null
-  );
-}
-
-async function loadAllTaskRecords(tasks: Task[]): Promise<AggregateRecord[]> {
-  const calendars = await Calendar.forEvents();
-  const byTitle = buildTaskLookup(tasks.flatMap(task => {
-    const calendar = matchTaskCalendar(task, calendars);
-    return calendar ? [{ ...task, calendarId: calendar.identifier }] : task.calendarSourceTitle ? [] : [task];
-  }));
-  const result = new Map<string, AggregateRecord>();
-  const now = new Date();
-  const start = new Date(now.getFullYear() - 8, 0, 1);
-  const endLimit = new Date(now.getFullYear() + 1, 0, 1);
-
-  let cursor = new Date(start.getTime());
-  while (cursor < endLimit) {
-    const chunkEnd = new Date(cursor.getFullYear(), cursor.getMonth() + 3, 1);
-    const events = await CalendarEvent.getAll(cursor, chunkEnd);
-    for (const event of events ?? []) {
-      const task = resolveTaskForEvent(event, byTitle);
-      if (!task) continue;
-      const startAt = event.startDate;
-      const endAt = event.endDate;
-      const durationMs = Math.max(0, endAt.getTime() - startAt.getTime());
-      if (durationMs <= 0) continue;
-      result.set(event.identifier, {
-        id: event.identifier,
-        taskId: task.id,
-        taskName: task.name,
-        startAt,
-        endAt,
-        durationMs,
-      });
-    }
-    cursor = chunkEnd;
-  }
-
-  return [...result.values()].sort(
-    (a, b) => a.startAt.getTime() - b.startAt.getTime(),
-  );
 }
 
 function filterRecordsByRange(
@@ -386,8 +304,8 @@ export function OverallReportView(props: {
       try {
         setLoading(true);
         setError("");
-        const next = await loadAllTaskRecords(props.tasks);
-        setRecords(next);
+        const { records } = await loadTaskHistory(props.tasks);
+        setRecords(records.sort((a, b) => a.startAt.getTime() - b.startAt.getTime()));
       } catch (e: any) {
         setError(String(e?.message ?? e));
         setRecords([]);
