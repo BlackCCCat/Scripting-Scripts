@@ -65,6 +65,11 @@ export function createInstalledSystemTranslationEngine() {
         })
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error)
+        if (Device.isMac) {
+          const missing = /not\s*installed|not downloaded|未安装|未下载|尚未下载/i.test(reason)
+          const hint = missing ? " 请在「系统设置 → 通用 → 语言与地区 → 翻译语言」检查这两种语言。" : ""
+          throw new Error(`离线翻译失败（${source} → ${request.targetLanguageCode}）：${reason}${hint}`)
+        }
         throw new Error(`离线系统翻译失败：${reason}。如果尚未安装语言包，请先使用 System Translate 按系统提示下载源语言和目标语言。`)
       }
     },

@@ -1,4 +1,4 @@
-import { Path } from "scripting"
+import { Path, Script } from "scripting"
 import type {
   AiApiCompatibilityMode, EngineTranslationState,
   TranslationEngineKind, TranslatorEngineEntry,
@@ -61,8 +61,6 @@ type HistoryRow = {
   origin: "live" | "translation"
 }
 
-const DIRECTORY = Path.join(FileManager.appGroupDocumentsDirectory, "Translator")
-const DB_PATH = Path.join(DIRECTORY, "translation_history.sqlite")
 const LIMIT_KEY = "translator:history:limit"
 export const HISTORY_LIMITS = [20, 50, 100, 200]
 let databasePromise: Promise<SQLite.Database> | null = null
@@ -71,10 +69,17 @@ let resultUpdateQueue: Promise<void> = Promise.resolve()
 async function database() {
   if (!databasePromise) {
     databasePromise = (async () => {
-      if (!(await FileManager.exists(DIRECTORY))) {
-        await FileManager.createDirectory(DIRECTORY, true)
+      if (Device.isMac) {
+        const granted = await Script.requestAccess(["fileSystem", "sqlite"])
+        if (!granted.includes("fileSystem") || !granted.includes("sqlite")) {
+          throw new Error("请在 Scripting 的脚本权限中允许 Translator 访问文件和 SQLite。")
+        }
       }
-      const db = SQLite.open(DB_PATH)
+      const directory = Path.join(FileManager.appGroupDocumentsDirectory, "Translator")
+      if (!(await FileManager.exists(directory))) {
+        await FileManager.createDirectory(directory, true)
+      }
+      const db = SQLite.open(Path.join(directory, "translation_history.sqlite"))
       await db.execute(`
         CREATE TABLE IF NOT EXISTS translation_history (
           id TEXT PRIMARY KEY,

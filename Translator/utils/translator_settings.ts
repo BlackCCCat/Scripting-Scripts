@@ -8,8 +8,9 @@ import type {
 } from "../types"
 import { isAssistantTranslationAvailable } from "./assistant_translation_engine"
 import { PREVIOUS_AI_PROVIDER_LABELS, aiProvider } from "./ai_providers"
+import { isExternalEngineConfigured } from "./external_translation_engines"
 import { isLocalTranslationAvailable } from "./translation_engine"
-import { isInstalledSystemTranslationAvailable } from "./system_translation_engine"
+import { isInstalledSystemTranslationAvailable, isSystemTranslationAvailable } from "./system_translation_engine"
 
 const STORAGE_KEY = "translator_settings_v2"
 const DEFAULT_TARGET_LANGUAGE_CODE = "zh-Hans"
@@ -23,9 +24,7 @@ function builtInEntry(kind: KnownTranslationEngineKind): TranslatorEngineEntry {
     kind,
     label: option.label,
     systemImage: option.systemImage,
-    enabled: kind === "apple_intelligence"
-      ? defaultEnabled && isLocalTranslationAvailable()
-      : defaultEnabled,
+    enabled: defaultEnabled,
     isBuiltIn: true,
     config: kind === "assistant"
       ? {
@@ -166,35 +165,29 @@ function normalizeEngineEntry(raw: Partial<TranslatorEngineEntry> | null | undef
   return null
 }
 
+export function isEngineAvailable(engine: TranslatorEngineEntry) {
+  switch (engine.kind) {
+    case "apple_intelligence": return isLocalTranslationAvailable()
+    case "assistant": return isAssistantTranslationAvailable()
+    case "system_translation": return isSystemTranslationAvailable()
+    case "system_translation_offline": return isInstalledSystemTranslationAvailable()
+    case "google_translate": return true
+    default: return isExternalEngineConfigured(engine)
+  }
+}
+
 function applyAvailabilityRules(entry: TranslatorEngineEntry): TranslatorEngineEntry {
-  if (entry.kind === "apple_intelligence" && !isLocalTranslationAvailable()) {
-    return {
-      ...entry,
-      enabled: false,
-    }
-  }
-
-  if (entry.kind === "system_translation_offline" && !isInstalledSystemTranslationAvailable()) {
-    return { ...entry, enabled: false }
-  }
-
-  if (entry.kind === "assistant") {
-    if (!isAssistantTranslationAvailable()) {
-      return {
-        ...entry,
-        enabled: false,
-      }
-    }
-  }
-
-  return entry
+  if (!entry.enabled) return entry
+  // 只强制关闭依赖设备能力的引擎，不修改尚未完成配置的自定义引擎。
+  if (entry.kind !== "apple_intelligence" && entry.kind !== "assistant" && entry.kind !== "system_translation_offline") return entry
+  return isEngineAvailable(entry) ? entry : { ...entry, enabled: false }
 }
 
 function applyAvailabilityRulesToSettings(settings: TranslatorSettings): TranslatorSettings {
   return {
     defaultTargetLanguageCode: normalizeDefaultTargetLanguageCode(settings.defaultTargetLanguageCode),
     defaultSourceLanguageCode: normalizeDefaultSourceLanguageCode(settings.defaultSourceLanguageCode),
-    engines: settings.engines.map((entry) => applyAvailabilityRules(entry)),
+    engines: settings.engines.map(applyAvailabilityRules),
   }
 }
 
@@ -236,7 +229,7 @@ export function normalizeTranslatorSettings(raw?: Partial<TranslatorSettings> | 
   const defaults = defaultBuiltInMap()
   const normalized: TranslatorEngineEntry[] = []
 
-  // 这里只兜底补回必须保留的内置引擎，像 Google 这类可删项不再偷偷加回来。
+  // 先补齐并去重，再统一检查一次设备能力，避免构造默认项时重复访问原生接口。
   for (const item of Array.isArray(raw?.engines) ? raw.engines : []) {
     const entry = normalizeEngineEntry(item)
     if (!entry) continue
@@ -246,20 +239,19 @@ export function normalizeTranslatorSettings(raw?: Partial<TranslatorSettings> | 
     }
 
     if (!normalized.find((existing) => existing.id === entry.id)) {
-      normalized.push(applyAvailabilityRules(entry))
+      normalized.push(entry)
     }
   }
 
   for (const entry of defaults.values()) {
-    const availableEntry = applyAvailabilityRules(entry)
     if (entry.kind === "system_translation_offline") {
       const systemIndex = normalized.findIndex((item) => item.kind === "system_translation")
       if (systemIndex >= 0) {
-        normalized.splice(systemIndex + 1, 0, availableEntry)
+        normalized.splice(systemIndex + 1, 0, entry)
         continue
       }
     }
-    normalized.push(availableEntry)
+    normalized.push(entry)
   }
 
   return applyAvailabilityRulesToSettings({
@@ -367,7 +359,7 @@ export function reorderEngines(
 }
 
 export function getExecutableEngines(settings: TranslatorSettings) {
-  return settings.engines
+  return settings.engines.filter(engine => engine.enabled && isEngineAvailable(engine))
 }
 
 export function addAiApiEngine(settings: TranslatorSettings, mode: TranslationEngineConfig["compatibilityMode"] = "custom"): TranslatorSettings {

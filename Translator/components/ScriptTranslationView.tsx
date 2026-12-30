@@ -24,31 +24,23 @@ import {
 } from "scripting"
 
 import { AUTO_LANGUAGE, LANGUAGE_OPTIONS } from "../constants"
+import { sourceLanguageLabel, targetLanguageLabel } from "../utils/language_labels"
 import type {
   EngineTranslationState,
   TranslationRequest,
   TranslatorEngineEntry,
 } from "../types"
-import {
-  createAssistantTranslationEngine,
-  isAssistantTranslationAvailable,
-} from "../utils/assistant_translation_engine"
+import { createAssistantTranslationEngine } from "../utils/assistant_translation_engine"
 import {
   createTranslationEngine,
   detectSourceLanguageCode,
-  isLocalTranslationAvailable,
   resolveTranslationSourceLanguage,
   SAME_LANGUAGE_MESSAGE,
 } from "../utils/translation_engine"
-import {
-  isExternalEngineConfigured,
-  translateWithExternalEngine,
-} from "../utils/external_translation_engines"
+import { translateWithExternalEngine } from "../utils/external_translation_engines"
 import {
   createInstalledSystemTranslationEngine,
   createSystemTranslationEngine,
-  isInstalledSystemTranslationAvailable,
-  isSystemTranslationAvailable,
 } from "../utils/system_translation_engine"
 import {
   getExecutableEngines,
@@ -100,23 +92,6 @@ function withHaptic(action: () => void | Promise<void>) {
     } catch {}
     void action()
   }
-}
-
-function targetLanguageLabel(code: string) {
-  const option = LANGUAGE_OPTIONS.find((item) => item.code === code) ?? LANGUAGE_OPTIONS[0]
-  const promptName = option.promptName === "Simplified Chinese"
-    ? "Chinese Simplified"
-    : option.promptName === "Traditional Chinese"
-      ? "Chinese Traditional"
-      : option.promptName
-  return `${option.label}-${promptName}`
-}
-
-function sourceLanguageLabel(code: string) {
-  if (code === AUTO_LANGUAGE.code) {
-    return "自动检测-Auto"
-  }
-  return targetLanguageLabel(code)
 }
 
 function CopyableTextRow(props: {
@@ -271,23 +246,10 @@ export function ScriptTranslationView(props: ScriptTranslationViewProps) {
   const engineRunVersionsRef = useRef<Record<string, number>>({})
   const pendingHistoryResultsRef = useRef<Map<string, { engine: TranslatorEngineEntry; result: EngineTranslationState }>>(new Map())
   const fullTranslationPendingRef = useRef(false)
-  const executableEngines = getExecutableEngines(settings)
   const assistantConfig = settings.engines.find((engine) => engine.kind === "assistant")?.config
   const hasInput = sourceText.trim().length > 0
 
-  const visibleEngines = executableEngines.filter((engine) => {
-    const available = engine.kind === "apple_intelligence"
-      ? isLocalTranslationAvailable()
-      : engine.kind === "assistant"
-        ? isAssistantTranslationAvailable()
-      : engine.kind === "system_translation"
-        ? isSystemTranslationAvailable()
-        : engine.kind === "system_translation_offline"
-          ? isInstalledSystemTranslationAvailable()
-        : isExternalEngineConfigured(engine)
-
-    return engine.enabled && available
-  })
+  const visibleEngines = getExecutableEngines(settings)
 
   function createLoadingStates(): EngineTranslationState[] {
     return visibleEngines.map((engine) => ({

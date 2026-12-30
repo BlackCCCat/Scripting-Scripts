@@ -7,7 +7,7 @@ import { PhotoTranslationView } from "./PhotoTranslationView"
 import { TranslatorSettingsView } from "./TranslatorSettingsView"
 import { createTranslationEngine } from "../utils/translation_engine"
 import { createInstalledSystemTranslationEngine, createSystemTranslationEngine } from "../utils/system_translation_engine"
-import { isLiveEngineAvailable, translateLiveClipboardText } from "../utils/live_translation"
+import { translateLiveClipboardText } from "../utils/live_translation"
 import { useTranslatorReleaseNotesSheet } from "../utils/release_notes_sheet"
 import { getExecutableEngines, loadTranslatorSettings } from "../utils/translator_settings"
 
@@ -44,7 +44,7 @@ export function TranslatorRootView() {
   const releaseNotesSheet = useTranslatorReleaseNotesSheet({
     title: "更新内容",
   })
-  const engines = getExecutableEngines(settings).filter(isLiveEngineAvailable)
+  const engines = getExecutableEngines(settings)
   const selectedEngine = engines.find((engine) => engine.id === engineId) ?? engines[0]
 
   useEffect(() => {

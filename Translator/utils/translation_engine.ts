@@ -215,9 +215,9 @@ export async function detectSourceLanguageCode(sourceText: string) {
   return fallback || undefined
 }
 
-export async function resolveTranslationSourceLanguage(request: TranslationRequest) {
+export async function resolveTranslationSourceLanguage(request: TranslationRequest, detect = detectSourceLanguageCode) {
   const source = request.sourceLanguageCode === AUTO_LANGUAGE.code
-    ? await detectSourceLanguageCode(request.sourceText)
+    ? await detect(request.sourceText)
     : request.sourceLanguageCode
   if (source && source === request.targetLanguageCode) throw new Error(SAME_LANGUAGE_MESSAGE)
   return source

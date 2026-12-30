@@ -6,7 +6,6 @@ import {
 import type { CameraControlParameter } from "scripting"
 import { AUTO_LANGUAGE, LANGUAGE_OPTIONS } from "../constants"
 import type { TranslatorEngineEntry } from "../types"
-import { isLiveEngineAvailable } from "../utils/live_translation"
 import {
   orientAlbumText, photoDisplayAspect, prepareAlbumPhoto, preparePhotoImage, recognizePhotoText,
   uprightTextBox, type TextTurn,
@@ -121,7 +120,7 @@ export function PhotoTranslationView({ initialBatch = null, startInCamera = fals
   const dismiss = Navigation.useDismiss()
   const colorScheme = useColorScheme()
   const settings = loadTranslatorSettings()
-  const engines = getExecutableEngines(settings).filter(isLiveEngineAvailable)
+  const engines = getExecutableEngines(settings)
   const [engineId, setEngineId] = useState(engines[0]?.id ?? "")
   const engine = engines.find((entry) => entry.id === engineId) ?? engines[0]
   const [sourceCode, setSourceCode] = useState(settings.defaultSourceLanguageCode)

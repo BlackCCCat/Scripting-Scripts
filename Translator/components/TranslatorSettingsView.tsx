@@ -3,6 +3,7 @@ import {
   ForEach,
   HStack,
   Image,
+  Label,
   List,
   Menu,
   Navigation,
@@ -17,16 +18,14 @@ import {
 } from "scripting"
 
 import { AUTO_LANGUAGE, LANGUAGE_OPTIONS } from "../constants"
+import { sourceLanguageLabel, targetLanguageLabel } from "../utils/language_labels"
 import type {
   AiApiCompatibilityMode,
   TranslationEngineConfig,
   TranslatorEngineEntry,
+  TranslatorSettings,
 } from "../types"
-import { isAssistantTranslationAvailable } from "../utils/assistant_translation_engine"
 import { AI_PROVIDERS } from "../utils/ai_providers"
-import { isExternalEngineConfigured } from "../utils/external_translation_engines"
-import { isLocalTranslationAvailable } from "../utils/translation_engine"
-import { isInstalledSystemTranslationAvailable, isSystemTranslationAvailable } from "../utils/system_translation_engine"
 import {
   HISTORY_LIMITS, clearTranslationHistory, historyLimit, setHistoryLimit,
 } from "../utils/translation_history"
@@ -34,6 +33,7 @@ import {
   addAiApiEngine,
   addDeepLEngine,
   addDeepLxEngine,
+  isEngineAvailable,
   loadTranslatorSettings,
   removeEngine,
   reorderEngines,
@@ -48,96 +48,15 @@ import { EngineEditorView } from "./EngineEditorView"
 import { DeepLServiceEditorView } from "./DeepLServiceEditorView"
 import { EngineIcon } from "./EngineIcon"
 
-function isEngineEditable(engine: TranslatorEngineEntry) {
+export function isEngineEditable(engine: TranslatorEngineEntry) {
   return engine.kind === "ai_api" || engine.kind === "assistant" || engine.kind === "deeplx" || engine.kind === "deepl"
 }
 
-function canDeleteEngine(engine: TranslatorEngineEntry) {
+export function canDeleteEngine(engine: TranslatorEngineEntry) {
   return engine.kind === "ai_api" || engine.kind === "deeplx" || engine.kind === "deepl"
 }
 
-function isEngineAvailable(engine: TranslatorEngineEntry) {
-  if (engine.kind === "apple_intelligence") {
-    return isLocalTranslationAvailable()
-  }
-
-  if (engine.kind === "assistant") {
-    return isAssistantTranslationAvailable()
-  }
-
-  if (engine.kind === "system_translation") {
-    return isSystemTranslationAvailable()
-  }
-
-  if (engine.kind === "system_translation_offline") {
-    return isInstalledSystemTranslationAvailable()
-  }
-
-  if (
-    engine.kind === "google_translate"
-  ) {
-    return true
-  }
-
-  if (engine.kind === "deeplx" || engine.kind === "deepl" || engine.kind === "ai_api") {
-    return isExternalEngineConfigured(engine)
-  }
-
-  return false
-}
-
-function targetLanguageLabel(code: string) {
-  const option = LANGUAGE_OPTIONS.find((item) => item.code === code) ?? LANGUAGE_OPTIONS[0]
-  const promptName = option.promptName === "Simplified Chinese"
-    ? "Chinese Simplified"
-    : option.promptName === "Traditional Chinese"
-      ? "Chinese Traditional"
-      : option.promptName
-  return `${option.label}-${promptName}`
-}
-
-function sourceLanguageLabel(code: string) {
-  if (code === AUTO_LANGUAGE.code) {
-    return "自动检测-Auto"
-  }
-  return targetLanguageLabel(code)
-}
-
-export function TranslatorSettingsView(props: {
-  onSettingsChanged?: () => void
-}) {
-  const dismiss = Navigation.useDismiss()
-  const [settings, setSettings] = useState(() => loadTranslatorSettings())
-  const engines = useObservable<TranslatorEngineEntry[]>(() => loadTranslatorSettings().engines)
-  const editMode = useObservable(() => EditMode.inactive())
-  const [isEditing, setIsEditing] = useState(false)
-  const [retainedHistory, setRetainedHistory] = useState(historyLimit)
-  const [skipNextSync] = useState(() => ({ current: false }))
-
-  // When ForEach with editActions="move" auto-updates the observable on drag reorder,
-  // the onMove callback is NOT invoked. Subscribe to persist the new order.
-  useState(() => {
-    engines.subscribe((nextEngines) => {
-      if (skipNextSync.current) {
-        skipNextSync.current = false
-        return
-      }
-      const merged = { ...loadTranslatorSettings(), engines: nextEngines }
-      setSettings(merged)
-      saveTranslatorSettings(merged)
-      props.onSettingsChanged?.()
-    })
-    return true
-  })
-
-  function persist(next: ReturnType<typeof loadTranslatorSettings>) {
-    skipNextSync.current = true
-    setSettings(next)
-    engines.setValue(next.engines)
-    saveTranslatorSettings(next)
-    props.onSettingsChanged?.()
-  }
-
+export function createEngineActions(settings: TranslatorSettings, persist: (next: TranslatorSettings) => void) {
   function persistEngineLabel(
     nextSettings: ReturnType<typeof loadTranslatorSettings>,
     engineId: string,
@@ -307,6 +226,88 @@ export function TranslatorSettingsView(props: {
     persist(removeEngine(settings, engine.id))
   }
 
+  return { openCreateAiEngine, openCreateDeepLEngine, openCreateDeepLxEngine, openEditEngine, deleteEngine }
+}
+
+export function HistorySettings({ onOpen }: { onOpen?: () => void }) {
+  const [retainedHistory, setRetainedHistory] = useState(historyLimit)
+  return (
+    <Section header={<Text>翻译历史</Text>}>
+      {onOpen ? <Button title="查看历史记录" action={onOpen} /> : null}
+      <Picker
+        title="保留条数"
+        value={retainedHistory}
+        onChanged={(value: number) => {
+          void setHistoryLimit(value).then(
+            () => setRetainedHistory(value),
+            (error) => { void Dialog.alert({ title: "设置失败", message: String(error) }) }
+          )
+        }}
+      >
+        {HISTORY_LIMITS.map((count) => (
+          <Text key={count} tag={count}>{count} 条</Text>
+        ))}
+      </Picker>
+      <Button
+        title="清空历史记录"
+        role="destructive"
+        action={() => {
+          void (async () => {
+            const confirmed = await Dialog.confirm({
+              title: "清空翻译历史",
+              message: "此操作将删除所有已保存的翻译记录，无法恢复。",
+              confirmLabel: "清空",
+              cancelLabel: "取消",
+            })
+            if (!confirmed) return
+            try {
+              await clearTranslationHistory()
+            } catch (error) {
+              await Dialog.alert({ title: "清空失败", message: String(error) })
+            }
+          })()
+        }}
+      />
+    </Section>
+  )
+}
+
+export function TranslatorSettingsView(props: {
+  onSettingsChanged?: () => void
+}) {
+  const dismiss = Navigation.useDismiss()
+  const [settings, setSettings] = useState(() => loadTranslatorSettings())
+  const engines = useObservable<TranslatorEngineEntry[]>(() => loadTranslatorSettings().engines)
+  const editMode = useObservable(() => EditMode.inactive())
+  const [isEditing, setIsEditing] = useState(false)
+  const [skipNextSync] = useState(() => ({ current: false }))
+
+  // When ForEach with editActions="move" auto-updates the observable on drag reorder,
+  // the onMove callback is NOT invoked. Subscribe to persist the new order.
+  useState(() => {
+    engines.subscribe((nextEngines) => {
+      if (skipNextSync.current) {
+        skipNextSync.current = false
+        return
+      }
+      const merged = { ...loadTranslatorSettings(), engines: nextEngines }
+      setSettings(merged)
+      saveTranslatorSettings(merged)
+      props.onSettingsChanged?.()
+    })
+    return true
+  })
+
+  function persist(next: ReturnType<typeof loadTranslatorSettings>) {
+    skipNextSync.current = true
+    setSettings(next)
+    engines.setValue(next.engines)
+    saveTranslatorSettings(next)
+    props.onSettingsChanged?.()
+  }
+
+  const actions = createEngineActions(settings, persist)
+
   return (
     <NavigationStack>
       <List
@@ -415,42 +416,7 @@ export function TranslatorSettingsView(props: {
           </HStack>
         </Section>
 
-        <Section header={<Text>翻译历史</Text>}>
-          <Picker
-            title="保留条数"
-            value={retainedHistory}
-            onChanged={(value: number) => {
-              void setHistoryLimit(value).then(
-                () => setRetainedHistory(value),
-                (error) => { void Dialog.alert({ title: "设置失败", message: String(error) }) }
-              )
-            }}
-          >
-            {HISTORY_LIMITS.map((count) => (
-              <Text key={count} tag={count}>{count} 条</Text>
-            ))}
-          </Picker>
-          <Button
-            title="清空历史记录"
-            role="destructive"
-            action={() => {
-              void (async () => {
-                const confirmed = await Dialog.confirm({
-                  title: "清空翻译历史",
-                  message: "此操作将删除所有已保存的翻译记录，无法恢复。",
-                  confirmLabel: "清空",
-                  cancelLabel: "取消",
-                })
-                if (!confirmed) return
-                try {
-                  await clearTranslationHistory()
-                } catch (error) {
-                  await Dialog.alert({ title: "清空失败", message: String(error) })
-                }
-              })()
-            }}
-          />
-        </Section>
+        <HistorySettings />
 
         <Section header={<Text>翻译引擎</Text>}>
           <ForEach
@@ -475,7 +441,7 @@ export function TranslatorSettingsView(props: {
                           systemImage="square.and.pencil"
                           tint="systemBlue"
                           action={() => {
-                            void openEditEngine(engine)
+                            void actions.openEditEngine(engine)
                           }}
                         />,
                       ] : []),
@@ -485,7 +451,7 @@ export function TranslatorSettingsView(props: {
                           systemImage="trash"
                           tint="systemRed"
                           action={() => {
-                            void deleteEngine(engine)
+                            void actions.deleteEngine(engine)
                           }}
                         />,
                       ] : []),
@@ -507,7 +473,8 @@ export function TranslatorSettingsView(props: {
         </Section>
 
         <Section>
-          <Menu
+          <AddEngineMenu
+            actions={actions}
             label={
               <HStack
                 spacing={4}
@@ -529,32 +496,36 @@ export function TranslatorSettingsView(props: {
                 </Text>
               </HStack>
             }
-          >
-            <Button
-              action={() => {
-                void openCreateDeepLEngine()
-              }}
-            >
-              <HStack spacing={8}><EngineIcon kind="deepl" size={18} /><Text>DeepL</Text></HStack>
-            </Button>
-            <Button
-              action={() => {
-                void openCreateDeepLxEngine()
-              }}
-            >
-              <HStack spacing={8}><EngineIcon kind="deeplx" size={18} /><Text>DeepLX</Text></HStack>
-            </Button>
-            {AI_PROVIDERS.map((provider) => (
-              <Button key={provider.mode} action={() => { void openCreateAiEngine(provider.mode) }}>
-                <HStack spacing={8}>
-                  <EngineIcon kind="ai_api" mode={provider.mode} size={18} />
-                  <Text>{provider.label}</Text>
-                </HStack>
-              </Button>
-            ))}
-          </Menu>
+          />
         </Section>
       </List>
     </NavigationStack>
+  )
+}
+
+export function AddEngineMenu({ label, actions }: {
+  label: JSX.Element
+  actions: ReturnType<typeof createEngineActions>
+}) {
+  function itemLabel(title: string, icon: JSX.Element) {
+    return Device.isMac
+      ? <Label title={title} icon={icon} labelStyle="titleAndIcon" />
+      : <HStack spacing={8}>{icon}<Text>{title}</Text></HStack>
+  }
+
+  return (
+    <Menu label={label}>
+      <Button action={actions.openCreateDeepLEngine}>
+        {itemLabel("DeepL", <EngineIcon kind="deepl" size={18} />)}
+      </Button>
+      <Button action={actions.openCreateDeepLxEngine}>
+        {itemLabel("DeepLX", <EngineIcon kind="deeplx" size={18} />)}
+      </Button>
+      {AI_PROVIDERS.map((provider) => (
+        <Button key={provider.mode} action={() => { void actions.openCreateAiEngine(provider.mode) }}>
+          {itemLabel(provider.label, <EngineIcon kind="ai_api" mode={provider.mode} size={18} />)}
+        </Button>
+      ))}
+    </Menu>
   )
 }

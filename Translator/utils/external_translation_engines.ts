@@ -339,7 +339,7 @@ function buildAiEndpointCandidates(mode: AiApiCompatibilityMode, baseUrl: string
 function buildAiHeaders(mode: AiApiCompatibilityMode, apiKey: string) {
   const common = {
     "Content-Type": "application/json",
-    Accept: "application/json",
+    Accept: Device.isMac ? "text/event-stream, application/json" : "application/json",
   }
 
   if (mode === "custom" || mode === "newapi") {
@@ -609,14 +609,17 @@ function parseAiSseBlock(block: string): StreamTextUpdate {
   }
 }
 
-function nextSseSeparatorIndex(buffer: string) {
-  const match = buffer.match(/\r?\n\r?\n/)
-  return match?.index ?? -1
-}
-
-function nextSseSeparatorLength(buffer: string) {
-  const match = buffer.match(/\r?\n\r?\n/)
-  return match?.[0]?.length ?? 0
+async function* aiResponseChunks(response: Response) {
+  if (Device.isMac && typeof TextDecoder !== "undefined") {
+    // UTF-8 字符可能跨越多个网络分块，持续使用同一个解码器。
+    const decoder = new TextDecoder()
+    for await (const bytes of response.body) yield decoder.decode(bytes, { stream: true })
+    yield decoder.decode()
+  } else {
+    for await (const chunk of response.dataStream) {
+      yield readStringFromData(chunk, ["utf-8", "utf8", "gb18030", "gbk"])
+    }
+  }
 }
 
 async function readAiStreamResponse(
@@ -629,20 +632,17 @@ async function readAiStreamResponse(
   let lastPartialText = ""
   let sawSse = false
 
-  for await (const chunk of response.dataStream as any) {
-    const piece = readStringFromData(chunk, ["utf-8", "utf8", "gb18030", "gbk"])
+  for await (const piece of aiResponseChunks(response)) {
     if (!piece) continue
 
     if (!sawSse) rawText += piece
     buffer += piece
 
     while (true) {
-      const separatorIndex = nextSseSeparatorIndex(buffer)
-      if (separatorIndex < 0) break
-
-      const separatorLength = nextSseSeparatorLength(buffer)
-      const block = buffer.slice(0, separatorIndex)
-      buffer = buffer.slice(separatorIndex + separatorLength)
+      const separator = /\r?\n\r?\n/.exec(buffer)
+      if (!separator) break
+      const block = buffer.slice(0, separator.index)
+      buffer = buffer.slice(separator.index + separator[0].length)
 
       const update = parseAiSseBlock(block)
       if (update.mode === "ignore" || update.mode === "done") {

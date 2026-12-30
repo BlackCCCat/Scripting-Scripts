@@ -14,6 +14,7 @@ import {
   VStack,
   useEffect,
   useEffectEvent,
+  useMemo,
   useRef,
   useState,
 } from "scripting"
@@ -23,35 +24,32 @@ import { AUTO_LANGUAGE, LANGUAGE_OPTIONS } from "../constants"
 import type {
   EngineTranslationState,
   LanguageOption,
+  TranslationProgressCallbacks,
+  TranslatorEngineEntry,
 } from "../types"
-import {
-  createAssistantTranslationEngine,
-  isAssistantTranslationAvailable,
-} from "../utils/assistant_translation_engine"
+import { createAssistantTranslationEngine } from "../utils/assistant_translation_engine"
 import {
   createTranslationEngine,
   detectSourceLanguageCode,
-  isLocalTranslationAvailable,
   resolveTranslationSourceLanguage,
   SAME_LANGUAGE_MESSAGE,
 } from "../utils/translation_engine"
-import {
-  isExternalEngineConfigured,
-  translateWithExternalEngine,
-} from "../utils/external_translation_engines"
+import { translateWithExternalEngine } from "../utils/external_translation_engines"
 import {
   createInstalledSystemTranslationEngine,
   createSystemTranslationEngine,
-  isInstalledSystemTranslationAvailable,
-  isSystemTranslationAvailable,
 } from "../utils/system_translation_engine"
 import { finishTranslation } from "../utils/translation_session"
 import {
   getExecutableEngines,
+  isEngineAvailable,
   loadTranslatorSettings,
+  saveTranslatorSettings,
+  updateEngineEnabled,
 } from "../utils/translator_settings"
 import {
   historyEngineResult, historyResults, saveTranslationHistory, updateHistoryResult,
+  type HistoryEngineResult,
 } from "../utils/translation_history"
 import { EngineIcon } from "./EngineIcon"
 import { TranslationHistoryView } from "./TranslationHistoryView"
@@ -61,6 +59,10 @@ type TranslationPanelProps = {
   allowsReplacement: boolean
   editableSource?: boolean
   embedded?: boolean
+  hideTextPreviews?: boolean
+  liveResults?: boolean
+  deferSettings?: boolean
+  onLog?: (message: string, info?: Record<string, unknown>) => void
   navigationTitle?: string
   showDismissButton?: boolean
   showsScrollContentBackground?: boolean
@@ -75,7 +77,7 @@ function summarizeText(text: string, maxLength = 48) {
     : normalized
 }
 
-function logTranslationEvent(message: string, payload?: Record<string, unknown>) {
+function logToConsole(message: string, payload?: Record<string, unknown>) {
   if (payload) {
     console.log(`[Translator] ${message}`, payload)
     return
@@ -242,7 +244,7 @@ function CopyableTextRow(props: {
   )
 }
 
-function shouldCollapseSourceText(text: string) {
+export function shouldCollapseSourceText(text: string) {
   const normalized = String(text ?? "").trim()
   if (!normalized) return false
   if (normalized.length > 110) return true
@@ -253,44 +255,105 @@ function shouldCollapseSourceText(text: string) {
   return false
 }
 
-export function TranslationPanel(props: TranslationPanelProps) {
-  const [settings, setSettings] = useState(() => loadTranslatorSettings())
+// 多个引擎共用浮窗的刷新时钟，只合并中间文本，最终结果仍由各引擎直接提交。
+function createStreamBuffer(publish: (updates: Map<string, string>) => void) {
+  const pending = new Map<string, { text: string; current: () => boolean }>()
+  let timer: number | undefined
+  let lastFlush = 0
+
+  function flush() {
+    timer = undefined
+    const updates = new Map<string, string>()
+    for (const [id, item] of pending) {
+      if (item.current()) updates.set(id, item.text)
+    }
+    pending.clear()
+    if (!updates.size) return
+    lastFlush = Date.now()
+    publish(updates)
+  }
+
+  function clear() {
+    if (timer != null) clearTimeout(timer)
+    timer = undefined
+    pending.clear()
+    lastFlush = 0
+  }
+
+  return {
+    clear,
+    push(id: string, text: string, current: () => boolean) {
+      pending.set(id, { text, current })
+      if (timer != null) return
+      const delay = 50 - (Date.now() - lastFlush)
+      if (delay <= 0) flush()
+      else timer = setTimeout(flush, delay)
+    },
+    finish(id: string, current: () => boolean) {
+      // 旧任务结束时不能删除同一引擎的新一轮重译。
+      if (pending.get(id)?.current === current) pending.delete(id)
+      if (!pending.size) clear()
+    },
+  }
+}
+
+export function usePanelTranslation(props: TranslationPanelProps) {
+  const logTranslationEvent = props.onLog ?? logToConsole
+  const [settings, setSettings] = useState(() => props.deferSettings ? null : loadTranslatorSettings())
   const [draftSourceText, setDraftSourceText] = useState(() => props.inputText ?? "")
   const sourceText = props.editableSource ? draftSourceText : (props.inputText ?? "")
-  const hasInput = sourceText.trim().length > 0
+  const hasInput = settings != null && sourceText.trim().length > 0
   const hasLongInput = sourceText.length > 700
-  const [sourceLanguageCode, setSourceLanguageCode] = useState(() => settings.defaultSourceLanguageCode)
-  const [targetLanguageCode, setTargetLanguageCode] = useState(() => settings.defaultTargetLanguageCode)
+  const [sourceLanguageCode, setSourceLanguageCode] = useState(() => settings?.defaultSourceLanguageCode ?? AUTO_LANGUAGE.code)
+  const [targetLanguageCode, setTargetLanguageCode] = useState(() => settings?.defaultTargetLanguageCode ?? "")
   const [systemTranslationHost] = useState(() => new Translation())
   const [errorText, setErrorText] = useState("")
   const [engineResults, setEngineResults] = useState<EngineTranslationState[]>([])
+  const [stream] = useState(() => props.liveResults ? createStreamBuffer(updates => {
+    setEngineResults(results => results.map(item => {
+      const text = updates.get(item.engineId)
+      return text == null || !item.isTranslating || text === item.translatedText
+        ? item
+        : { ...item, translatedText: text }
+    }))
+  }) : null)
   const [isSourceExpanded, setIsSourceExpanded] = useState(false)
   const requestIdRef = useRef(0)
+  const detectionRef = useRef<{ text: string; result: ReturnType<typeof detectSourceLanguageCode> } | null>(null)
   const historyIdRef = useRef<string | null>(null)
   const historyWriteRef = useRef<Promise<void> | null>(null)
   const targetTouchedRef = useRef(false)
-  const executableEngines = getExecutableEngines(settings)
-  const assistantConfig = settings.engines.find((engine) => engine.kind === "assistant")?.config
+  // 浮窗可在请求进行中切换引擎。每轮独立跟踪被替换的任务与先于整批完成的结果。
+  const batchRef = useRef<{
+    versions: Map<string, number>
+    pending: Map<string, HistoryEngineResult>
+    collecting: boolean
+  } | null>(null)
   const [appleEngine] = useState(() => createTranslationEngine())
   const [systemEngine] = useState(() => createSystemTranslationEngine(systemTranslationHost))
   const [installedSystemEngine] = useState(() => createInstalledSystemTranslationEngine())
 
-  const visibleEngines = executableEngines.filter((engine) => {
-    const available = engine.kind === "apple_intelligence"
-      ? isLocalTranslationAvailable()
-      : engine.kind === "assistant"
-        ? isAssistantTranslationAvailable()
-      : engine.kind === "system_translation"
-        ? isSystemTranslationAvailable()
-        : engine.kind === "system_translation_offline"
-          ? isInstalledSystemTranslationAvailable()
-        : isExternalEngineConfigured(engine)
+  // 浮窗连续输入和流式返回只改变内容，不必逐帧重新查询原生引擎。
+  const availableEngines = useMemo(() => props.liveResults && settings
+    ? settings.engines.filter(isEngineAvailable)
+    : [], [props.liveResults, settings])
+  const visibleEngines = props.liveResults
+    ? availableEngines.filter(engine => engine.enabled)
+    : settings ? getExecutableEngines(settings) : []
 
-    return engine.enabled && available
-  })
+  const currentEngines = useEffectEvent(() => visibleEngines)
 
-  function createLoadingStates(): EngineTranslationState[] {
-    return visibleEngines.map((engine) => ({
+  // Mac 浮窗自动切换目标语言和各引擎共用同一次检测，避免短文本反复唤起本地模型。
+  function detectSource(text: string) {
+    if (!props.liveResults) return detectSourceLanguageCode(text)
+    if (detectionRef.current?.text !== text) {
+      detectionRef.current = { text, result: detectSourceLanguageCode(text) }
+    }
+    return detectionRef.current.result
+  }
+
+  function createLoadingStates(engines: TranslatorEngineEntry[]): EngineTranslationState[] {
+    return engines.map((engine) => ({
       engineId: engine.id,
       engineName: engine.label,
       translatedText: "",
@@ -299,60 +362,53 @@ export function TranslationPanel(props: TranslationPanelProps) {
     }))
   }
 
-  function updatePartialEngineResult(engineId: string, translatedText: string) {
-    setEngineResults((current) => current.map((item) => (
-      item.engineId === engineId
-        ? {
-            ...item,
-            translatedText,
-            errorText: "",
-            isTranslating: true,
-          }
-        : item
-    )))
-  }
-
-  function partialUpdate(engineId: string, requestId: number) {
+  async function translateEngine(engine: TranslatorEngineEntry, isCurrent: () => boolean) {
+    const interval = hasLongInput ? 600 : 150
     let lastUpdateAt = 0
-    return async (text: string) => {
-      if (requestId !== requestIdRef.current) return
+    let finished = false
+    function onPartialText(text: string) {
+      if (finished || !isCurrent()) return
+      if (stream) return stream.push(engine.id, text, isCurrent)
       const now = Date.now()
-      if (now - lastUpdateAt < (hasLongInput ? 600 : 150)) return
+      if (now - lastUpdateAt < interval) return
       lastUpdateAt = now
-      updatePartialEngineResult(engineId, text)
+      setEngineResults(results => results.map(item => item.engineId === engine.id
+        ? { ...item, translatedText: text, errorText: "", isTranslating: true }
+        : item))
+    }
+    try {
+      return await runEngineRequest(engine, { onPartialText })
+    } finally {
+      finished = true
+      stream?.finish(engine.id, isCurrent)
     }
   }
 
-  async function translateEngine(
-    engine: typeof visibleEngines[number],
-    options?: {
-      onPartialText?: (text: string) => void | Promise<void>
-    }
-  ) {
+  async function runEngineRequest(engine: TranslatorEngineEntry, options: TranslationProgressCallbacks) {
     const request = {
       sourceText,
       sourceLanguageCode,
       targetLanguageCode,
     }
-    const detectedSource = await resolveTranslationSourceLanguage(request)
-    const aiRequest = detectedSource
+    const detectedSource = await resolveTranslationSourceLanguage(request, detectSource)
+    const resolvedRequest = detectedSource
       ? { ...request, sourceLanguageCode: detectedSource }
       : request
 
     const result = engine.kind === "apple_intelligence"
-      ? await appleEngine.translate(aiRequest, options)
+      ? await appleEngine.translate(resolvedRequest, options)
       : engine.kind === "assistant"
-        ? await createAssistantTranslationEngine(assistantConfig).translate(aiRequest, options, hasLongInput ? 1 : 2)
+        ? await createAssistantTranslationEngine(engine.config).translate(resolvedRequest, options, hasLongInput ? 1 : 2)
         : engine.kind === "system_translation"
-          ? await systemEngine.translate(request)
+          ? await systemEngine.translate(props.liveResults ? resolvedRequest : request)
           : engine.kind === "system_translation_offline"
-            ? await installedSystemEngine.translate({ ...request, sourceLanguageCode: detectedSource ?? sourceLanguageCode })
-          : await translateWithExternalEngine(
-            engine,
-            engine.kind === "ai_api" ? aiRequest : request,
-            options,
-            hasLongInput ? 1 : 2
-          )
+            ? await installedSystemEngine.translate(resolvedRequest)
+            : await translateWithExternalEngine(
+              engine,
+              engine.kind === "ai_api" ? resolvedRequest : request,
+              options,
+              hasLongInput ? 1 : 2
+            )
 
     return {
       engineId: engine.id,
@@ -369,19 +425,32 @@ export function TranslationPanel(props: TranslationPanelProps) {
   }, [props.editableSource, props.inputText])
 
   useEffect(() => {
-    if (props.settingsRefreshKey == null) return
+    if (props.deferSettings || (settings && props.settingsRefreshKey == null)) return
 
     const nextSettings = loadTranslatorSettings()
-    setSettings(nextSettings)
     setSourceLanguageCode(nextSettings.defaultSourceLanguageCode)
     setTargetLanguageCode(nextSettings.defaultTargetLanguageCode)
+    setSettings(nextSettings)
     setErrorText("")
     setEngineResults([])
     targetTouchedRef.current = false
-  }, [props.settingsRefreshKey])
+  }, [props.deferSettings, props.settingsRefreshKey])
+
+  function saveResults(results: HistoryEngineResult[], createdAt: number) {
+    if (!results.length) return
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+    historyIdRef.current = id
+    historyWriteRef.current = saveTranslationHistory({
+      id, createdAt, sourceText, sourceLanguageCode, targetLanguageCode, results,
+    }).catch((error) => {
+      console.error("[Translator] 保存翻译历史失败", error)
+    })
+    return historyWriteRef.current
+  }
 
   const runTranslation = useEffectEvent(async () => {
-    if (!hasInput) return
+    if (!settings || !hasInput) return
+    batchRef.current = null
 
     if (
       sourceLanguageCode === AUTO_LANGUAGE.code &&
@@ -389,7 +458,7 @@ export function TranslationPanel(props: TranslationPanelProps) {
       settings.defaultTargetLanguageCode === "zh-Hans"
     ) {
       const pendingRequestId = ++requestIdRef.current
-      const detected = await detectSourceLanguageCode(sourceText)
+      const detected = await detectSource(sourceText)
       if (pendingRequestId !== requestIdRef.current || targetTouchedRef.current) return
       const nextTarget = detected === "zh-Hans" || detected === "zh-Hant"
         ? "en"
@@ -406,7 +475,18 @@ export function TranslationPanel(props: TranslationPanelProps) {
       }
     }
 
-    if (!visibleEngines.length) {
+    // 语言检测期间开关也可能变化，发出请求前再取一次实际启用列表。
+    const engines = currentEngines()
+    const requestId = ++requestIdRef.current
+    historyIdRef.current = null
+    historyWriteRef.current = null
+    const batch = {
+      versions: new Map<string, number>(),
+      pending: new Map<string, HistoryEngineResult>(),
+      collecting: engines.length > 0,
+    }
+    batchRef.current = batch
+    if (!engines.length) {
       logTranslationEvent("没有可执行的翻译引擎", {
         sourceLanguageCode,
         targetLanguageCode,
@@ -420,13 +500,12 @@ export function TranslationPanel(props: TranslationPanelProps) {
       sourceLanguageCode !== AUTO_LANGUAGE.code &&
       sourceLanguageCode === targetLanguageCode
     ) {
-      requestIdRef.current += 1
-      historyIdRef.current = null
+      batch.collecting = false
       logTranslationEvent("源语言和目标语言相同，已拦截翻译", {
         sourceLanguageCode,
         targetLanguageCode,
       })
-      setEngineResults(visibleEngines.map((engine) => ({
+      setEngineResults(engines.map((engine) => ({
         engineId: engine.id,
         engineName: engine.label,
         translatedText: "",
@@ -437,28 +516,26 @@ export function TranslationPanel(props: TranslationPanelProps) {
       return
     }
 
-    const requestId = requestIdRef.current + 1
-    requestIdRef.current = requestId
-    historyIdRef.current = null
-    historyWriteRef.current = null
     const startedAt = Date.now()
     setErrorText("")
-    setEngineResults(createLoadingStates())
+    setEngineResults(createLoadingStates(engines))
     logTranslationEvent("开始翻译", {
       requestId,
       sourceLength: sourceText.length,
-      sourcePreview: summarizeText(sourceText),
+      sourcePreview: props.hideTextPreviews ? undefined : summarizeText(sourceText),
       sourceLanguageCode,
       targetLanguageCode,
-      engines: visibleEngines.map((engine) => ({
+      engines: engines.map((engine) => ({
         engineName: engine.label,
         ...assistantLogOptions(engine),
       })),
     })
 
     try {
-      // 长文本串行运行引擎，避免扩展进程同时持有多个模型会话和响应流。
-      const runEngine = async (engine: typeof visibleEngines[number]) => {
+      // 扩展进程保留长文本串行策略，Mac 浮窗允许多路同时输出。
+      const runEngine = async (engine: TranslatorEngineEntry) => {
+        const isCurrent = () => requestId === requestIdRef.current && !batch.versions.has(engine.id)
+        if (!isCurrent()) return null
         const engineStartedAt = Date.now()
         logTranslationEvent("引擎开始翻译", {
           requestId,
@@ -467,10 +544,8 @@ export function TranslationPanel(props: TranslationPanelProps) {
           ...assistantLogOptions(engine),
         })
         try {
-          const result = await translateEngine(engine, {
-            onPartialText: partialUpdate(engine.id, requestId),
-          })
-          if (requestId !== requestIdRef.current) return null
+          const result = await translateEngine(engine, isCurrent)
+          if (!isCurrent()) return null
           logTranslationEvent("引擎翻译成功", {
             requestId,
             engineId: engine.id,
@@ -478,7 +553,7 @@ export function TranslationPanel(props: TranslationPanelProps) {
             ...assistantLogOptions(engine),
             elapsedMs: Date.now() - engineStartedAt,
             translatedLength: result.translatedText.length,
-            translatedPreview: summarizeText(result.translatedText),
+            translatedPreview: props.hideTextPreviews ? undefined : summarizeText(result.translatedText),
           })
 
           setEngineResults((current) => current.map((item) => (
@@ -486,9 +561,10 @@ export function TranslationPanel(props: TranslationPanelProps) {
           )))
           return result
         } catch (error) {
-          if (requestId !== requestIdRef.current) return null
+          if (!isCurrent()) return null
           const message = error instanceof Error ? error.message : String(error)
-          console.error(`[Translator] 引擎翻译失败`, {
+          if (props.onLog) props.onLog("引擎翻译失败", { engineName: engine.label, elapsedMs: Date.now() - engineStartedAt })
+          else console.error(`[Translator] 引擎翻译失败`, {
             requestId,
             engineId: engine.id,
             engineName: engine.label,
@@ -512,11 +588,12 @@ export function TranslationPanel(props: TranslationPanelProps) {
       }
       const settled: PromiseSettledResult<EngineTranslationState | null>[] = []
       let nextEngineIndex = 0
-      await Promise.all(Array.from({ length: Math.min(hasLongInput ? 1 : 2, visibleEngines.length) }, async () => {
-        while (nextEngineIndex < visibleEngines.length && requestId === requestIdRef.current) {
+      const concurrency = props.liveResults ? 4 : hasLongInput ? 1 : 2
+      await Promise.all(Array.from({ length: Math.min(concurrency, engines.length) }, async () => {
+        while (nextEngineIndex < engines.length && requestId === requestIdRef.current) {
           const index = nextEngineIndex++
           try {
-            settled[index] = { status: "fulfilled", value: await runEngine(visibleEngines[index]) }
+            settled[index] = { status: "fulfilled", value: await runEngine(engines[index]) }
           } catch (reason) {
             settled[index] = { status: "rejected", reason }
           }
@@ -524,19 +601,11 @@ export function TranslationPanel(props: TranslationPanelProps) {
       }))
 
       if (requestId !== requestIdRef.current) return
-      const historyId = `${Date.now()}-${Math.random().toString(36).slice(2)}`
-      historyIdRef.current = historyId
-      historyWriteRef.current = saveTranslationHistory({
-        id: historyId,
-        createdAt: startedAt,
-        sourceText,
-        sourceLanguageCode,
-        targetLanguageCode,
-        results: historyResults(visibleEngines, settled),
-      }).catch((error) => {
-        console.error("[Translator] 保存翻译历史失败", error)
-      })
-      await historyWriteRef.current
+      const results = historyResults(engines, settled).filter((item) => !batch.versions.has(item.engineId))
+      results.push(...batch.pending.values())
+      batch.pending.clear()
+      batch.collecting = false
+      await saveResults(results, startedAt)
       logTranslationEvent("翻译完成", {
         requestId,
         elapsedMs: Date.now() - startedAt,
@@ -547,7 +616,8 @@ export function TranslationPanel(props: TranslationPanelProps) {
     } catch (error) {
       if (requestId !== requestIdRef.current) return
       const message = error instanceof Error ? error.message : String(error)
-      console.error(`[Translator] 翻译流程失败`, {
+      if (props.onLog) props.onLog("翻译流程失败", { elapsedMs: Date.now() - startedAt })
+      else console.error(`[Translator] 翻译流程失败`, {
         requestId,
         elapsedMs: Date.now() - startedAt,
         error: message,
@@ -560,9 +630,21 @@ export function TranslationPanel(props: TranslationPanelProps) {
   })
 
   useEffect(() => {
-    if (!hasInput) return
+    if (!hasInput) {
+      // 切回原文编辑时，语言检测可能还未结束，此时尚未创建批次。
+      requestIdRef.current += 1
+      detectionRef.current = null
+      if (batchRef.current) setEngineResults([])
+      batchRef.current = null
+      return
+    }
     void runTranslation()
-  }, [hasInput, runTranslation, sourceLanguageCode, sourceText, targetLanguageCode])
+    if (!stream) return
+    return () => {
+      requestIdRef.current += 1
+      stream.clear()
+    }
+  }, [hasInput, runTranslation, sourceLanguageCode, sourceText, targetLanguageCode, stream])
 
   useEffect(() => {
     targetTouchedRef.current = false
@@ -589,104 +671,115 @@ export function TranslationPanel(props: TranslationPanelProps) {
     setIsSourceExpanded((current) => !current)
   })
 
-  const rerunSingleEngine = useEffectEvent(async (engineId: string) => {
-    const engine = visibleEngines.find((item) => item.id === engineId)
-    if (!engine || !hasInput) return
+  const rerunSingleEngine = useEffectEvent(async (engineId: string, added?: TranslatorEngineEntry) => {
+    const engine = added ?? visibleEngines.find((item) => item.id === engineId)
+    const batch = batchRef.current
+    if (!engine || !hasInput || !batch) return
 
     const requestId = requestIdRef.current
+    const version = (batch.versions.get(engineId) ?? 0) + 1
+    batch.versions.set(engineId, version)
+    const isCurrent = () => requestId === requestIdRef.current && version === batch.versions.get(engineId)
     const startedAt = Date.now()
     setErrorText("")
-    setEngineResults((current) => current.map((item) => (
-      item.engineId === engineId
-        ? {
-            ...item,
-            isTranslating: true,
-            errorText: "",
-          }
-        : item
-    )))
+    setEngineResults((current) => {
+      if (!current.some((item) => item.engineId === engineId)) {
+        return [...current, ...createLoadingStates([engine])]
+      }
+      return current.map((item) => item.engineId === engineId
+        ? { ...item, isTranslating: true, errorText: "" }
+        : item)
+    })
     logTranslationEvent("单引擎重试开始", {
       requestId,
-      engineId: engine.id,
+      engineId,
       engineName: engine.label,
       ...assistantLogOptions(engine),
       sourceLanguageCode,
       targetLanguageCode,
     })
 
+    let result: EngineTranslationState
     try {
-      const result = await translateEngine(engine, {
-        onPartialText: partialUpdate(engine.id, requestId),
-      })
-      if (requestId !== requestIdRef.current) return
+      result = await translateEngine(engine, isCurrent)
+      if (!isCurrent()) return
       logTranslationEvent("单引擎重试成功", {
         requestId,
-        engineId: engine.id,
+        engineId,
         engineName: engine.label,
         ...assistantLogOptions(engine),
         elapsedMs: Date.now() - startedAt,
         translatedLength: result.translatedText.length,
-        translatedPreview: summarizeText(result.translatedText),
+        translatedPreview: props.hideTextPreviews ? undefined : summarizeText(result.translatedText),
       })
-
-      setEngineResults((current) => current.map((item) => (
-        item.engineId === engineId ? result : item
-      )))
-      const historyId = historyIdRef.current
-      if (historyId) {
-        try {
-          await historyWriteRef.current
-          if (requestId === requestIdRef.current) {
-            await updateHistoryResult(historyId, historyEngineResult(engine, result))
-          }
-        } catch (error) {
-          console.error("[Translator] 更新翻译历史失败", error)
-        }
-      }
-      try {
-        HapticFeedback.notificationSuccess()
-      } catch {}
     } catch (error) {
-      if (requestId !== requestIdRef.current) return
+      if (!isCurrent()) return
       const message = error instanceof Error ? error.message : String(error)
-      console.error(`[Translator] 单引擎重试失败`, {
-        requestId,
-        engineId: engine.id,
-        engineName: engine.label,
-        ...assistantLogOptions(engine),
-        elapsedMs: Date.now() - startedAt,
-        error: message,
+      if (props.onLog) props.onLog("单引擎重试失败", { engineName: engine.label, elapsedMs: Date.now() - startedAt })
+      else console.error("[Translator] 单引擎重试失败", {
+        requestId, engineId, engineName: engine.label, ...assistantLogOptions(engine),
+        elapsedMs: Date.now() - startedAt, error: message,
       })
-
-      setEngineResults((current) => current.map((item) => (
-        item.engineId === engineId
-          ? {
-              ...item,
-              translatedText: "",
-              errorText: message,
-              isTranslating: false,
-            }
-          : item
-      )))
-      const historyId = historyIdRef.current
-      if (historyId) {
-        try {
-          await historyWriteRef.current
-          if (requestId === requestIdRef.current) {
-            await updateHistoryResult(historyId, historyEngineResult(engine, {
-              engineId, engineName: engine.label, translatedText: "", errorText: message, isTranslating: false,
-            }))
-          }
-        } catch (historyError) {
-          console.error("[Translator] 更新翻译历史失败", historyError)
-        }
+      result = {
+        engineId, engineName: engine.label, translatedText: "", errorText: message, isTranslating: false,
       }
-      try {
-        HapticFeedback.notificationError()
-      } catch {}
     }
+
+    setEngineResults((current) => current.map((item) => item.engineId === engineId ? result : item))
+    const record = historyEngineResult(engine, result)
+    const historyId = historyIdRef.current
+    if (batch.collecting) {
+      batch.pending.set(engineId, record)
+    } else if (historyId) {
+      try {
+        await historyWriteRef.current
+        if (isCurrent()) await updateHistoryResult(historyId, record)
+      } catch (error) {
+        console.error("[Translator] 更新翻译历史失败", error)
+      }
+    } else if (sourceLanguageCode !== targetLanguageCode) {
+      await saveResults([record], startedAt)
+    }
+    try {
+      if (result.errorText) HapticFeedback.notificationError()
+      else HapticFeedback.notificationSuccess()
+    } catch {}
   })
 
+  function toggleEngine(engineId: string, enabled: boolean) {
+    const next = updateEngineEnabled(loadTranslatorSettings(), engineId, enabled)
+    const engine = next.engines.find((entry) => entry.id === engineId)
+    if (!engine || engine.enabled !== enabled) return
+    saveTranslatorSettings(next)
+    setSettings(next)
+
+    const batch = batchRef.current
+    if (!hasInput || !batch) return
+    if (enabled) {
+      void rerunSingleEngine(engineId, engine)
+    } else {
+      batch.versions.set(engineId, (batch.versions.get(engineId) ?? 0) + 1)
+      batch.pending.delete(engineId)
+      setEngineResults((current) => current.filter((item) => item.engineId !== engineId))
+    }
+  }
+
+  return {
+    settingsReady: settings != null, availableEngines, toggleEngine,
+    sourceText, hasInput, draftSourceText, setDraftSourceText, isSourceExpanded, toggleSourceExpanded,
+    sourceLanguageCode, targetLanguageCode, selectSourceLanguage, selectTargetLanguage,
+    visibleEngines, engineResults, errorText, setErrorText, rerunSingleEngine,
+    systemTranslationHost, historyWriteRef, useTranslation,
+  }
+}
+
+export function TranslationPanel(props: TranslationPanelProps) {
+  const {
+    sourceText, hasInput, draftSourceText, setDraftSourceText, isSourceExpanded, toggleSourceExpanded,
+    sourceLanguageCode, targetLanguageCode, selectSourceLanguage, selectTargetLanguage,
+    visibleEngines, engineResults, errorText, setErrorText, rerunSingleEngine,
+    systemTranslationHost, historyWriteRef, useTranslation,
+  } = usePanelTranslation(props)
   const sourceShouldCollapse = shouldCollapseSourceText(sourceText)
   const listProps = {
     listStyle: "insetGroup" as const,

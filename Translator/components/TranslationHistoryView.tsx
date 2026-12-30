@@ -141,6 +141,11 @@ export function TranslationHistoryView({ origin }: { origin?: "live" } = {}) {
             {records.map((record) => (
               <Button
                 key={record.id}
+                contextMenu={Device.isMac ? {
+                  menuItems: (
+                    <Button title="删除…" systemImage="trash" role="destructive" action={() => remove(record)} />
+                  ),
+                } : undefined}
                 trailingSwipeActions={{
                   allowsFullSwipe: false,
                   actions: [

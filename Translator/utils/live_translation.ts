@@ -1,9 +1,9 @@
 import type { TranslationProgressCallbacks, TranslationRequest, TranslatorEngineEntry } from "../types"
-import { createAssistantTranslationEngine, isAssistantTranslationAvailable } from "./assistant_translation_engine"
-import { isExternalEngineConfigured, translateWithExternalEngine } from "./external_translation_engines"
+import { createAssistantTranslationEngine } from "./assistant_translation_engine"
+import { translateWithExternalEngine } from "./external_translation_engines"
 import { historyEngineResult, saveTranslationHistory } from "./translation_history"
-import { createInstalledSystemTranslationEngine, createSystemTranslationEngine, isInstalledSystemTranslationAvailable, isSystemTranslationAvailable } from "./system_translation_engine"
-import { createTranslationEngine, detectSourceLanguageCode, isLocalTranslationAvailable, SAME_LANGUAGE_MESSAGE } from "./translation_engine"
+import { createInstalledSystemTranslationEngine, createSystemTranslationEngine } from "./system_translation_engine"
+import { createTranslationEngine, detectSourceLanguageCode, SAME_LANGUAGE_MESSAGE } from "./translation_engine"
 
 export const LIVE_PIP_SIZES = [
   { label: "极小", systemImage: "minus", width: 220, height: 64 },
@@ -14,15 +14,6 @@ export const LIVE_PIP_SIZES = [
   { label: "竖向", systemImage: "rectangle.portrait", width: 240, height: 360 },
   { label: "窄竖", systemImage: "rectangle.portrait.fill", width: 180, height: 360 },
 ] as const
-
-export function isLiveEngineAvailable(engine: TranslatorEngineEntry) {
-  if (!engine.enabled) return false
-  if (engine.kind === "apple_intelligence") return isLocalTranslationAvailable()
-  if (engine.kind === "assistant") return isAssistantTranslationAvailable()
-  if (engine.kind === "system_translation") return isSystemTranslationAvailable()
-  if (engine.kind === "system_translation_offline") return isInstalledSystemTranslationAvailable()
-  return isExternalEngineConfigured(engine)
-}
 
 function resolveLiveTarget(source: string, target: string) {
   if (target !== "auto") return target

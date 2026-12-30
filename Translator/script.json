@@ -6,8 +6,8 @@
   "runInApp": false,
   "contributors": [],
   "name": "Translator",
-  "description": "一个支持系统翻译、Apple Intelligence、Google 网页翻译和可配置 AI 接口的翻译脚本。",
-  "version": "3.1.7",
+  "description": "支持系统翻译、Apple Intelligence、Google 翻译、DeepL 和自定义 AI 接口。\n\nmacOS：直接运行可管理翻译引擎和历史记录。翻译浮窗支持跨应用划词、手动输入、可选的剪贴板自动翻译及流式显示译文。\n\n全局快捷键：右键点击脚本卡片，选择「设置全局快捷键」，录制组合键（如 Option+D），在启动参数中填写以下 JSON：\n{\"action\":\"translate\"}\n保持 Scripting 运行，在其他应用中选中文字后按快捷键即可翻译。留空启动参数会打开设置页。",
+  "version": "3.2.0",
   "localizedNames": {
     "en": "Translator",
     "de": "",
@@ -20,13 +20,13 @@
     "it": ""
   },
   "localizedDescriptions": {
-    "en": "A translation script with system translation, Apple Intelligence, Google web translation, and configurable AI APIs.",
+    "en": "Translate with System Translate, Apple Intelligence, Google Translate, DeepL, or custom AI APIs.\n\nOn macOS, run the script to manage engines and history. The floating panel supports selected text from other apps, manual input, optional automatic clipboard translation, and streaming results.\n\nRight-click the script card, choose Set Global Shortcut, record a shortcut (e.g. Option+D), and enter this JSON in the launch parameters:\n{\"action\":\"translate\"}\nKeep Scripting running, select text in another app, and press the shortcut to translate. Leaving the parameters blank opens settings.",
     "de": "",
     "es": "",
     "pt": "",
     "ru": "",
     "fr": "",
-    "zh": "一个支持系统翻译、Apple Intelligence、Google 网页翻译和可配置 AI 接口的翻译脚本。",
+    "zh": "支持系统翻译、Apple Intelligence、Google 翻译、DeepL 和自定义 AI 接口。\n\nmacOS：直接运行可管理翻译引擎和历史记录。翻译浮窗支持跨应用划词、手动输入、可选的剪贴板自动翻译及流式显示译文。\n\n全局快捷键：右键点击脚本卡片，选择「设置全局快捷键」，录制组合键（如 Option+D），在启动参数中填写以下 JSON：\n{\"action\":\"translate\"}\n保持 Scripting 运行，在其他应用中选中文字后按快捷键即可翻译。留空启动参数会打开设置页。",
     "ja": "",
     "it": ""
   },
