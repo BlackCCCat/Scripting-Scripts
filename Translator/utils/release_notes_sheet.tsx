@@ -1,4 +1,5 @@
 import {
+  Button,
   Device,
   Markdown,
   NavigationStack,
@@ -52,8 +53,10 @@ export function TranslatorReleaseNotesSheet(props: {
   title?: string
   theme?: MarkdownProps["theme"]
   detents?: PresentationDetent[]
+  onClose: () => void
 }) {
-  const useGlassPresentation = Number.parseInt(Device.systemVersion, 10) >= 26
+  const isMac = Device.isMac
+  const useGlassPresentation = !isMac && Number.parseInt(Device.systemVersion, 10) >= 26
 
   return (
     <NavigationStack presentationBackground={useGlassPresentation ? "clear" : undefined}>
@@ -62,10 +65,14 @@ export function TranslatorReleaseNotesSheet(props: {
         scrollContentBackground="hidden"
         navigationTitle={props.title ?? "更新内容"}
         navigationBarTitleDisplayMode="inline"
-        toolbarBackgroundVisibility="hidden"
+        toolbar={isMac ? {
+          confirmationAction: <Button title="完成" keyboardShortcut="defaultAction" action={props.onClose} />,
+        } : undefined}
+        frame={isMac ? { width: 480, height: 420 } : undefined}
+        toolbarBackgroundVisibility={isMac ? undefined : "hidden"}
         presentationBackground={useGlassPresentation ? "clear" : undefined}
-        presentationDragIndicator="visible"
-        presentationDetents={props.detents ?? ["medium", "large"]}
+        presentationDragIndicator={isMac ? undefined : "visible"}
+        presentationDetents={isMac ? undefined : props.detents ?? ["medium", "large"]}
         padding={{ top: 24, leading: 18, bottom: 18, trailing: 18 }}
       >
         <Markdown
@@ -94,6 +101,10 @@ export function useTranslatorReleaseNotesSheet(
     let cancelled = false
 
     async function loadReleaseNotes() {
+      if (Device.isMac) {
+        const grants = await Script.requestAccess(["fileSystem"])
+        if (cancelled || !grants.includes("fileSystem")) return
+      }
       const filePath = Path.join(Script.directory, markdownFile)
       const exists = await FileManager.exists(filePath)
       if (!exists || cancelled) return
@@ -113,7 +124,9 @@ export function useTranslatorReleaseNotesSheet(
       setIsPresented(true)
     }
 
-    void loadReleaseNotes()
+    void loadReleaseNotes().catch(() => {
+      if (!cancelled) console.warn("[Translator] 无法读取更新说明。")
+    })
 
     return () => {
       cancelled = true
@@ -136,6 +149,7 @@ export function useTranslatorReleaseNotesSheet(
         title={config.title}
         theme={config.theme}
         detents={config.detents}
+        onClose={() => setPresented(false)}
       />
     ),
   }

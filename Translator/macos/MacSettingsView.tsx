@@ -1,6 +1,6 @@
 import {
   Button, Divider, Form, HStack, Image, Label, Menu, Navigation, NavigationStack,
-  ReorderableForEach, Section, Spacer, Text, Toggle, VStack, useObservable, useState,
+  ReorderableForEach, Section, Spacer, Text, Toggle, VStack, useEffect, useObservable, useState,
 } from "scripting"
 import { EngineIcon } from "../components/EngineIcon"
 import { TranslationHistoryView } from "../components/TranslationHistoryView"
@@ -8,15 +8,66 @@ import {
   AddEngineMenu, HistorySettings, canDeleteEngine, createEngineActions, isEngineEditable,
 } from "../components/TranslatorSettingsView"
 import type { TranslatorEngineEntry, TranslatorSettings } from "../types"
+import { useTranslatorReleaseNotesSheet } from "../utils/release_notes_sheet"
 import {
   isEngineAvailable, loadTranslatorSettings, saveTranslatorSettings,
   updateDefaultSourceLanguage, updateDefaultTargetLanguage, updateEngineEnabled,
 } from "../utils/translator_settings"
 import { LanguagePicker } from "./LanguagePicker"
 
+const shortcutParameters = JSON.stringify({ action: "translate" })
+
+function ShortcutSettings() {
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), 1200)
+    return () => clearTimeout(timer)
+  }, [copied])
+
+  async function copyParameters() {
+    try {
+      await Pasteboard.setString(shortcutParameters)
+      setCopied(true)
+    } catch {
+      await Dialog.alert({ title: "复制失败", message: "请检查 Translator 的剪贴板权限。" })
+    }
+  }
+
+  return (
+    <Section
+      header={<Text>全局快捷键</Text>}
+      footer={
+        <Text fixedSize={{ horizontal: false, vertical: true }}>
+          在 Scripting 中右键点击脚本卡片，选择「设置全局快捷键」，录制组合键（如 Option+D），再粘贴上方启动参数。留空则打开设置页。
+        </Text>
+      }
+    >
+      <HStack>
+        <Text>启动参数</Text>
+        <Spacer />
+        <Button
+          buttonStyle="borderless"
+          help={copied ? "已复制" : "复制启动参数"}
+          action={copyParameters}
+        >
+          <HStack spacing={6}>
+            <Text fontDesign="monospaced">{shortcutParameters}</Text>
+            <Image systemName={copied ? "checkmark" : "doc.on.doc"} />
+          </HStack>
+        </Button>
+      </HStack>
+    </Section>
+  )
+}
+
 export function MacSettingsView() {
   const [settings, setSettings] = useState(loadTranslatorSettings)
   const dragging = useObservable<TranslatorEngineEntry | null>(null)
+  const releaseNotesSheet = useTranslatorReleaseNotesSheet({
+    title: "更新内容",
+    storageKey: "translator:mac:release-notes:last-seen-hash",
+  })
 
   function persist(next: TranslatorSettings) {
     saveTranslatorSettings(next)
@@ -40,7 +91,7 @@ export function MacSettingsView() {
 
   return (
     <NavigationStack>
-      <Form formStyle="grouped" navigationTitle="翻译器设置">
+      <Form formStyle="grouped" navigationTitle="翻译器设置" sheet={releaseNotesSheet}>
         <Section header={<Text>翻译设置</Text>}>
           <LanguagePicker
             source
@@ -52,6 +103,8 @@ export function MacSettingsView() {
             onChanged={(code) => persist(updateDefaultTargetLanguage(settings, code))}
           />
         </Section>
+
+        <ShortcutSettings />
 
         <Section header={<Text>翻译引擎</Text>}>
           <VStack spacing={0}>
