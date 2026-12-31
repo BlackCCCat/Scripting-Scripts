@@ -1,8 +1,10 @@
 import { BarChart, Button, Chart, Divider, Gauge, HStack, ScrollView, Spacer, Text, Toggle, VStack, useEffect, useState, Script } from "scripting"
 import { currentLanguage, localizedAlert, localizeMessage, t } from "../local/localization"
 import { useLanguage } from "./useLanguage"
-import { accounts, checkinStatusNeedsRefresh, modelLocks, records, todayInChina, type Account } from "../local/store"
-import { checkin, refreshBalance, refreshCheckinStatus } from "../local/upstream"
+import { accounts, checkinsDueForRefresh, modelLocks, records, todayCheckin, type Account } from "../local/store"
+import { refreshBalance } from "../local/upstream"
+import { checkin, refreshCheckinStatus } from "../local/checkin"
+import { checkinLabel, rewardText } from "./checkinText"
 import { gatewayState, serviceAddress, startGateway, stopExternalGateway, stopGateway, subscribeGateway } from "../local/gateway"
 import { accent, alertError, barFill, glass, Hint, insetSurface, Metric, PageBackdrop, pageMargins, Panel, StatusDot, SymbolTile } from "./Shared"
 import { foregroundInterval } from "./foregroundInterval"
@@ -13,7 +15,7 @@ export function OverviewPage({ revision, onChanged }: { revision: number; onChan
   useLanguage()
   const [items, setItems] = useState<Account[]>(accounts)
   const [locks, setLocks] = useState(modelLocks)
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<"balance" | "checkin" | null>(null)
   const [checking, setChecking] = useState(false)
   const [statusFailed, setStatusFailed] = useState<string[]>([])
   const [service, setService] = useState(gatewayState)
@@ -24,7 +26,7 @@ export function OverviewPage({ revision, onChanged }: { revision: number; onChan
     const current = accounts()
     setItems(current)
     setStatusFailed([])
-    const due = current.filter(item => item.site === "cn" && !item.enterpriseId && checkinStatusNeedsRefresh(item.uid))
+    const due = checkinsDueForRefresh(current)
     if (!due.length) { setChecking(false); return }
     setChecking(true)
     void Promise.allSettled(due.map(item => refreshCheckinStatus(item.uid))).then(results => {
@@ -47,17 +49,33 @@ export function OverviewPage({ revision, onChanged }: { revision: number; onChan
   const successes = recent.filter(item => item.ok).length
   const cacheHit = recent.reduce((sum, item) => sum + (item.cacheHitTokens ?? 0), 0)
   const cacheTotal = recent.reduce((sum, item) => sum + (item.cacheHitTokens ?? 0) + (item.cacheMissTokens ?? 0), 0)
-  const eligible = items.filter(item => item.site === "cn" && !item.enterpriseId)
-  const checked = eligible.filter(item => item.checkedIn === todayInChina()).length
-  const pendingCheckins = eligible.filter(item => item.checkedIn !== todayInChina() && (item.checkinActive !== false || statusFailed.includes(item.uid)))
-  const uncertain = pendingCheckins.filter(item => statusFailed.includes(item.uid)).length
-  const checkinColor = eligible.length && checked === eligible.length ? "systemBlue"
-    : !checking && !busy && !uncertain && pendingCheckins.length ? "systemGreen" : "systemRed"
-  const checkinStatus = !eligible.length ? t("暂无可签到账号") : checking ? t("正在确认签到…") : busy ? t("正在签到…")
-    : checked === eligible.length ? t("今日已签到")
+  const personal = items.filter(item => !item.enterpriseId)
+  const pendingCheckins: Account[] = []
+  let checked = 0, uncertain = 0
+  for (const item of personal) {
+    const status = statusFailed.includes(item.uid) ? "unknown" : todayCheckin(item)?.status ?? "unknown"
+    if (status === "done") checked++
+    if (status === "unknown") uncertain++
+    if (status === "ready" || status === "unknown") pendingCheckins.push(item)
+  }
+  const skipped = personal.length - checked - pendingCheckins.length
+  const checkinColor = personal.length && checked === personal.length ? "systemBlue"
+    : !checking && busy !== "checkin" && !uncertain && pendingCheckins.length ? "systemGreen" : "systemRed"
+  const checkinStatus = !personal.length ? t("暂无可签到账号") : checking ? t("正在确认签到…") : busy === "checkin" ? t("正在签到…")
+    : checked === personal.length ? t("今日已签到")
     : uncertain ? t`${uncertain} 个状态待确认 · 轻点签到`
-    : pendingCheckins.length ? t`今日 ${checked}/${eligible.length} 已签 · 轻点签到`
-    : t("签到活动未开启")
+    : pendingCheckins.length ? t`今日 ${checked}/${checked + pendingCheckins.length} 已签 · 轻点签到`
+    : checked ? t`已签 ${checked} · ${skipped} 个不可签` : t("暂无可签到账号")
+  function showCheckins(list: Account[], failures = new Map<string, string>()) {
+    const rows = list.filter(item => !item.enterpriseId).map(item => {
+      const result = todayCheckin(item)
+      const error = failures.get(item.uid)
+      const status = error ? "unknown" : result?.status
+      const detail = error || rewardText(result)
+      return `${item.nickname || item.uid} · ${checkinLabel(status)}${detail ? "\n" + detail : ""}`
+    })
+    return localizedAlert({ title: t("签到结果"), message: rows.join("\n\n") })
+  }
   const lockRows = [...new Map(locks.filter(lock => servingItems.some(item => item.uid === lock.uid)).map(lock => {
     const realm = servingItems.find(item => item.uid === lock.uid)?.site === "cn" ? "cn" : "global"
     return [`${realm}:${lock.model}`, { realm, model: lock.model }]
@@ -78,18 +96,27 @@ export function OverviewPage({ revision, onChanged }: { revision: number; onChan
 
   async function run(kind: "balance" | "checkin") {
     if (busy) return
-    setBusy(true)
-    let failed = 0
-    for (const item of items) {
-      if (kind === "checkin" && !pendingCheckins.some(account => account.uid === item.uid)) continue
-      try { if (kind === "checkin") await checkin(item.uid); else await refreshBalance(item.uid) }
-      catch { failed++ }
+    setBusy(kind)
+    const failures = new Map<string, string>()
+    for (const item of kind === "checkin" ? pendingCheckins : items) {
+      try {
+        if (kind === "balance") await refreshBalance(item.uid)
+        else await checkin(item.uid)
+      } catch (error) {
+        failures.set(item.uid, localizeMessage(error instanceof Error ? error.message : String(error)))
+      }
     }
-    setItems(accounts()); onChanged(); setBusy(false)
-    if (failed) await localizedAlert({ message: `${failed} 个账号操作失败，可在账号详情查看并重试` })
+    const updated = accounts()
+    setItems(updated); onChanged(); setBusy(null)
+    if (kind === "checkin") await showCheckins(updated, failures)
+    else if (failures.size) await localizedAlert({ message: `${failures.size} 个账号操作失败，可在账号详情查看并重试` })
   }
   function tapCheckin() {
-    if (busy || checking || !pendingCheckins.length) return
+    if (busy || checking || !personal.length) return
+    if (!pendingCheckins.length) {
+      void showCheckins(personal)
+      return
+    }
     HapticFeedback.lightImpact()
     void run("checkin").catch(alertError)
   }
@@ -115,7 +142,7 @@ export function OverviewPage({ revision, onChanged }: { revision: number; onChan
     } catch (error) { await alertError(error) }
   }
   return <ScrollView navigationTitle={t("概览")} navigationBarTitleDisplayMode="large" background={<PageBackdrop />} contentMargins={pageMargins}
-    toolbar={{ topBarTrailing: <Button title={t("刷新")} systemImage="arrow.clockwise" disabled={busy} action={() => void run("balance").catch(alertError)} /> }}>
+    toolbar={{ topBarTrailing: <Button title={t("刷新")} systemImage="arrow.clockwise" disabled={!!busy} action={() => void run("balance").catch(alertError)} /> }}>
     <VStack alignment="leading" spacing={14} padding={{ horizontal: 16 }}>
       <Panel hero>
         <HStack spacing={12}>

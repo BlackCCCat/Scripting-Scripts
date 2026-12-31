@@ -1,8 +1,10 @@
 import { Button, HStack, Image, Label, List, Menu, Navigation, NavigationLink, Picker, ProgressView, ScrollView, Section, Spacer, Text, VStack, useEffect, useRef, useState } from "scripting"
 import { currentLanguage, localizedAlert, localizedConfirm, localizeMessage, t } from "../local/localization"
 import { useLanguage } from "./useLanguage"
-import { accounts, checkinStatusNeedsRefresh, removeAccount, restoreSyncedAccounts, saveCredential, todayInChina, updateAccount, type Account, type Site } from "../local/store"
-import { beginLogin, checkin, parseKeychainWorkBuddy, pollLogin, refreshBalance, refreshCheckinStatus, type LoginSession } from "../local/upstream"
+import { accounts, checkinStatusNeedsRefresh, removeAccount, restoreSyncedAccounts, saveCredential, todayCheckin, updateAccount, type Account, type Site } from "../local/store"
+import { beginLogin, parseKeychainWorkBuddy, pollLogin, refreshBalance, type LoginSession } from "../local/upstream"
+import { checkin, refreshCheckinStatus } from "../local/checkin"
+import { checkinLabel, rewardText } from "./checkinText"
 import { alertError, barFill, Busy, Failure, glass, hideTopSeparator, Hint, PageBackdrop, pageMargins, primaryButton, StatusDot, SymbolTile } from "./Shared"
 
 const credits = (value?: number) => value == null ? "—" : value < 0 ? t("不限量") : value.toLocaleString("zh-CN")
@@ -108,29 +110,42 @@ export function AccountsPage({ revision, onChanged }: { revision: number; onChan
 function AccountPage({ account, onChanged }: { account: Account; onChanged: () => void }) {
   useLanguage()
   const [current, setCurrent] = useState(account)
-  const [busy, setBusy] = useState(false)
-  const [checking, setChecking] = useState(account.site === "cn" && !account.enterpriseId && checkinStatusNeedsRefresh(account.uid))
+  const [busy, setBusy] = useState<"balance" | "checkin" | "status" | null>(null)
+  const [checking, setChecking] = useState(() => !account.enterpriseId && checkinStatusNeedsRefresh(account))
   const [statusUnavailable, setStatusUnavailable] = useState(false)
   const dismiss = Navigation.useDismiss()
+  const result = statusUnavailable ? undefined : todayCheckin(current)
+  const signed = result?.status === "done"
+  const canClaim = result?.status === "ready"
+  const reward = rewardText(result)
   useEffect(() => {
-    if (account.site !== "cn" || account.enterpriseId) return
-    if (!checkinStatusNeedsRefresh(account.uid)) { setChecking(false); return }
+    if (account.enterpriseId || !checkinStatusNeedsRefresh(account)) { setChecking(false); return }
     let active = true
     void refreshCheckinStatus(account.uid).then(() => {
       if (active) setCurrent(accounts().find(item => item.uid === account.uid) ?? account)
     }).catch(() => { if (active) setStatusUnavailable(true) }).finally(() => { if (active) setChecking(false) })
     return () => { active = false }
   }, [account.uid])
-  async function run(action: "balance" | "checkin") {
+  async function run(action: "balance" | "checkin" | "status") {
     if (busy) return
-    setBusy(true)
+    setBusy(action)
     try {
-      if (action === "checkin") { await checkin(current.uid); setStatusUnavailable(false) }
-      else await refreshBalance(current.uid)
+      if (action === "balance") await refreshBalance(current.uid)
+      else {
+        if (action === "checkin") {
+          const outcome = await checkin(current.uid)
+          await localizedAlert({ title: t("签到结果"), message: [checkinLabel(outcome.status), rewardText(outcome)].filter(Boolean).join("\n") })
+        } else await refreshCheckinStatus(current.uid)
+        setStatusUnavailable(false)
+      }
+    } catch (error) {
+      if (action !== "balance") setStatusUnavailable(true)
+      await alertError(error)
+    } finally {
       setCurrent(accounts().find(item => item.uid === current.uid) ?? current)
       onChanged()
-    } catch (error) { await alertError(error) }
-    finally { setBusy(false) }
+      setBusy(null)
+    }
   }
   async function remove() {
     if (!await localizedConfirm({ message: `移除 ${current.nickname}？重新使用需要再次授权。` })) return
@@ -140,10 +155,12 @@ function AccountPage({ account, onChanged }: { account: Account; onChanged: () =
   return <List navigationTitle={current.nickname || current.uid}>
     <Section title={t("账号")}><Text>{`UID：${current.uid}`}</Text><Text>{t`区域：${current.site === "cn" ? t("国内版") : t("国际版")}`}</Text><Text>{t`HTTP 服务：${current.enabled === false ? t("已停用") : t("已启用")}`}</Text>{!!current.enterpriseId && <Hint>{t("企业账号")}</Hint>}{!!current.error && <Failure error={current.error} />}</Section>
     <Section title={t("积分")}><Text>{t`剩余：${credits(current.credits)}`}</Text><Text>{t`总额：${credits(current.total)}`}</Text><Hint>{current.updatedAt ? t`上次更新：${new Date(current.updatedAt).toLocaleString(currentLanguage())}` : t("尚未查询余额")}</Hint></Section>
-    <Section title={t("操作")}><Button title={busy ? t("正在查询…") : t("刷新余额")} systemImage="arrow.clockwise" disabled={busy} action={() => void run("balance")} />
-      {current.site === "cn" && !current.enterpriseId && <Button title={checking ? t("查询签到状态…") : current.checkedIn === todayInChina() ? t("今日已签到") : statusUnavailable ? t("状态未确认，尝试签到") : current.checkinActive === false ? t("签到活动未开启") : t("签到")}
-        systemImage={current.checkedIn === todayInChina() ? "checkmark.seal.fill" : "checkmark.seal"}
-        disabled={busy || checking || current.checkedIn === todayInChina() || current.checkinActive === false && !statusUnavailable} action={() => void run("checkin")} />}
+    <Section title={t("操作")}><Button title={busy === "balance" ? t("正在查询…") : t("刷新余额")} systemImage="arrow.clockwise" disabled={!!busy} action={() => void run("balance")} />
+      {!current.enterpriseId && <Button title={checking || busy === "status" ? t("查询签到状态…") : busy === "checkin" ? t("正在签到…") : signed ? t("今日已签到") : canClaim ? t("签到") : t("重新查询签到状态")}
+        systemImage={signed ? "checkmark.seal.fill" : "checkmark.seal"}
+        disabled={!!busy || checking || signed} action={() => void run(canClaim ? "checkin" : "status")} />}
+      {!current.enterpriseId && !checking && !signed && !canClaim && <Hint>{checkinLabel(result?.status)}</Hint>}
+      {!current.enterpriseId && !!reward && <Hint>{reward}</Hint>}
       <NavigationLink destination={<LoginPage site={current.site} expectedUid={current.uid} onChanged={() => { setCurrent(accounts().find(item => item.uid === current.uid) ?? current); onChanged() }} />}><HStack><Image systemName="arrow.triangle.2.circlepath" /><Text>{t("重新授权")}</Text></HStack></NavigationLink>
     </Section>
     <Section><Button title={t("移除账号")} systemImage="trash" role="destructive" action={() => void remove()} /></Section>

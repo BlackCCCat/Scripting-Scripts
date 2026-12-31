@@ -1,7 +1,9 @@
 import { BarStackChart, Button, Chart, DisclosureGroup, Divider, DonutChart, HStack, Image, Label, NavigationLink, Picker, ScrollView, Spacer, Text, VStack, ZStack, useEffect, useRef, useState } from "scripting"
 import { beijingDate, beijingDateTime, creditExpiryBreakdown, upcomingCredits, type CreditExpiry, type CreditPackage, type CreditSchedule, type CreditSnapshot } from "../local/creditDetails"
 import { currentLanguage, t } from "../local/localization"
-import { accounts, type Account } from "../local/store"
+import { accounts, todayCheckin, type Account } from "../local/store"
+import { refreshCheckinStatus } from "../local/checkin"
+import { checkinLabel, rewardText } from "./checkinText"
 import { readCreditDetails } from "../local/upstream"
 import { accent, Busy, Failure, Hint, PageBackdrop, pageMargins, Panel, StatusDot } from "./Shared"
 import { useLanguage } from "./useLanguage"
@@ -16,6 +18,28 @@ const credit = (value: number) => value.toLocaleString(currentLanguage(), { maxi
 const creditText = (value?: number) => value == null ? "—" : credit(value)
 const percent = (ratio: number) => ratio.toLocaleString(currentLanguage(), { style: "percent", maximumFractionDigits: 1 })
 const name = (account: Account) => account.nickname || account.uid.slice(0, 8)
+
+function CheckinSummary({ items }: { items: Account[] }) {
+  const personal = items.filter(item => !item.enterpriseId)
+  if (!personal.length) return null
+  const signed = personal.map(todayCheckin).filter(item => item?.status === "done")
+  const amounts = signed.flatMap(item => item?.credited == null ? [] : [item.credited])
+  const total = amounts.reduce((sum, amount) => sum + amount, 0)
+  return <HStack alignment="firstTextBaseline" spacing={8}>
+    <Hint>{t`今日已签 ${signed.length}/${personal.length}`}</Hint>
+    <Spacer minLength={0} />
+    <Text font="subheadline" foregroundStyle={accent} monospacedDigit>
+      {amounts.length ? t`已确认到账 ${credit(total)} 分` : t("已确认到账 —")}
+    </Text>
+  </HStack>
+}
+
+function CheckinLine({ account, compact = false }: { account: Account; compact?: boolean }) {
+  if (account.enterpriseId) return null
+  const result = todayCheckin(account)
+  const detail = rewardText(result, compact)
+  return <Hint>{detail ? `${checkinLabel(result?.status)} · ${detail}` : checkinLabel(result?.status)}</Hint>
+}
 
 function ExpiringLabel({ upcoming }: { upcoming?: Upcoming }) {
   if (!upcoming) return <Hint>{t("到期金额未知")}</Hint>
@@ -167,14 +191,14 @@ function ExpiryTimeline({ schedule, now }: { schedule: CreditSchedule; now: numb
 }
 
 function CreditDetail({ account, initial, fetchSnapshot }: {
-  account: Account; initial?: CreditSnapshot; fetchSnapshot(uid: string): Promise<CreditSnapshot>
+  account: Account; initial?: CreditSnapshot; fetchSnapshot(account: Account, manual: boolean): Promise<CreditSnapshot>
 }) {
   useLanguage()
   const [snapshot, setSnapshot] = useState(initial)
   const [loading, setLoading] = useState(false)
   async function refresh() {
     setLoading(true)
-    try { setSnapshot(await fetchSnapshot(account.uid)) }
+    try { setSnapshot(await fetchSnapshot(account, true)) }
     finally { setLoading(false) }
   }
   const now = Date.now()
@@ -185,6 +209,10 @@ function CreditDetail({ account, initial, fetchSnapshot }: {
     <VStack alignment="leading" spacing={14} padding={{ horizontal: 16, bottom: 12 }}>
       <CreditHero title={t("剩余积分")} remaining={snapshot?.remaining} unlimited={snapshot?.unlimited} upcoming={upcoming}
         caption={upcoming ? upcoming.complete ? t`${upcoming.count} 批` : t`已知 ${upcoming.count} 批` : undefined} />
+      {!account.enterpriseId && <Panel>
+        <Text font="headline">{t("今日签到")}</Text>
+        <CheckinLine account={accounts().find(item => item.uid === account.uid) ?? account} />
+      </Panel>}
       {loading && <Busy text={t("正在读取积分…")} />}
       {!!snapshot?.balanceError && <Panel>
         {snapshot.restricted && <Hint>{t("账号受限 · 余额未知")}</Hint>}
@@ -198,7 +226,7 @@ function CreditDetail({ account, initial, fetchSnapshot }: {
   </ScrollView>
 }
 
-export function CreditsPage({ revision }: { revision: number }) {
+export function CreditsPage({ revision, onChanged }: { revision: number; onChanged: () => void }) {
   useLanguage()
   const [region, setRegion] = useState<Region>("cn")
   const [visible, setVisible] = useState(false)
@@ -208,12 +236,18 @@ export function CreditsPage({ revision }: { revision: number }) {
   const items = accounts().filter(account => region === "cn" ? account.site === "cn" : account.site !== "cn")
   const accountKey = items.map(account => account.uid).join(":")
 
-  function fetchSnapshot(uid: string): Promise<CreditSnapshot> {
+  function fetchSnapshot(account: Account, manual = false): Promise<CreditSnapshot> {
+    const { uid } = account
     const existing = pending.current.get(uid)
     if (existing) return existing
     setLoading(previous => new Set(previous).add(uid))
-    const request = readCreditDetails(uid).then(snapshot => {
+    const previous = todayCheckin(account)
+    const needsStatus = !account.enterpriseId && (manual || !previous || previous.status === "ready"
+      || previous.status === "unknown" || previous.status === "done" && (previous.credited == null || previous.reward?.delayed && !previous.credited))
+    const status = needsStatus ? refreshCheckinStatus(uid).catch(() => undefined) : undefined
+    const request = Promise.all([readCreditDetails(uid), status]).then(([snapshot, result]) => {
       setSnapshots(previous => new Map(previous).set(uid, snapshot))
+      if (result && (result.status !== previous?.status || result.credited !== previous?.credited)) onChanged()
       return snapshot
     }).finally(() => {
       pending.current.delete(uid)
@@ -225,7 +259,7 @@ export function CreditsPage({ revision }: { revision: number }) {
 
   useEffect(() => {
     if (visible) for (const account of items) {
-      if (Date.now() - (snapshots.get(account.uid)?.updatedAt ?? 0) >= 60_000) void fetchSnapshot(account.uid)
+      if (Date.now() - (snapshots.get(account.uid)?.updatedAt ?? 0) >= 60_000) void fetchSnapshot(account)
     }
   }, [visible, region, accountKey, revision])
 
@@ -251,7 +285,7 @@ export function CreditsPage({ revision }: { revision: number }) {
   return <ScrollView navigationTitle={t("积分")} navigationBarTitleDisplayMode="large" background={<PageBackdrop />} contentMargins={pageMargins}
     onAppear={() => setVisible(true)} onDisappear={() => setVisible(false)}
     toolbar={{ topBarTrailing: <Button title={t("刷新")} systemImage="arrow.clockwise" disabled={busy || !items.length}
-      action={() => { for (const account of items) void fetchSnapshot(account.uid) }} /> }}>
+      action={() => { for (const account of items) void fetchSnapshot(account, true) }} /> }}>
     <VStack alignment="leading" spacing={14} padding={{ horizontal: 16, bottom: 12 }}>
       <Picker title={t("区域")} pickerStyle="segmented" value={region} onChanged={(value: string) => {
         if (value === "cn" || value === "global") setRegion(value)
@@ -266,6 +300,7 @@ export function CreditsPage({ revision }: { revision: number }) {
         {busy && <Busy text={t("正在读取积分…")} />}
         <Panel>
           <HStack spacing={8}><Text font="headline">{t("各账号积分")}</Text><Spacer /><Hint>{t`${items.length} 个账号`}</Hint></HStack>
+          <CheckinSummary items={items} />
           {peak > 0 && <VStack alignment="leading" spacing={5}>
             {legend.map(item => <HStack key={item.title} spacing={6}>
               <StatusDot color={item.color} /><Hint>{item.title}</Hint>
@@ -284,6 +319,7 @@ export function CreditsPage({ revision }: { revision: number }) {
                   <Image foregroundStyle="secondaryLabel" systemName="chevron.right" font="caption" accessibilityHidden />
                 </HStack>
                 {!!snapshot?.balanceError && <Hint>{snapshot.restricted ? t("账号受限 · 余额未知") : t("余额读取失败")}</Hint>}
+                <CheckinLine account={account} compact />
                 {snapshot && !snapshot.unlimited && <ExpiringLabel upcoming={upcoming} />}
                 {snapshot?.remaining != null && peak > 0 && <AccountCreditBar uid={account.uid}
                   balance={snapshot.remaining} upcoming={upcoming} scale={scale} />}

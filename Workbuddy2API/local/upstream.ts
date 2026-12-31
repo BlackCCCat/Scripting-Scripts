@@ -1,6 +1,6 @@
 import { timeOrderedId } from "./requestId"
 import { catalogOffer, catalogPromotions, type Offer } from "./modelPricing"
-import { accounts, credential, rememberCheckinStatus, saveCredential, saveModelCatalog, todayInChina, updateAccount, type Account, type Credential, type ModelEntry, type Site } from "./store"
+import { accounts, credential, saveCredential, saveModelCatalog, updateAccount, type Account, type Credential, type ModelEntry, type Site } from "./store"
 import { beijingDateTime, creditPackages, creditSchedule, type CreditSchedule, type CreditSnapshot } from "./creditDetails"
 
 // Keep site and client versions together: the upstream's login and chat code changes these independently.
@@ -14,10 +14,11 @@ const LOGIN_UA = `CLI/${LOGIN_VERSION} CodeBuddy/${LOGIN_VERSION}`
 const CHAT_CN = "https://www.workbuddy.cn"
 const BILLING_CN = "https://www.workbuddy.cn"
 const CLI_VERSION = "2.165.0"
+const INTL_VERSION = "5.8.4"
 const CHAT_UA: Record<Site, string> = {
   cn: `WorkBuddy/5.9.3 WorkBuddy/5.9.3 CLI/${CLI_VERSION}`,
-  intl: `WorkBuddy/5.8.4 workbuddy-ai/5.8.4 CLI/${CLI_VERSION}`,
-  workbuddy: `WorkBuddy/5.8.4 workbuddy-ai/5.8.4 CLI/${CLI_VERSION}`,
+  intl: `WorkBuddy/${INTL_VERSION} workbuddy-ai/${INTL_VERSION} CLI/${CLI_VERSION}`,
+  workbuddy: `WorkBuddy/${INTL_VERSION} workbuddy-ai/${INTL_VERSION} CLI/${CLI_VERSION}`,
 }
 
 export type LoginSession = { site: Site; state: string; url: string; startedAt: number }
@@ -31,7 +32,7 @@ function loginPending(error: unknown): boolean {
     : error instanceof TypeError
 }
 
-async function envelope(url: string, options: { method?: string; headers?: Record<string, string>; body?: unknown; timeout?: number } = {}): Promise<any> {
+async function envelope(url: string, options: { method?: string; headers?: Record<string, string>; body?: unknown; timeout?: number; require200?: boolean } = {}): Promise<any> {
   const response = await fetch(url, {
     method: options.method ?? "GET", timeout: options.timeout ?? 30,
     headers: { Accept: "application/json", "Content-Type": "application/json", ...options.headers },
@@ -40,7 +41,7 @@ async function envelope(url: string, options: { method?: string; headers?: Recor
   const raw = await response.text()
   let payload: any
   try { payload = JSON.parse(raw) } catch { throw new UpstreamError(`上游返回了无法解析的内容（HTTP ${response.status}）`, response.status) }
-  if (!response.ok || payload?.code !== 0) {
+  if (!response.ok || (options.require200 && response.status !== 200) || payload?.code !== 0) {
     throw new UpstreamError(String(payload?.msg ?? payload?.message ?? `上游 HTTP ${response.status}`).slice(0, 180), response.status, Number(payload?.code))
   }
   return payload.data
@@ -89,7 +90,6 @@ export async function pollLogin(session: LoginSession, expectedUid?: string): Pr
 }
 
 const refreshing = new Map<string, Promise<Credential>>()
-const checkingIn = new Map<string, Promise<boolean>>()
 
 function randomHex(bytes = 16): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), byte => byte.toString(16).padStart(2, "0")).join("")
@@ -250,13 +250,13 @@ export async function refreshBalance(uid: string): Promise<Account> {
       remain = limit < 0 ? -1 : Math.max(0, total - Math.round(used))
     } else if (account.site !== "cn") {
       const data = await billingJSON(uid, "/billing/meter/get-user-resource-summary", "POST", {})
-      if (!Array.isArray(data?.Packages)) throw new Error("国际版额度格式异常")
-      for (const item of data.Packages) {
-        const size = capacity(item.CycleTotalCapacity) ?? 0
-        const left = capacity(item.CycleRemainCapacity) ?? 0
-        if (!size && left) totalKnown = false
-        total += size
-        remain += size ? Math.min(size, left) : left
+      const rows = data?.Packages ?? data?.packages
+      if (!Array.isArray(rows)) throw new Error("国际版额度格式异常")
+      for (const item of creditPackages(rows)) {
+        if (item.remaining == null) throw new Error("国际版额度格式异常")
+        if (item.total == null || item.remaining > item.total) totalKnown = false
+        total += item.total ?? 0
+        remain += item.remaining
       }
     } else {
       const now = new Date()
@@ -360,11 +360,12 @@ export async function readCreditDetails(uid: string): Promise<CreditSnapshot> {
 
     try {
       const data = await read("/billing/meter/get-user-resource-summary", {})
-      if (!Array.isArray(data?.Packages)) throw new Error("上游未返回积分套餐")
-      snapshot.packages = creditPackages(data.Packages)
+      const rows = data?.Packages ?? data?.packages
+      if (!Array.isArray(rows)) throw new Error("上游未返回积分套餐")
+      snapshot.packages = creditPackages(rows)
       if (snapshot.packages.every(item => item.remaining != null))
         snapshot.remaining = snapshot.packages.reduce((sum, item) => sum + (item.remaining ?? 0), 0)
-      if (account.site !== "cn") snapshot.schedule = creditSchedule(data.Packages, false, now)
+      if (account.site !== "cn") snapshot.schedule = creditSchedule(rows, false, now)
     } catch (error) {
       snapshot.balanceError = creditError(error)
       if (creditRestricted(error)) { snapshot.restricted = true; return snapshot }
@@ -382,37 +383,26 @@ export async function readCreditDetails(uid: string): Promise<CreditSnapshot> {
   return snapshot
 }
 
-export async function checkin(uid: string): Promise<void> {
-  const account = await freshCredential(uid)
-  if (account.site !== "cn" || account.enterpriseId) throw new Error("该账号不支持国内版个人签到")
-  try { await billingJSON(uid, "/v2/billing/meter/daily-checkin", "POST", {}) }
-  catch (error) {
-    if (!(error instanceof UpstreamError && /已签到|already/i.test(error.message))) throw error
+export async function requestCheckin(account: Credential, action: "status" | "claim") {
+  if (account.enterpriseId) throw new Error("企业账号不支持个人签到")
+  const base = billingBase(account)
+  const headers = billingHeaders(account)
+  if (account.site !== "cn") {
+    Object.assign(headers, {
+      "User-Agent": `WorkBuddy/${INTL_VERSION} WorkBuddy AI/${INTL_VERSION} CLI/${CLI_VERSION}`,
+      "X-IDE-Type": "WorkBuddy", "X-IDE-Name": "WorkBuddy AI", "X-IDE-Version": INTL_VERSION, "X-Product": "WorkBuddy AI",
+    })
   }
-  updateAccount(uid, { checkedIn: todayInChina() })
-  try { await refreshCheckinStatus(uid, true) } catch { }
-  // A balance read can fail after a confirmed check-in; keep the check-in result.
-  try { await refreshBalance(uid) } catch { }
-}
-
-export async function refreshCheckinStatus(uid: string, force = false): Promise<boolean> {
-  const pending = checkingIn.get(uid)
-  if (pending && !force) return pending
-  const request = (async () => {
-    const account = await freshCredential(uid)
-    if (account.site !== "cn" || account.enterpriseId) throw new Error("该账号不支持国内版个人签到")
-    const data = await billingJSON(uid, "/v2/billing/meter/checkin-activity-status", "POST", {})
-    if (typeof data?.today_checked_in !== "boolean") throw new Error("上游未返回今日签到状态")
-    // The status read can lag behind a confirmed check-in POST.
-    const done = data.today_checked_in || accounts().some(item => item.uid === uid && item.checkedIn === todayInChina())
-    updateAccount(uid, { checkedIn: done ? todayInChina() : undefined,
-      checkinActive: typeof data.active === "boolean" ? data.active : undefined })
-    rememberCheckinStatus(uid)
-    return done
-  })()
-  checkingIn.set(uid, request)
-  try { return await request }
-  finally { if (checkingIn.get(uid) === request) checkingIn.delete(uid) }
+  const post = (path: string) => envelope(base + path, { method: "POST", headers, body: {}, require200: true })
+  if (action === "claim") return post("/v2/billing/meter/daily-checkin")
+  const path = "/billing/meter/checkin-activity-status"
+  if (account.site !== "cn") {
+    try { return await post(path) }
+    catch (error) {
+      if (!(error instanceof UpstreamError && error.status === 404 && error.code !== 11140)) throw error
+    }
+  }
+  return post("/v2" + path)
 }
 
 export type GiftStatus = { active: boolean; claimed: boolean; creditNum: number; endTime: string }
@@ -542,7 +532,7 @@ function identityHeaders(account: Credential): Record<string, string> {
 }
 
 export function chatHeaders(account: Credential, conversationId: string): Record<string, string> {
-  const version = account.site === "cn" ? "5.9.3" : "5.8.4"
+  const version = account.site === "cn" ? "5.9.3" : INTL_VERSION
   const brand = account.site === "cn" ? "WorkBuddy" : "workbuddy-ai"
   const messageId = timeOrderedId().replace(/-/g, "")
   const requestId = timeOrderedId().replace(/-/g, "")

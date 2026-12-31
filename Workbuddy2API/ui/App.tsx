@@ -58,7 +58,7 @@ export function App() {
   return <TabView tint={accent} sheet={releaseNotes}>
     <Tab title={t("概览")} systemImage="speedometer" value={0}><NavigationStack><OverviewPage revision={visibleRevision} onChanged={changed} /></NavigationStack></Tab>
     <Tab title={t("账号")} systemImage="person.2.fill" value={1}><NavigationStack><AccountsPage revision={visibleRevision} onChanged={changed} /></NavigationStack></Tab>
-    <Tab title={t("积分")} systemImage="chart.pie.fill" value={2}><NavigationStack><CreditsPage revision={visibleRevision} /></NavigationStack></Tab>
+    <Tab title={t("积分")} systemImage="chart.pie.fill" value={2}><NavigationStack><CreditsPage revision={visibleRevision} onChanged={changed} /></NavigationStack></Tab>
     <Tab title={t("数据")} systemImage="chart.bar.fill" value={3}><NavigationStack><DataPage revision={visibleRevision} /></NavigationStack></Tab>
     <Tab title={t("更多")} systemImage="ellipsis.circle.fill" value={4}><NavigationStack><MorePage onAccountsChanged={changed} /></NavigationStack></Tab>
   </TabView>

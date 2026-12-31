@@ -1,3 +1,4 @@
+import { beijingDate } from "./creditDetails"
 import { modelPrice, priceLabel, type Offer } from "./modelPricing"
 export type Site = "cn" | "intl" | "workbuddy"
 export type ServiceKeepAliveMode = "location" | "audio"
@@ -13,12 +14,18 @@ export type Credential = {
   expiresAt: number
 }
 
+export type DailyCheckin = {
+  day: string
+  status: "ready" | "done" | "inactive" | "restricted" | "denied" | "unsupported" | "unavailable" | "unknown"
+  credited?: number // 仅来自已签到状态的 today_credit，独立于领取回执和余额变化。
+  reward?: { amount?: number; delayed: boolean; before?: number; after?: number }
+}
+
 export type Account = Pick<Credential, "uid" | "nickname" | "site" | "enterpriseId"> & {
   enabled?: boolean
   credits?: number
   total?: number
-  checkedIn?: string
-  checkinActive?: boolean
+  dailyCheckin?: DailyCheckin
   updatedAt?: number
   error?: string
 }
@@ -62,21 +69,34 @@ const CLOUD_SECRET = "wb2api.sync.account."
 
 export function accounts(): Account[] { return Storage.get<Account[]>(ACCOUNTS) ?? [] }
 
-export const todayInChina = () => new Date(Date.now() + 8 * 60 * 60_000).toISOString().slice(0, 10)
+export const todayInChina = () => beijingDate(Date.now())
 
-function checkinStatusCache() {
+function checkinStatusCache(items = accounts()) {
   const day = todayInChina()
-  const accountSet = accounts().map(item => `${item.uid}:${item.site}:${item.enterpriseId}`).sort().join("\n")
+  const accountSet = items.map(item => `${item.uid}:${item.site}:${item.enterpriseId}`).sort().join("\n")
   const saved = Storage.get<{ day: string; accountSet: string; checked: string[] }>(CHECKIN_STATUS)
   return saved?.day === day && saved.accountSet === accountSet && Array.isArray(saved.checked)
     ? saved : { day, accountSet, checked: [] }
 }
 
-export function checkinStatusNeedsRefresh(uid: string): boolean { return !checkinStatusCache().checked.includes(uid) }
+export function todayCheckin(account: Account) {
+  return account.dailyCheckin?.day === todayInChina() ? account.dailyCheckin : undefined
+}
+
+export function checkinStatusNeedsRefresh(account: Account, cache = checkinStatusCache()): boolean {
+  const current = account.dailyCheckin
+  return current?.day !== cache.day || current.status === "unknown" || !cache.checked.includes(account.uid)
+}
+
+export function checkinsDueForRefresh(items: Account[]) {
+  const cache = checkinStatusCache(items)
+  return items.filter(item => !item.enterpriseId && checkinStatusNeedsRefresh(item, cache))
+}
 
 export function rememberCheckinStatus(uid: string) {
   const cache = checkinStatusCache()
-  if (!Storage.set(CHECKIN_STATUS, { ...cache, checked: [...new Set([...cache.checked, uid])] }))
+  if (cache.checked.includes(uid)) return
+  if (!Storage.set(CHECKIN_STATUS, { ...cache, checked: [...cache.checked, uid] }))
     console.warn("签到状态缓存保存失败")
 }
 

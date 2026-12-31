@@ -23,14 +23,14 @@ const chinaOffset = 8 * 3_600_000
 export const beijingDate = (timestamp: number) => new Date(timestamp + chinaOffset).toISOString().slice(0, 10)
 export const beijingDateTime = (timestamp: number) => new Date(timestamp + chinaOffset).toISOString().slice(0, 19).replace("T", " ")
 
-function number(value: unknown): number | undefined {
+export function nonNegativeNumber(value: unknown): number | undefined {
   if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return
   const parsed = Number(value)
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined
 }
 
 function field(row: Record<string, unknown>, key: string): number | undefined {
-  return number(row[key + "Precise"]) ?? number(row[key])
+  return nonNegativeNumber(row[key + "Precise"]) ?? nonNegativeNumber(row[key])
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -67,7 +67,7 @@ export function creditSchedule(rows: unknown[], beijing: boolean, now: number, c
     const row = record(value)
     const cycle = expiryDate(row.CycleEndTime, beijing)
     const deduction = expiryDate(row.DeductionEndTime, beijing)
-    const capacityType = number(row.CapacityType)
+    const capacityType = nonNegativeNumber(row.CapacityType)
     const monthly = capacityType != null ? capacityType === 4 : cycle != null && deduction != null && deduction - cycle > 2 * day
     const remaining = field(row, "CycleCapacityRemain") ?? field(row, "CycleRemainCapacity")
       ?? (monthly ? undefined : field(row, "CapacityRemain"))
