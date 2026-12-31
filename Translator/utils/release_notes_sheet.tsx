@@ -11,6 +11,7 @@ import {
   type MarkdownProps,
   type PresentationDetent,
 } from "scripting"
+import { requestMacAccess } from "../macos/access"
 
 type MarkdownReleaseNotesSheetConfig = {
   markdownFile?: string
@@ -102,7 +103,7 @@ export function useTranslatorReleaseNotesSheet(
 
     async function loadReleaseNotes() {
       if (Device.isMac) {
-        const grants = await Script.requestAccess(["fileSystem"])
+        const grants = await requestMacAccess({ fileSystem: "读取 Translator 的更新说明。" })
         if (cancelled || !grants.includes("fileSystem")) return
       }
       const filePath = Path.join(Script.directory, markdownFile)

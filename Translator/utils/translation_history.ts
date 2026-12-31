@@ -1,4 +1,5 @@
-import { Path, Script } from "scripting"
+import { Path } from "scripting"
+import { requestMacAccess } from "../macos/access"
 import type {
   AiApiCompatibilityMode, EngineTranslationState,
   TranslationEngineKind, TranslatorEngineEntry,
@@ -70,7 +71,10 @@ async function database() {
   if (!databasePromise) {
     databasePromise = (async () => {
       if (Device.isMac) {
-        const granted = await Script.requestAccess(["fileSystem", "sqlite"])
+        const granted = await requestMacAccess({
+          fileSystem: "访问本机的翻译历史文件。",
+          sqlite: "保存、查询和删除本机翻译历史。",
+        })
         if (!granted.includes("fileSystem") || !granted.includes("sqlite")) {
           throw new Error("请在 Scripting 的脚本权限中允许 Translator 访问文件和 SQLite。")
         }

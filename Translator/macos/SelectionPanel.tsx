@@ -11,6 +11,7 @@ import { createPanelSession, type PanelSession } from "./panelSession"
 import { frontmostPid } from "./copySelection"
 import type { Selection } from "./selection"
 import { observeSelectionRequests } from "./selectionRequests"
+import { captureScreen, type PanelShortcuts } from "./shortcuts"
 
 type PanelInput = Selection & { revision: number; submitted: boolean }
 
@@ -176,31 +177,46 @@ function EngineResults({ panel }: { panel: PanelTranslation }) {
   )
 }
 
-function SelectionPanel({ sourcePid, session, floating, panelWindow, startedAt, presentingAt }: {
+function SelectionPanel({ sourcePid, session, floating, panelWindow, startedAt, presentingAt, shortcuts, initial }: {
   startedAt: number
   presentingAt: number
   sourcePid?: number
   session: PanelSession
   floating: boolean
   panelWindow: PanelWindow
+  shortcuts: PanelShortcuts
+  initial?: Selection
 }) {
   const dismiss = Navigation.useDismiss()
   const [appearedAt, setAppearedAt] = useState<number | null>(null)
   const [settings, setSettings] = useState(session.settings)
-  const [input, setInput] = useState<PanelInput>({ revision: 0, submitted: false })
+  const [input, setInput] = useState<PanelInput>({ ...initial, revision: 0, submitted: !!initial?.text })
   useEffect(() => {
     if (appearedAt == null) return
     session.log(`浮窗显示（准备 ${presentingAt - startedAt} ms，呈现 ${appearedAt - presentingAt} ms）`, {
       elapsedMs: appearedAt - startedAt, startup: true,
     })
-    async function refresh(trigger: string, pid?: number) {
-      const selection = await session.capture(trigger, pid)
+    let active = true
+    function accept(selection?: Selection) {
+      if (!active) return
       if (!selection?.text && !selection?.message) return
       setInput(previous => ({ ...selection, revision: previous.revision + 1, submitted: !!selection.text }))
     }
-    if (!input.text) void refresh("启动", sourcePid)
-    const stop = observeSelectionRequests(panelWindow, floating, refresh)
+    async function refresh(trigger: string, pid?: number) {
+      accept(await session.capture(trigger, pid))
+    }
+    async function screenshot() {
+      session.cancel()
+      try {
+        accept(await captureScreen(shortcuts, panelWindow))
+      } catch {
+        accept({ message: "无法切换截图窗口，请重新打开翻译浮窗。" })
+      }
+    }
+    if (!initial && !shortcuts.pending) void refresh("启动", sourcePid)
+    const stop = observeSelectionRequests(panelWindow, floating, shortcuts, refresh, screenshot)
     return () => {
+      active = false
       session.cancel()
       stop()
     }
@@ -284,10 +300,16 @@ function SelectionPanel({ sourcePid, session, floating, panelWindow, startedAt, 
   )
 }
 
-export async function presentSelectionTranslation(startedAt: number, grants: string[], available: { width: number; height: number }) {
+export async function presentSelectionTranslation(
+  startedAt: number,
+  grants: string[],
+  available: { width: number; height: number },
+  shortcuts: PanelShortcuts,
+  initial?: Selection,
+) {
   const floating = grants.includes("objcRuntime")
   // 显示前只记录来源。选区查询与复制探测在面板出现后开始。
-  const sourcePid = floating ? frontmostPid() : undefined
+  const sourcePid = floating && !initial ? frontmostPid() : undefined
   const session = createPanelSession(grants.includes("cRuntime"), floating)
   const panelWindow = createPanelWindow(available)
   const options = {
@@ -298,6 +320,8 @@ export async function presentSelectionTranslation(startedAt: number, grants: str
       session={session}
       floating={floating}
       panelWindow={panelWindow}
+      shortcuts={shortcuts}
+      initial={initial}
     />,
     width: panelWindow.width,
     height: panelWindow.height,
@@ -310,6 +334,6 @@ export async function presentSelectionTranslation(startedAt: number, grants: str
       await Navigation.present(options)
     }
   } finally {
-    await session.close()
+    await Promise.all([session.close(), shortcuts.screenshot])
   }
 }

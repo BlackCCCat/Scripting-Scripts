@@ -1,4 +1,4 @@
-import { Script } from "scripting"
+import { requestMacAccess } from "./access"
 import type { NSObject } from "Foundation"
 import type { CopyTarget, Selection } from "./selection"
 import type { PanelSettings } from "./panelSession"
@@ -63,7 +63,10 @@ async function capture(target: CopyTarget, knownSource: boolean, current: () => 
   const { defineFunction } = require("FFI") as typeof import("FFI")
   const secure = defineFunction("IsSecureEventInputEnabled", { framework: "Carbon", returns: "uint8_t", parameters: [] })
   if (secure()) return { secure: true, message: "安全输入期间不执行复制取词。" }
-  const grants = await Script.requestAccess(["clipboard", "objcRuntime"])
+  const grants = await requestMacAccess({
+    clipboard: "无法直接读取选区时暂存并恢复剪贴板，或按设置使用剪贴板翻译。",
+    objcRuntime: "定位选中文字的来源窗口。",
+  })
   if (!grants.includes("clipboard") || !grants.includes("objcRuntime")) {
     return { message: "系统未提供选区。请允许 Translator 使用剪贴板和 Objective-C 运行时，或手动输入。" }
   }

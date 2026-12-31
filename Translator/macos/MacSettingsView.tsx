@@ -14,10 +14,10 @@ import {
   updateDefaultSourceLanguage, updateDefaultTargetLanguage, updateEngineEnabled,
 } from "../utils/translator_settings"
 import { LanguagePicker } from "./LanguagePicker"
+import type { Shortcut } from "./shortcuts"
 
-const shortcutParameters = JSON.stringify({ action: "translate" })
-
-function ShortcutSettings() {
+function ShortcutRow({ title, action }: { title: string; action: Shortcut }) {
+  const parameters = JSON.stringify({ action })
   const [copied, setCopied] = useState(false)
   useEffect(() => {
     if (!copied) return
@@ -27,7 +27,7 @@ function ShortcutSettings() {
 
   async function copyParameters() {
     try {
-      await Pasteboard.setString(shortcutParameters)
+      await Pasteboard.setString(parameters)
       setCopied(true)
     } catch {
       await Dialog.alert({ title: "复制失败", message: "请检查 Translator 的剪贴板权限。" })
@@ -35,29 +35,20 @@ function ShortcutSettings() {
   }
 
   return (
-    <Section
-      header={<Text>全局快捷键</Text>}
-      footer={
-        <Text fixedSize={{ horizontal: false, vertical: true }}>
-          在 Scripting 中右键点击脚本卡片，选择「设置全局快捷键」，录制组合键（如 Option+D），再粘贴上方启动参数。留空则打开设置页。
-        </Text>
-      }
-    >
-      <HStack>
-        <Text>启动参数</Text>
-        <Spacer />
-        <Button
-          buttonStyle="borderless"
-          help={copied ? "已复制" : "复制启动参数"}
-          action={copyParameters}
-        >
-          <HStack spacing={6}>
-            <Text fontDesign="monospaced">{shortcutParameters}</Text>
-            <Image systemName={copied ? "checkmark" : "doc.on.doc"} />
-          </HStack>
-        </Button>
-      </HStack>
-    </Section>
+    <HStack>
+      <Text>{title}</Text>
+      <Spacer />
+      <Button
+        buttonStyle="borderless"
+        help={copied ? "已复制" : "复制启动参数"}
+        action={copyParameters}
+      >
+        <HStack spacing={6}>
+          <Text fontDesign="monospaced">{parameters}</Text>
+          <Image systemName={copied ? "checkmark" : "doc.on.doc"} />
+        </HStack>
+      </Button>
+    </HStack>
   )
 }
 
@@ -104,7 +95,17 @@ export function MacSettingsView() {
           />
         </Section>
 
-        <ShortcutSettings />
+        <Section
+          header={<Text>全局快捷键</Text>}
+          footer={
+            <Text fixedSize={{ horizontal: false, vertical: true }}>
+              右键点击脚本卡片，选择「设置全局快捷键」，录制组合键并粘贴对应的启动参数。保存后点「添加快捷键」配置另一组。参数留空则打开设置页。
+            </Text>
+          }
+        >
+          <ShortcutRow title="划词翻译" action="translate" />
+          <ShortcutRow title="截图翻译" action="ocr" />
+        </Section>
 
         <Section header={<Text>翻译引擎</Text>}>
           <VStack spacing={0}>

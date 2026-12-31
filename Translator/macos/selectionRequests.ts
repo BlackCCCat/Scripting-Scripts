@@ -1,28 +1,35 @@
-import { Script } from "scripting"
 import type { NSObject } from "Foundation"
+import { isScripting33OrLater } from "./access"
 import { frontmostPid } from "./copySelection"
 import type { PanelWindow } from "./PanelChrome"
+import type { PanelShortcuts } from "./shortcuts"
 
-// 全局快捷键可能被宿主消费，不能要求系统同时报告普通的 keyDown。
-function activationKind() {
+// 旧版宿主可能消费快捷键，不能要求系统同时报告普通的 keyDown。
+function isKeyboardActivation() {
   const { getClass, NSEventModifierFlags } = require("AppKit") as typeof import("AppKit")
   const event = getClass("NSEvent")
-  if (event.send<number>("pressedMouseButtons")) return "鼠标"
+  if (event.send<number>("pressedMouseButtons")) return false
   const flags = event.send<number>("modifierFlags")
-  if (flags & (NSEventModifierFlags.option | NSEventModifierFlags.control)) return "组合键"
-  if (flags & NSEventModifierFlags.command) return "其他"
+  if (flags & (NSEventModifierFlags.option | NSEventModifierFlags.control)) return true
+  if (flags & NSEventModifierFlags.command) return false
   const { defineFunction } = require("FFI") as typeof import("FFI")
   const elapsed = defineFunction("CGEventSourceSecondsSinceLastEventType", {
     framework: "CoreGraphics", returns: "double", parameters: ["int32_t", "uint32_t"],
   })
   const mouse = Math.min(elapsed(0, 1), elapsed(0, 3))
   const key = elapsed(0, 10)
-  if (mouse < 0.25 && mouse < key) return "鼠标"
+  if (mouse < 0.25 && mouse < key) return false
   // 快速松开 Option 时，窗口回调可能只赶得上修饰键变化事件。
-  return Math.min(key, elapsed(0, 12)) < 0.65 ? "键盘" : "其他"
+  return Math.min(key, elapsed(0, 12)) < 0.65
 }
 
-export function observeSelectionRequests(panel: PanelWindow, floating: boolean, refresh: (trigger: string, pid?: number) => void) {
+export function observeSelectionRequests(
+  panel: PanelWindow,
+  floating: boolean,
+  shortcuts: PanelShortcuts,
+  refresh: (trigger: string, pid?: number) => void,
+  screenshot: () => Promise<void>,
+) {
   let previousPid: number | undefined
   let ownPid: number | undefined
   let leftAt = 0
@@ -31,24 +38,39 @@ export function observeSelectionRequests(panel: PanelWindow, floating: boolean, 
   let lastRequest = Date.now()
   const remove: (() => void)[] = []
 
-  function schedule(trigger: string) {
+  function schedule(trigger: string, explicit = false) {
     // 同一轮可能同时收到恢复和窗口通知，等待系统派发完来源应用的失焦事件。
-    if (timer != null || Date.now() - lastRequest < 200) return
+    if (timer != null) return
     timer = setTimeout(() => {
       timer = undefined
       const now = Date.now()
       const source = now - leftAt < 600 ? previousPid : undefined
-      if (!source && ownPid && frontmostPid() === ownPid) return
+      if (!explicit && !source && ownPid && frontmostPid() === ownPid) return
       lastRequest = now
       refresh(trigger, source)
     }, 25)
   }
 
-  remove.push(Script.onResume(event => {
-    if (event.queryParameters?.action === "translate") schedule("脚本恢复")
-  }))
+  shortcuts.receive = action => {
+    if (shortcuts.screenshot) return
+    if (action === "translate") {
+      schedule("脚本恢复", true)
+      return
+    }
+    // 截图快捷键同样会激活窗口，不能让焦点通知触发模拟复制或剪贴板翻译。
+    if (timer != null) clearTimeout(timer)
+    timer = undefined
+    void screenshot().finally(() => { lastRequest = Date.now() })
+  }
+
+  function remember(pid?: number) {
+    if (!pid || pid === ownPid) return
+    previousPid = pid
+    leftAt = Date.now()
+  }
 
   if (floating) {
+    let observingSource = false
     try {
       const { getClass } = require("AppKit") as typeof import("AppKit")
       const workspace = getClass("NSWorkspace").send<NSObject>("sharedWorkspace")
@@ -60,24 +82,24 @@ export function observeSelectionRequests(panel: PanelWindow, floating: boolean, 
           remember(app?.send<number>("processIdentifier"))
         })
       remove.push(() => center.send("removeObserver:", token))
+      observingSource = true
     } catch {
       console.warn("[Translator] 无法监听来源应用切换。")
     }
 
-    function remember(pid?: number) {
-      if (!pid || pid === ownPid) return
-      previousPid = pid
-      leftAt = Date.now()
-    }
+    // 3.3 起，每次快捷键都由 onResume 交付。只监听来源应用失焦，不再轮询窗口。
+    if (!isScripting33OrLater || !observingSource) observeFocusFallback()
+  }
 
+  function observeFocusFallback() {
     let wasKey = true
     let wasExternal = false
     function activated(trigger: string) {
       wasKey = true
       wasExternal = false
+      if (shortcuts.screenshot || timer != null || Date.now() - lastRequest < 200) return
       try {
-        const kind = activationKind()
-        if (kind === "组合键" || kind === "键盘") schedule(trigger)
+        if (isKeyboardActivation()) schedule(trigger)
       } catch {
         console.warn("[Translator] 无法判断浮窗激活方式。")
       }
@@ -86,7 +108,7 @@ export function observeSelectionRequests(panel: PanelWindow, floating: boolean, 
     // 面板失去前台时可能仍是宿主的 keyWindow。只记进程和焦点，不轮询选区。
     const interval = setInterval(() => {
       const window = panel.current
-      if (!window) return
+      if (!window || shortcuts.screenshot) return
       let key: boolean
       try {
         key = window.send<boolean>("isKeyWindow")
@@ -108,7 +130,13 @@ export function observeSelectionRequests(panel: PanelWindow, floating: boolean, 
       clearInterval(interval)
     })
   }
+
+  if (shortcuts.pending) {
+    shortcuts.receive(shortcuts.pending)
+    shortcuts.pending = undefined
+  }
   return () => {
+    shortcuts.receive = undefined
     if (timer != null) clearTimeout(timer)
     for (const stop of remove) stop()
   }

@@ -6,7 +6,7 @@
   "runInApp": false,
   "contributors": [],
   "name": "Translator",
-  "description": "支持系统翻译、Apple Intelligence、Google 翻译、DeepL 和自定义 AI 接口。\n\nmacOS：直接运行可管理翻译引擎和历史记录。翻译浮窗支持跨应用划词、手动输入、可选的剪贴板自动翻译及流式显示译文。\n\n全局快捷键：右键点击脚本卡片，选择「设置全局快捷键」，录制组合键（如 Option+D），在启动参数中填写以下 JSON：\n{\"action\":\"translate\"}\n保持 Scripting 运行，在其他应用中选中文字后按快捷键即可翻译。留空启动参数会打开设置页。",
+  "description": "支持系统翻译、Apple Intelligence、Google 翻译、DeepL 和自定义 AI 接口。\n\nmacOS：直接运行可管理翻译引擎和历史记录。翻译浮窗支持跨应用划词、截图识别、手动输入、剪贴板自动翻译（可选）及流式显示译文。\n\n全局快捷键：右键点击脚本卡片，选择「设置全局快捷键」，录制组合键并填写对应的启动参数。保存后点「添加快捷键」配置另一组。\n划词翻译（如 Option+D）：{\"action\":\"translate\"}\n截图翻译（如 Option+S）：{\"action\":\"ocr\"}\n\n保持 Scripting 运行。截图时按快捷键并拖动框选，首次使用请按提示允许录屏。启动参数留空则打开设置页。",
   "version": "3.2.0",
   "localizedNames": {
     "en": "Translator",
@@ -20,13 +20,13 @@
     "it": ""
   },
   "localizedDescriptions": {
-    "en": "Translate with System Translate, Apple Intelligence, Google Translate, DeepL, or custom AI APIs.\n\nOn macOS, run the script to manage engines and history. The floating panel supports selected text from other apps, manual input, optional automatic clipboard translation, and streaming results.\n\nRight-click the script card, choose Set Global Shortcut, record a shortcut (e.g. Option+D), and enter this JSON in the launch parameters:\n{\"action\":\"translate\"}\nKeep Scripting running, select text in another app, and press the shortcut to translate. Leaving the parameters blank opens settings.",
+    "en": "Translate with System Translate, Apple Intelligence, Google Translate, DeepL, or custom AI APIs.\n\nOn macOS, run the script to manage engines and history. The floating panel supports selected text from other apps, screenshot OCR, manual input, optional clipboard translation, and streaming results.\n\nRight-click the script card, choose Set Global Shortcut, record a key combination, and enter its launch parameters. Save, then choose Add Shortcut to configure the other action.\nSelected text (e.g. Option+D): {\"action\":\"translate\"}\nScreen region (e.g. Option+S): {\"action\":\"ocr\"}\n\nKeep Scripting running. Press the screenshot shortcut and drag to select an area. Allow screen recording when prompted. Leave the launch parameters blank to open settings.",
     "de": "",
     "es": "",
     "pt": "",
     "ru": "",
     "fr": "",
-    "zh": "支持系统翻译、Apple Intelligence、Google 翻译、DeepL 和自定义 AI 接口。\n\nmacOS：直接运行可管理翻译引擎和历史记录。翻译浮窗支持跨应用划词、手动输入、可选的剪贴板自动翻译及流式显示译文。\n\n全局快捷键：右键点击脚本卡片，选择「设置全局快捷键」，录制组合键（如 Option+D），在启动参数中填写以下 JSON：\n{\"action\":\"translate\"}\n保持 Scripting 运行，在其他应用中选中文字后按快捷键即可翻译。留空启动参数会打开设置页。",
+    "zh": "支持系统翻译、Apple Intelligence、Google 翻译、DeepL 和自定义 AI 接口。\n\nmacOS：直接运行可管理翻译引擎和历史记录。翻译浮窗支持跨应用划词、截图识别、手动输入、剪贴板自动翻译（可选）及流式显示译文。\n\n全局快捷键：右键点击脚本卡片，选择「设置全局快捷键」，录制组合键并填写对应的启动参数。保存后点「添加快捷键」配置另一组。\n划词翻译（如 Option+D）：{\"action\":\"translate\"}\n截图翻译（如 Option+S）：{\"action\":\"ocr\"}\n\n保持 Scripting 运行。截图时按快捷键并拖动框选，首次使用请按提示允许录屏。启动参数留空则打开设置页。",
     "ja": "",
     "it": ""
   },
