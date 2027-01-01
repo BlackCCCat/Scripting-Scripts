@@ -299,7 +299,7 @@ export function SettingsView(props: SettingsViewProps) {
           header={<Text>{localize("隐私与账号保护")}</Text>}
           footer={
             <Text>
-              {localize("开启小组件账号隐私保护后，当小组件中显示同一供应商的多个账号时，将自动对邮箱、用户名等进行遮罩（如 d***r@gmail.com）。主看板开启账号保护显示后，卡片上的账号名称也将自动遮罩。")}</Text>
+              {localize("小组件账号隐私保护可遮罩合并卡上的邮箱和用户名。主看板的账号保护可单独设置。")}</Text>
           }
         >
           <Toggle
@@ -324,7 +324,7 @@ export function SettingsView(props: SettingsViewProps) {
           header={<Text>{localize("桌面小组件")}</Text>}
           footer={
             <Text>
-              {localize("原生适配 iOS/iPadOS 桌面小、中、大、特大四种尺寸。小组件受 iOS WidgetKit 能源与网络预算调度，设置较短间隔（如 15/30 分钟）可加快后台轮询；应用内数据变动或下拉刷新时会实时同步推送至小组件。")}</Text>
+              {localize("点击刷新只更新当前卡片。多个小组件可共用同一账号的查询结果，实际后台刷新时间由系统安排。")}</Text>
           }
         >
           <Picker

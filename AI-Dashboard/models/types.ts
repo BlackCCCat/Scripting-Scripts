@@ -195,7 +195,7 @@ export interface SubscriptionAccount {
   preferssynchronizableKeychain: boolean
   serverAddress?: string
   region?: string
-  widgetOrder?: number // 小组件合并与排序显示序号 (可选，从 1 起)
+  widgetParameter?: string // 小组件选取此账号的独立标识
 }
 
 export type AccountQuotaState =

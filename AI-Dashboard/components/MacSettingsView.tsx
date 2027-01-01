@@ -94,7 +94,7 @@ export function MacSettingsView(props: SettingsViewProps) {
         {section(localize("隐私与账号保护"), <VStack alignment="leading" spacing={8}>
           <Toggle title={localize("小组件账号隐私保护")} systemImage="lock.shield" value={settings.widgetPrivacyEnabled ?? true} frame={{ maxWidth: "infinity", alignment: "leading" }} onChanged={(value) => onUpdateSettings({ ...settings, widgetPrivacyEnabled: value })} />
           <Toggle title={localize("主看板账号保护显示")} systemImage="eye.slash" value={settings.protectAccountIdentity} frame={{ maxWidth: "infinity", alignment: "leading" }} onChanged={(value) => onUpdateSettings({ ...settings, protectAccountIdentity: value })} />
-        </VStack>, localize("开启小组件账号隐私保护后，当小组件中显示同一供应商的多个账号时，将自动对邮箱、用户名等进行遮罩。"))}
+        </VStack>, localize("小组件账号隐私保护可遮罩合并卡上的邮箱和用户名。主看板的账号保护可单独设置。"))}
 
         {section(localize("桌面小组件"), <VStack alignment="leading" spacing={8}>
           <Picker title={localize("小组件刷新间隔")} systemImage="clock" value={String(settings.widgetRefreshIntervalMinutes ?? 30)} frame={{ maxWidth: "infinity", alignment: "leading" }} onChanged={(value: string) => onUpdateSettings({ ...settings, widgetRefreshIntervalMinutes: Number.parseInt(value, 10) || 30 })}>
@@ -103,7 +103,7 @@ export function MacSettingsView(props: SettingsViewProps) {
           <WidgetProgressStylePicker value={settings.widgetProgressStyle} onChanged={(choice) => onUpdateSettings(changeWidgetStyle(settings, "global", choice))} />
           <Toggle title={localize("用量标识适配透明模式")} systemImage="rectangle.grid.1x2" value={settings.widgetQuotaAdaptTransparent ?? false} frame={{ maxWidth: "infinity", alignment: "leading" }} onChanged={(value) => onUpdateSettings({ ...settings, widgetQuotaAdaptTransparent: value, widgetConnectionAdaptTransparent: value })} />
           <VStack alignment="leading" spacing={8} frame={{ maxWidth: "infinity", alignment: "leading" }}><Button title={localize("小组件使用说明")} systemImage="questionmark.circle" frame={{ maxWidth: "infinity", alignment: "leading" }} action={() => setGuidePresented(true)} /><Button title={localize("小组件预览")} systemImage="rectangle.3.group" frame={{ maxWidth: "infinity", alignment: "leading" }} action={() => setPreviewPresented(true)} /></VStack>
-        </VStack>, localize("桌面小组件支持小、中、大、特大四种尺寸。"))}
+        </VStack>, localize("点击刷新只更新当前卡片。多个小组件可共用同一账号的查询结果，实际后台刷新时间由系统安排。"))}
 
         {section(localize("客户端直连与钥匙串状态"), <VStack alignment="leading" spacing={4}>
           <LabeledContent title={localize("支持 AI 供应商总数")} value={localize(`${PROVIDERS_CATALOG.length} 家`)} />

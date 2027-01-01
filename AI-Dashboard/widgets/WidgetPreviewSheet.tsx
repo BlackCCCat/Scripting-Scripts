@@ -8,20 +8,29 @@ import {
   Picker,
   ScrollView,
   Text,
+  TextField,
   useMemo,
   useState,
   VStack,
   Widget,
 } from "scripting"
 import { loadDashboardSettings } from "../utils/credential_store"
+import { effectiveWidgetStyle } from "../utils/widget_progress_style"
 import { makeWidgetStyleSample } from "./style_sample"
-import { loadWidgetRenderData } from "./data_source"
+import { loadWidgetRenderData, widgetCards } from "./data_source"
 import { WidgetPreviewCard } from "./components/WidgetPreviewCard"
 import { WidgetPreviewSizePicker, widgetPreviewFrame } from "./components/WidgetPreviewSizePicker"
 import type { WidgetPreviewFamily } from "./components/WidgetPreviewSizePicker"
 import { WidgetRootView } from "./WidgetRootView"
 import { isNativeMac } from "../utils/platform"
 import { MacPageContent } from "../components/MacPageLayout"
+
+const parameterExamples: Record<WidgetPreviewFamily, string> = {
+  systemSmall: "cx1",
+  systemMedium: "codex, copilot",
+  systemLarge: "cx1, wb1, copilot, deepseek",
+  systemExtraLargePortrait: "cx1, wb1, copilot, deepseek, claude, cursor",
+}
 
 export function WidgetPreviewSheet(props: {
   embedded?: boolean
@@ -32,18 +41,24 @@ export function WidgetPreviewSheet(props: {
   const [selectedFamily, setSelectedFamily] =
     useState<WidgetPreviewFamily>("systemSmall")
   const [previewMode, setPreviewMode] = useState<"auto" | "demo" | "sample">("sample")
+  const [parameterInput, setParameterInput] = useState("")
+  const parameter = parameterInput.trim()
   const language = getDashboardLanguage()
-  const sampleStyle = loadDashboardSettings().widgetProgressStyle
+  const settings = loadDashboardSettings()
+  const sampleStyle = parameter ? effectiveWidgetStyle(settings, "codex") : settings.widgetProgressStyle
 
-  const data = useMemo(() => loadWidgetRenderData(previewMode !== "auto"), [previewMode, language])
+  const data = useMemo(() => loadWidgetRenderData(previewMode !== "auto", "preview"), [previewMode, language])
   const useSample = previewMode === "sample"
-  const previewData = useSample ? {
+  const sample = useSample ? makeWidgetStyleSample("codex") : undefined
+  const accounts = sample ? [
+    { ...sample, widgetParameter: "cx1", progressStyle: sampleStyle },
+    ...data.accounts.filter(a => a.provider !== "codex" || (parameter && a.widgetParameter !== "cx1")),
+  ] : data.accounts
+  const previewData = {
     ...data,
-    accounts: [
-      { ...makeWidgetStyleSample("codex"), progressStyle: sampleStyle },
-      ...data.accounts.filter(({ provider }) => provider !== "codex"),
-    ],
-  } : data
+    hasWidgetParameter: Boolean(parameter),
+    accounts: widgetCards(accounts, parameter, selectedFamily, data.widgetPrivacyEnabled),
+  }
 
   const useGlassPresentation =
     Number.parseInt(Device.systemVersion, 10) >= 26
@@ -57,6 +72,16 @@ export function WidgetPreviewSheet(props: {
         <LabeledContent title={localize("小组件尺寸")}>
           <WidgetPreviewSizePicker value={selectedFamily} onChanged={setSelectedFamily} labelsHidden={true} />
         </LabeledContent>
+        <VStack alignment="leading" spacing={4}>
+          <Text font="subheadline" fontWeight="semibold">{localize("小组件参数")}</Text>
+          <TextField title={localize("小组件参数")}
+            prompt={parameterExamples[selectedFamily]}
+            textInputAutocapitalization="never" autocorrectionDisabled={true}
+            value={parameterInput} onChanged={setParameterInput} />
+          <Text font="caption" foregroundStyle="secondaryLabel">
+            {localize("可填账号参数或供应商 ID，用逗号分隔。预览自己的账号请选择「优先真实数据」。")}
+          </Text>
+        </VStack>
         <Text font="subheadline" fontWeight="semibold">{localize("数据来源")}</Text>
         <Picker
           title={localize("数据来源")}
@@ -85,16 +110,16 @@ export function WidgetPreviewSheet(props: {
       <VStack alignment="leading" spacing={8} frame={{ maxWidth: "infinity", alignment: "leading" }}>
         <Text font="headline">{localize("小组件使用说明")}</Text>
         <Text font="caption2" foregroundStyle="secondaryLabel">
-          {localize("• 真实桌面上长按小组件选择「编辑」，在「参数」中填入供应商标识（支持逗号分隔多个，如 codex, workbuddy）。")}
+          {localize("• 为账号设置唯一参数，如 cx1、cx2。预览不会修改桌面小组件的参数。")}
         </Text>
         <Text font="caption2" foregroundStyle="secondaryLabel">
-          {localize("• 大号小组件统一采用 2 个中号卡片垂直拼接布局；未填参数默认拼接前两个，填入参数如 workbuddy 或 codex, workbuddy 则优先展示对应供应商（同供应商多账号如 WorkBuddy 会按序号自动合并展示 4 个账号）。")}
+          {localize("• 小号显示一张卡。中号可并排显示两个不同供应商，如 codex,copilot。")}
         </Text>
         <Text font="caption2" foregroundStyle="secondaryLabel">
-          {localize("• 超大号小组件统一采用 3 个中号卡片垂直拼接布局；未填参数默认拼接前三个，填入参数则优先展示对应供应商（同供应商多账号如 WorkBuddy 会按序号自动合并展示 6 个账号）。")}
+          {localize("• 大号最多 4 张卡，特大号最多 6 张。按参数顺序排列，可用 cx2,cx1 指定同一供应商的两个账号。")}
         </Text>
         <Text font="caption2" foregroundStyle="secondaryLabel">
-          {localize("• 同一供应商多个单配额账号（如 WorkBuddy）：小号与中号合并前 2 个，大号合并前 4 个，超大号合并前 6 个，标题显示脱敏账号信息并合并进度条。")}
+          {localize("• 留空或使用供应商 ID 时，单额度账号可自动合并。刷新合并卡会更新卡内的两个账号。")}
         </Text>
       </VStack>
     </VStack>
@@ -116,7 +141,10 @@ export function WidgetPreviewSheet(props: {
               title={localize("系统预览")}
               systemImage="arrow.up.forward.app"
               action={() => {
-                void Widget.preview({ family: selectedFamily })
+                void Widget.preview({
+                  family: selectedFamily,
+                  parameters: parameter ? { options: { [parameter]: JSON.stringify(parameter) }, default: parameter } : undefined,
+                })
               }}
             />
             {props.embedded ? <Button title={localize("完成")} action={onDismiss} /> : null}

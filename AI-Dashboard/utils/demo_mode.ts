@@ -12,7 +12,7 @@ const DEMO_DEFAULT_PROVIDERS: {
   displayName: string
   serverAddress?: string
   region?: string
-  widgetOrder?: number
+  widgetParameter?: string
 }[] = [
   {
     id: "demo-deepseek-01",
@@ -21,11 +21,13 @@ const DEMO_DEFAULT_PROVIDERS: {
   },
   {
     id: "demo-codex-01",
+    widgetParameter: "cx1",
     provider: "codex",
     displayName: "OpenAI Codex",
   },
   {
     id: "demo-codex-02",
+    widgetParameter: "cx2",
     provider: "codex",
     displayName: "OpenAI Codex",
   },
@@ -72,42 +74,42 @@ const DEMO_DEFAULT_PROVIDERS: {
     provider: "workBuddy",
     displayName: "WorkBuddy",
     region: "cn",
-    widgetOrder: 1,
+    widgetParameter: "wb1",
   },
   {
     id: "demo-workbuddy-02",
     provider: "workBuddy",
     displayName: "WorkBuddy",
     region: "cn",
-    widgetOrder: 2,
+    widgetParameter: "wb2",
   },
   {
     id: "demo-workbuddy-03",
     provider: "workBuddy",
     displayName: "WorkBuddy",
     region: "cn",
-    widgetOrder: 3,
+    widgetParameter: "wb3",
   },
   {
     id: "demo-workbuddy-04",
     provider: "workBuddy",
     displayName: "WorkBuddy",
     region: "cn",
-    widgetOrder: 4,
+    widgetParameter: "wb4",
   },
   {
     id: "demo-workbuddy-05",
     provider: "workBuddy",
     displayName: "WorkBuddy",
     region: "cn",
-    widgetOrder: 5,
+    widgetParameter: "wb5",
   },
   {
     id: "demo-workbuddy-06",
     provider: "workBuddy",
     displayName: "WorkBuddy",
     region: "cn",
-    widgetOrder: 6,
+    widgetParameter: "wb6",
   },
 ]
 
@@ -124,7 +126,7 @@ export function createDefaultDemoAccounts(): SubscriptionAccount[] {
     preferssynchronizableKeychain: false,
     serverAddress: item.serverAddress,
     region: item.region,
-    widgetOrder: item.widgetOrder,
+    widgetParameter: item.widgetParameter,
   }))
 }
 

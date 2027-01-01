@@ -16,6 +16,23 @@ function clampReloadMinutes(value: number): number {
   return Math.max(5, Math.min(360, value))
 }
 
+// Muse 的临时授权异常允许自动重试。唤醒检查和下一次调度共用同一规则。
+function canRetry(provider: ProviderId | undefined, meta: WidgetRefreshMetadata) {
+  return provider === "muse" ||
+    (meta.lastErrorCode !== "missingCredential" && meta.lastErrorCode !== "invalidCredential")
+}
+
+export function isWidgetAccountDue(
+  provider: ProviderId, meta: WidgetRefreshMetadata, collectedAt: string | undefined,
+  now: number, staleThresholdMs: number,
+) {
+  if (!canRetry(provider, meta)) return false
+  const retryAt = parseTimestamp(meta.nextAutomaticAttemptAt)
+  if (retryAt !== null && retryAt > now) return false
+  const fetched = parseTimestamp(collectedAt)
+  return !fetched || now - fetched >= staleThresholdMs
+}
+
 /**
  * 规划小组件时间线调度策略
  */
@@ -29,14 +46,7 @@ export function resolveWidgetReloadPolicy(input: {
   const now = input.now ?? Date.now()
 
   // 1. 如果所有展示账号凭证都已失效，不再调度唤醒，彻底避免耗电
-  const hasValidAccount = input.metadataList.some(
-    (m, index) =>
-      input.providers?.[index] === "muse" ||
-      (
-        m.lastErrorCode !== "missingCredential" &&
-        m.lastErrorCode !== "invalidCredential"
-      )
-  )
+  const hasValidAccount = input.metadataList.some((meta, index) => canRetry(input.providers?.[index], meta))
   if (input.metadataList.length > 0 && !hasValidAccount) {
     return { policy: "never" }
   }

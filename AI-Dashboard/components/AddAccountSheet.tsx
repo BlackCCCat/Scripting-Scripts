@@ -1,3 +1,5 @@
+import { WidgetParameterField } from "./WidgetParameterField"
+import { widgetParameterError } from "../utils/widget_parameter"
 import { getDashboardLanguage, localize } from "../utils/localization"
 import {
   Button,
@@ -107,6 +109,7 @@ export function AddAccountSheet(props: {
   )
 
   const [displayName, setDisplayName] = useState<string>("")
+  const [widgetParameter, setWidgetParameter] = useState("")
   const [serverAddress, setServerAddress] = useState<string>("")
   const [selectedRegion, setSelectedRegion] = useState<string>(
     meta.regions?.[0]?.id ?? "cn"
@@ -135,6 +138,7 @@ export function AddAccountSheet(props: {
       }
     }
     setDisplayName("")
+    setWidgetParameter("")
     setServerAddress("")
     setRawCredential("")
     setErrorMessage(null)
@@ -227,6 +231,12 @@ export function AddAccountSheet(props: {
         : fallbackName)
 
     const existingAccounts = loadStoredAccounts()
+    const parameterError = widgetParameterError(widgetParameter, existingAccounts)
+    if (parameterError) {
+      setErrorMessage(parameterError)
+      HapticFeedback.notificationError()
+      return
+    }
     const keychainKey = generateAccountKeychainKey({
       provider: selectedProviderId,
       accountId,
@@ -246,6 +256,7 @@ export function AddAccountSheet(props: {
       provider: selectedProviderId,
       displayName: finalName,
       credentialKeychainKey: keychainKey,
+      widgetParameter: widgetParameter.trim() || undefined,
       createdAt: new Date().toISOString(),
       isEnabled: true,
       preferssynchronizableKeychain: defaultSynchronizable,
@@ -618,6 +629,8 @@ export function AddAccountSheet(props: {
         defaultDisplayName={defaultDisplayName}
         displayName={displayName}
         setDisplayName={setDisplayName}
+        widgetParameter={widgetParameter}
+        setWidgetParameter={setWidgetParameter}
         serverAddress={serverAddress}
         setServerAddress={setServerAddress}
         selectedRegion={selectedRegion}
@@ -788,6 +801,8 @@ export function AddAccountSheet(props: {
               onChanged={setDisplayName}
               frame={{ maxWidth: "infinity", minHeight: 44, alignment: "leading" }}
             />
+            <Divider />
+            <WidgetParameterField value={widgetParameter} onChanged={setWidgetParameter} />
           </VStack>
         </Section>
 

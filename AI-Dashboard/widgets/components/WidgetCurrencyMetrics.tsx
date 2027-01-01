@@ -40,7 +40,7 @@ function CurrencyValue({ metric, font, compact }: {
   )
 }
 
-export function WidgetCurrencyMetrics({ metrics, compact }: { metrics: WidgetCurrencyMetric[]; compact: boolean }) {
+export function WidgetCurrencyMetrics({ metrics, compact, narrow }: { metrics: WidgetCurrencyMetric[]; compact: boolean; narrow?: boolean }) {
   const [metric] = metrics
   if (!metric) return null
 
@@ -88,7 +88,7 @@ export function WidgetCurrencyMetrics({ metrics, compact }: { metrics: WidgetCur
         <CurrencyTitle metric={metric} font={compact ? 11 : 13} />
         <CurrencyValue
           metric={metric}
-          font={compact ? (hasDetails ? 34 : 43) : (hasDetails ? 41 : 50)}
+          font={narrow ? 21 : compact ? (hasDetails ? 34 : 43) : (hasDetails ? 41 : 50)}
           compact={compact}
         />
       </VStack>

@@ -7,70 +7,68 @@ import {
 } from "./utils/credential_store"
 import {
   getWidgetRefreshMetadata,
-  refreshAccountById,
+  isWidgetCardReload,
+  refreshWidgetAutomatically,
 } from "./services/refresh_service"
-import { resolveWidgetReloadPolicy } from "./widgets/refresh_planner"
+import { widgetCardAccountIds } from "./widgets/account_selection"
+import { isWidgetAccountDue, resolveWidgetReloadPolicy } from "./widgets/refresh_planner"
+
+// 合并卡的两个账号分别判断过期和退避。没有新请求时，调度直接复用这份数据。
+function readTargets(data: ReturnType<typeof loadWidgetRenderData>) {
+  const snapshots = loadStoredSnapshots()
+  return data.accounts.flatMap(card => widgetCardAccountIds(card).map(id => ({
+    id,
+    provider: card.provider,
+    snapshot: snapshots[id],
+    meta: getWidgetRefreshMetadata(id),
+  })))
+}
+
+async function refreshStaleAccounts(targets: ReturnType<typeof readTargets>, now: number) {
+  const concurrency = 3
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<void>(resolve => {
+    timer = setTimeout(() => {
+      timer = undefined
+      resolve()
+    }, 8500)
+  })
+  try {
+    // 超时后不再启动下一批，已完成的请求仍可用于本次展示。
+    for (let i = 0; i < targets.length && timer !== undefined; i += concurrency) {
+      const batch = targets.slice(i, i + concurrency).map(({ id, snapshot }) =>
+        refreshWidgetAutomatically(id, now, snapshot?.collectedAt)
+      )
+      await Promise.race([Promise.allSettled(batch), timeout])
+    }
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
 
 async function run() {
   try {
     let data = loadWidgetRenderData()
-    const settings = loadDashboardSettings()
-    const intervalMinutes = settings.widgetRefreshIntervalMinutes ?? 30
+    let targets = readTargets(data)
+    const intervalMinutes = loadDashboardSettings().widgetRefreshIntervalMinutes ?? 30
 
-    // 小组件被 WidgetKit 唤醒时，针对当前小组件展示的账号（单账号或多账号看板）检测过期并进行后台活刷新
-    if (!settings.isDemoMode && intervalMinutes > 0 && data.accounts.length > 0) {
-      const currentSnapshots = loadStoredSnapshots()
+    if (!data.isDemoMode && intervalMinutes > 0 && targets.length && !isWidgetCardReload()) {
       const now = Date.now()
-
-      // 只要展示卡片数据超过 3 分钟（或用户设定的更小间隔），即视为过期并在本轮生命周期中执行活刷新
-      const staleThresholdMs = Math.min(3 * 60_000, intervalMinutes * 60_000)
-
-      const staleAccounts = data.accounts.filter((acc) => {
-        const meta = getWidgetRefreshMetadata(acc.id)
-        const snap = currentSnapshots[acc.id]
-        const fetchedAtMs = snap?.collectedAt
-          ? new Date(snap.collectedAt).getTime()
-          : 0
-        const isStale = !fetchedAtMs || now - fetchedAtMs >= staleThresholdMs
-        const isBackoff =
-          meta.nextAutomaticAttemptAt &&
-          new Date(meta.nextAutomaticAttemptAt).getTime() > now
-        const isUnauthorized =
-          acc.provider !== "muse" && (
-            meta.lastErrorCode === "invalidCredential" ||
-            meta.lastErrorCode === "missingCredential"
-          )
-        return isStale && !isBackoff && !isUnauthorized
-      })
-
-      if (staleAccounts.length > 0) {
-        try {
-          await Promise.race([
-            (async () => {
-              const CONCURRENCY = 3
-              for (let i = 0; i < staleAccounts.length; i += CONCURRENCY) {
-                const chunk = staleAccounts.slice(i, i + CONCURRENCY)
-                await Promise.allSettled(chunk.map((a) => refreshAccountById(a.id)))
-              }
-            })(),
-            new Promise((_, reject) =>
-              setTimeout(() => reject(new Error("Widget fetch timeout")), 8500)
-            ),
-          ])
-          data = loadWidgetRenderData()
-        } catch {
-          // 超时或部分失败时平滑降级，继续渲染已有快照
-        }
+      const staleThresholdMs = Math.min(3, intervalMinutes) * 60_000
+      const stale = targets.filter(({ provider, snapshot, meta }) =>
+        isWidgetAccountDue(provider, meta, snapshot?.collectedAt, now, staleThresholdMs)
+      )
+      if (stale.length) {
+        await refreshStaleAccounts(stale, now)
+        data = loadWidgetRenderData()
+        targets = readTargets(data)
       }
     }
 
-    // 智能规划 WidgetKit 时间线重载策略（对齐 AI Usage：支持 fetchedAt 倒推、429退避与鉴权失效停更）
-    const snapshots = loadStoredSnapshots()
-    const metadataList = data.accounts.map((a) => getWidgetRefreshMetadata(a.id))
     const reloadPolicy = resolveWidgetReloadPolicy({
-      snapshots: Object.values(snapshots),
-      metadataList,
-      providers: data.accounts.map((a) => a.provider),
+      snapshots: targets.map(t => t.snapshot).filter(Boolean),
+      metadataList: targets.map(t => t.meta),
+      providers: targets.map(t => t.provider),
       reloadMinutes: intervalMinutes,
       now: Date.now(),
     })

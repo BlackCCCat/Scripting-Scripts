@@ -16,12 +16,15 @@ import {
 import { getProviderMeta } from "../utils/providers_catalog"
 import { formatNearestCodexResetExpiry } from "../utils/codex_reset_cards"
 import { CODEX_RESET_CACHE_KEY } from "../services/codex_reset_feed"
-import { ACTIVE_WALLET_KEY } from "../services/app_intents"
+import { ACTIVE_WALLET_KEY } from "../app_intents"
 import {
   getWidgetRefreshMetadata,
+  isWidgetCardReload,
   isWidgetRefreshing,
 } from "../services/refresh_service"
 import { effectiveWidgetStyle } from "../utils/widget_progress_style"
+import { widgetCardLimit } from "./card_layout"
+import { selectWidgetAccounts, widgetCardAccountIds } from "./account_selection"
 import { buildWidgetMetric } from "./metric_data"
 import { getWidgetStatusOrUpdateTime } from "./refresh_planner"
 import {
@@ -103,7 +106,6 @@ export function buildWidgetAccountData(
   acc: SubscriptionAccount,
   snapshot: QuotaSnapshot | null,
   codexFeedCached?: any,
-  isRefreshing = isWidgetRefreshing(),
 ): WidgetAccountData {
   const meta = getProviderMeta(acc.provider)
   const isWallet =
@@ -124,8 +126,6 @@ export function buildWidgetAccountData(
   }
 
   const windows = snapshot?.windows ?? []
-  let earliestResetMs: number | null = null
-  let earliestResetISO: string | undefined = undefined
 
   const rawQuotas: WidgetQuotaItem[] = windows.map((w) => {
     let usedPct = w.usedPercentage ?? 0
@@ -224,19 +224,6 @@ export function buildWidgetAccountData(
   // 当供应商指标数量超过 5 个时，至多显示 5 个并优先展示有消耗的进度条
   const quotas = selectTopWidgetQuotas(rawQuotas, 5)
 
-  for (const q of quotas) {
-    if (q.resetsAt) {
-      const ms = new Date(q.resetsAt).getTime()
-      if (!Number.isNaN(ms) && (earliestResetMs === null || ms < earliestResetMs)) {
-        earliestResetMs = ms
-        earliestResetISO = q.resetsAt
-      }
-    }
-  }
-
-  // 如果没有具体配额但有钱包数据
-  const wallet = windows.find((w) => w.wallet)?.wallet
-
   // 遵循与主程序看板柱状图及卡片标题下方一致的全局整体额度统计口径
   const overall = computeAccountOverallQuota(snapshot ?? undefined)
   const overallUsed = overall.usedPercent
@@ -310,80 +297,38 @@ export function buildWidgetAccountData(
     identity: acc.id.startsWith("demo-")
       ? localize(snapshot?.accountIdentity)
       : snapshot?.accountIdentity,
-    region: acc.region,
+    region: acc.region ?? snapshot?.region,
     isWallet,
-    wallet,
     quotas,
     worstUsedPercentage: overallUsed,
     overallStatus,
     statusColor: overall.color,
-    earliestResetCountdown: formatWidgetCountdown(earliestResetISO),
     codexResetForecast,
     codexResetCardsCount: snapshot?.codexResetCards?.availableCount,
     codexResetCardExpiry: formatNearestCodexResetExpiry(snapshot?.codexResetCards),
-    widgetOrder: acc.widgetOrder,
-    updateStatusText: isRefreshing ? "正在刷新..." : statusInfo.text,
-    isUpdateWarning: !isRefreshing && statusInfo.isWarning,
+    widgetParameter: acc.widgetParameter,
+    updateStatusText: statusInfo.text,
+    isUpdateWarning: statusInfo.isWarning,
   }
 }
 
-/**
- * 对于同一个供应商拥有多个账号且每个账号只有一个数据/进度条（如 WorkBuddy）：
- * 1. 按小组件序号 (widgetOrder) 升序排序；
- * 2. 将账号按每 2 个合并为一个卡片批次 (WidgetAccountData)；
- * 3. 进度条标题加上账号脱敏身份 (跟随小组件隐私保护设置)：如 "谁说****警长 · 总配额"；
- * 4. 进度条合并为成对展示（小号和中号展示前 2 个，大号展示前 4 个，超大号展示前 6 个）。
- */
-function mergeSingleQuotaAccounts(
-  accounts: WidgetAccountData[],
-  widgetPrivacyEnabled: boolean
-): WidgetAccountData[] {
-  // 统计各供应商账号中 quotas.length === 1 && !isWallet 的数量
-  const singleQuotaProviderCounts = new Map<string, number>()
-  for (const acc of accounts) {
-    if (acc.provider !== "muse" && !acc.isWallet && acc.quotas.length === 1) {
-      singleQuotaProviderCounts.set(
-        acc.provider,
-        (singleQuotaProviderCounts.get(acc.provider) || 0) + 1
-      )
-    }
-  }
-
-  // 找出需要合并的供应商 (>= 2 个单指标账号)
-  const mergeProviders = new Set<string>()
-  for (const [provider, count] of singleQuotaProviderCounts.entries()) {
-    if (count >= 2) {
-      mergeProviders.add(provider)
-    }
-  }
-
-  if (mergeProviders.size === 0) {
-    return accounts
-  }
-
+// 未点名的单配额账号沿用看板顺序，两两合并。
+function mergeSingleQuotaAccounts(accounts: WidgetAccountData[], widgetPrivacyEnabled: boolean) {
   const providerGroups = new Map<string, WidgetAccountData[]>()
   for (const acc of accounts) {
-    if (mergeProviders.has(acc.provider) && !acc.isWallet && acc.quotas.length === 1) {
-      if (!providerGroups.has(acc.provider)) {
-        providerGroups.set(acc.provider, [])
-      }
-      providerGroups.get(acc.provider)!.push(acc)
-    }
+    if (acc.provider === "muse" || acc.isWallet || acc.quotas.length !== 1) continue
+    const group = providerGroups.get(acc.provider) ?? []
+    group.push(acc)
+    providerGroups.set(acc.provider, group)
   }
 
   const mergedBatchesByProvider = new Map<string, WidgetAccountData[]>()
-  for (const [provider, group] of providerGroups.entries()) {
-    const sorted = [...group].sort((a, b) => {
-      const orderA = a.widgetOrder !== undefined && a.widgetOrder > 0 ? a.widgetOrder : 9999
-      const orderB = b.widgetOrder !== undefined && b.widgetOrder > 0 ? b.widgetOrder : 9999
-      if (orderA !== orderB) return orderA - orderB
-      return 0
-    })
-
+  for (const [provider, group] of providerGroups) {
+    if (group.length < 2) continue
     const batches: WidgetAccountData[] = []
-    for (let i = 0; i < sorted.length; i += 2) {
-      const a1 = sorted[i]
-      const a2 = sorted[i + 1] as WidgetAccountData | undefined
+    for (let i = 0; i < group.length; i += 2) {
+      const a1 = group[i]
+      const a2 = group[i + 1] as WidgetAccountData | undefined
 
       const formatQuota = (acc: WidgetAccountData): WidgetQuotaItem => {
         const rawId = acc.identity || acc.displayName
@@ -438,6 +383,7 @@ function mergeSingleQuotaAccounts(
         provider: a1.provider,
         displayName: a1.displayName,
         planName: a1.planName,
+        progressStyle: a1.progressStyle,
         identity: a1.identity,
         region: a1.region,
         isWallet: false,
@@ -445,8 +391,6 @@ function mergeSingleQuotaAccounts(
         worstUsedPercentage: worstUsed,
         overallStatus,
         statusColor,
-        earliestResetCountdown: a1.earliestResetCountdown || a2?.earliestResetCountdown,
-        widgetOrder: a1.widgetOrder,
         updateStatusText,
         isUpdateWarning,
       }
@@ -459,7 +403,7 @@ function mergeSingleQuotaAccounts(
   const emittedProviders = new Set<string>()
 
   for (const acc of accounts) {
-    if (mergeProviders.has(acc.provider) && !acc.isWallet && acc.quotas.length === 1) {
+    if (mergedBatchesByProvider.has(acc.provider) && !acc.isWallet && acc.quotas.length === 1) {
       if (!emittedProviders.has(acc.provider)) {
         emittedProviders.add(acc.provider)
         const batches = mergedBatchesByProvider.get(acc.provider) || []
@@ -473,40 +417,32 @@ function mergeSingleQuotaAccounts(
   return result
 }
 
+export function widgetCards(accounts: WidgetAccountData[], parameter: string, family: string, privacy: boolean) {
+  const merge = (items: WidgetAccountData[]) => mergeSingleQuotaAccounts(items, privacy)
+  return parameter.trim() ? selectWidgetAccounts(accounts, parameter, family, merge) : merge(accounts)
+}
+
 /**
  * 读取小组件或菜单栏的卡片数据
  * @param forceDemo 是否强制使用演示数据（供小组件效果预览切换）
  * @param surface 菜单栏独立管理刷新状态，空列表也不回退到演示数据。
  */
-export function loadWidgetRenderData(forceDemo?: boolean, surface: "widget" | "menuBar" = "widget"): WidgetRenderData {
+export function loadWidgetRenderData(forceDemo?: boolean, surface: "widget" | "preview" | "menuBar" = "widget"): WidgetRenderData {
   const settings = loadDashboardSettings()
   setLocalizationPreference(settings.languagePreference)
   const useDemo = forceDemo ?? settings.isDemoMode
+  const param = surface === "widget" ? (Widget.parameter || "").trim() : ""
+  const hasWidgetParameter = Boolean(param)
   const widgetPrivacyEnabled = settings.widgetPrivacyEnabled ?? true
-  const widgetQuotaAdaptTransparent =
-    settings.widgetQuotaAdaptTransparent ??
-    settings.widgetConnectionAdaptTransparent ??
-    false
+  const widgetQuotaAdaptTransparent = settings.widgetQuotaAdaptTransparent ?? false
 
-  let accounts: SubscriptionAccount[] = []
-  let snapshots: Record<string, QuotaSnapshot> = {}
-
-  if (useDemo) {
+  let accounts = useDemo ? [] : loadStoredAccounts()
+  const snapshots: Record<string, QuotaSnapshot> = useDemo ? {} : loadStoredSnapshots()
+  // 空白桌面组件和应用内预览可回退至示例，指定账号及菜单栏不补位。
+  if (useDemo || (surface !== "menuBar" && !hasWidgetParameter && accounts.length === 0)) {
     accounts = createDefaultDemoAccounts()
     for (const acc of accounts) {
-      snapshots[acc.id] = generateDemoSnapshot(acc.id, acc.provider, acc.region) as any
-    }
-  } else {
-    // 优先读取用户在应用内配置的真实账号与配额快照
-    accounts = loadStoredAccounts()
-    snapshots = loadStoredSnapshots()
-
-    // 如果还没有在应用内添加任何真实账号，优雅回退到演示数据，确保首次预览立即可见
-    if (surface === "widget" && accounts.length === 0) {
-      accounts = createDefaultDemoAccounts()
-      for (const acc of accounts) {
-        snapshots[acc.id] = generateDemoSnapshot(acc.id, acc.provider, acc.region) as any
-      }
+      snapshots[acc.id] = generateDemoSnapshot(acc.id, acc.provider, acc.region)
     }
   }
 
@@ -517,83 +453,16 @@ export function loadWidgetRenderData(forceDemo?: boolean, surface: "widget" | "m
     if (raw) codexCache = JSON.parse(raw)
   } catch {}
 
-  let totalWalletUSD = 0
-  let totalWalletCNY = 0
+  let accountDataList = accounts.map(acc =>
+    buildWidgetAccountData(acc, snapshots[acc.id] ?? null, codexCache)
+  )
 
-  // 1. 将所有账号及快照转为小组件数据项
-  const isRefreshing = surface === "widget" && isWidgetRefreshing()
-  let accountDataList: WidgetAccountData[] = accounts.map((acc) => {
-    const snap = snapshots[acc.id] || null
-    const item = buildWidgetAccountData(acc, snap, codexCache, isRefreshing)
-
-    if (item.wallet) {
-      if (/CNY|RMB|¥/i.test(item.wallet.currency)) {
-        totalWalletCNY += item.wallet.total
-      } else {
-        totalWalletUSD += item.wallet.total
-      }
-    }
-    return item
-  })
-
-  // 2. 对于同一个供应商只有一个数据的（如 WorkBuddy），按序号合并成对展示
-  accountDataList = mergeSingleQuotaAccounts(accountDataList, widgetPrivacyEnabled)
-
-  // 3. 支持通过 Widget.parameter 指定置顶供应商（支持逗号/空格分隔多个，如 "codex, workbuddy"）
-  let parameterTokensCount = 0
-  const param = (Widget.parameter || "").trim()
-  if (param) {
-    const tokens = param
-      .toLowerCase()
-      .split(/[,，;\s]+/)
-      .map((t) => t.trim())
-      .filter(Boolean)
-
-    parameterTokensCount = tokens.length
-
-    if (tokens.length === 1) {
-      // 填入单个参数（如 "workbuddy"）：匹配该供应商的所有账号/批次，全部置顶
-      const token = tokens[0]
-      const matched: WidgetAccountData[] = []
-      const remaining: WidgetAccountData[] = []
-
-      for (const a of accountDataList) {
-        if (
-          a.id.toLowerCase() === token ||
-          a.provider.toLowerCase() === token ||
-          (a.displayName.toLowerCase().includes(token) || localize(a.displayName).toLowerCase().includes(token))
-        ) {
-          matched.push(a)
-        } else {
-          remaining.push(a)
-        }
-      }
-      if (matched.length > 0) {
-        accountDataList = [...matched, ...remaining]
-      }
-    } else if (tokens.length > 1) {
-      // 填入多个参数（如 "workbuddy, codex"）：每个参数依次认领一个卡片插槽
-      const matched: WidgetAccountData[] = []
-      const remaining: WidgetAccountData[] = [...accountDataList]
-
-      for (const token of tokens) {
-        const foundIdx = remaining.findIndex(
-          (a) =>
-            a.id.toLowerCase() === token ||
-            a.provider.toLowerCase() === token ||
-            (a.displayName.toLowerCase().includes(token) || localize(a.displayName).toLowerCase().includes(token))
-        )
-        if (foundIdx !== -1) {
-          const [item] = remaining.splice(foundIdx, 1)
-          matched.push(item)
-        }
-      }
-      if (matched.length > 0) {
-        accountDataList = [...matched, ...remaining]
-      }
-    }
-  } else {
-    // 未填写参数时，如果有交互选中的活跃钱包，将其放到底端主卡展示
+  // 预览先保留独立账号，输入参数后再与桌面共用选卡逻辑。
+  if (surface !== "preview") {
+    accountDataList = widgetCards(accountDataList, param, surface === "widget" ? Widget.family : "", widgetPrivacyEnabled)
+  }
+  if (!param) {
+    // 先将用户选中的钱包置顶，再按桌面组件的实际容量选卡。
     let activeWalletId: string | null = null
     try {
       activeWalletId = Storage.get<string>(ACTIVE_WALLET_KEY)
@@ -604,6 +473,18 @@ export function loadWidgetRenderData(forceDemo?: boolean, surface: "widget" | "m
       if (idx !== -1) {
         const [item] = accountDataList.splice(idx, 1)
         accountDataList.unshift(item)
+      }
+    }
+    if (surface === "widget") {
+      accountDataList = accountDataList.slice(0, widgetCardLimit(Widget.family, 0))
+    }
+  }
+
+  if (surface === "widget" && isWidgetCardReload()) {
+    for (const card of accountDataList) {
+      if (widgetCardAccountIds(card).some(isWidgetRefreshing)) {
+        card.updateStatusText = "正在刷新..."
+        card.isUpdateWarning = false
       }
     }
   }
@@ -618,37 +499,18 @@ export function loadWidgetRenderData(forceDemo?: boolean, surface: "widget" | "m
     }
   }
 
-  const lastUpdatedAt = latestCollectedAt
-    ? new Date(latestCollectedAt).toLocaleTimeString(getDashboardLanguage(), {
-        hour: "2-digit",
-        minute: "2-digit",
-      })
-    : new Date().toLocaleTimeString(getDashboardLanguage(), {
-        hour: "2-digit",
-        minute: "2-digit",
-      })
-
-  // 检查当前显示账号是否存在刷新异常或超过 6 小时未更新
-  const warningAccount = accountDataList.find((a) => a.isUpdateWarning)
-  const defaultStatusText = `更新于 ${lastUpdatedAt}`
-  const overallStatusText = isRefreshing
-    ? "正在刷新..."
-    : warningAccount?.updateStatusText || defaultStatusText
-  const isOverallWarning = !isRefreshing && Boolean(warningAccount?.isUpdateWarning)
+  const lastUpdatedAt = new Date(latestCollectedAt ?? Date.now()).toLocaleTimeString(
+    getDashboardLanguage(), { hour: "2-digit", minute: "2-digit" }
+  )
 
   return {
     accounts: accountDataList.map((account) => ({ ...account, progressStyle: effectiveWidgetStyle(settings, account.provider) })),
     totalAccountsCount: accounts.length,
-    totalWalletUSD,
-    totalWalletCNY,
-    hasCodexForecast: !!codexCache,
     lastUpdatedAt,
-    updateStatusText: overallStatusText,
-    isUpdateWarning: isOverallWarning,
+    isUpdateWarning: accountDataList.some(a => a.isUpdateWarning),
     isDemoMode: useDemo,
     widgetPrivacyEnabled,
     widgetQuotaAdaptTransparent,
-    widgetConnectionAdaptTransparent: widgetQuotaAdaptTransparent,
-    parameterTokensCount,
+    hasWidgetParameter,
   }
 }

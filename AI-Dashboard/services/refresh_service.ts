@@ -1,9 +1,11 @@
 import { Script, Widget } from "scripting"
+import { coordinateWidgetRefresh } from "./widget_refresh_coordinator"
 import type {
   QuotaSnapshot,
   SubscriptionAccount,
 } from "../models/types"
 import {
+  getStoredSnapshotCollectedAt,
   loadDashboardSettings,
   loadEnvelopeFromKeychain,
   loadStoredAccounts,
@@ -26,31 +28,42 @@ export type WidgetRefreshMetadata = {
 }
 
 const STORAGE_REFRESH_META_PREFIX = "ai_dashboard_widget_meta_v1_"
-export const STORAGE_REFRESHING_KEY = "ai_dashboard_widget_refreshing_v1"
+const CARD_RELOAD_KEY = "ai_dashboard_widget_card_reload_v1"
 
 let trailingReload: ReturnType<typeof setTimeout> | null = null
 
-/**
- * 标记小组件正在刷新状态（最多维持 15 秒超时防呆）
- */
-export function setWidgetRefreshingState(isRefreshing: boolean): void {
+// 每个账号独立标记，避免两个按钮并发刷新时相互清除状态。异常退出后自动过期。
+function recentWidgetAction(key: string): boolean {
   try {
-    if (isRefreshing) {
-      Storage.set(STORAGE_REFRESHING_KEY, Date.now())
-    } else {
-      Storage.remove(STORAGE_REFRESHING_KEY)
-    }
-  } catch {}
+    const started = Storage.get<number>(key)
+    return typeof started === "number" && Date.now() - started < 15_000
+  } catch {
+    return false
+  }
 }
 
-export function isWidgetRefreshing(): boolean {
+function refreshingKey(id: string) {
+  return `ai_dashboard_widget_refreshing_v1:${id}`
+}
+
+export function isWidgetRefreshing(id: string): boolean {
+  return recentWidgetAction(refreshingKey(id))
+}
+
+export function isWidgetCardReload(): boolean {
+  return recentWidgetAction(CARD_RELOAD_KEY)
+}
+
+function setWidgetRefreshingState(refreshing: boolean, ids: string[]): void {
   try {
-    const raw = Storage.get<number>(STORAGE_REFRESHING_KEY)
-    if (typeof raw === "number" && Date.now() - raw < 15_000) {
-      return true
+    // reloadAll 会唤醒其他组件。短期内只重绘快照，避免触发无关账号的过期补刷。
+    Storage.set(CARD_RELOAD_KEY, Date.now())
+    for (const id of ids) {
+      const key = refreshingKey(id)
+      if (refreshing) Storage.set(key, Date.now())
+      else Storage.remove(key)
     }
   } catch {}
-  return false
 }
 
 /**
@@ -75,10 +88,12 @@ export function requestWidgetReload(): boolean {
  * 先立即请求一次 Widget.reloadAll()，避免主页面退出导致定时器丢失；
  * 再合并一次 750ms 尾随请求，确保 WidgetKit 进程读取到真正持久化后的新快照。
  */
-export function requestWidgetReloadAfterStorage(delayMs = 750): void {
-  if (trailingReload === null) {
-    requestWidgetReload()
-  }
+export function requestWidgetReloadAfterStorage(delayMs?: number): void {
+  if (trailingReload === null) requestWidgetReload()
+  scheduleTrailingReload(delayMs)
+}
+
+function scheduleTrailingReload(delayMs = 750) {
   if (trailingReload !== null) {
     clearTimeout(trailingReload)
   }
@@ -201,7 +216,7 @@ export function recordWidgetRefreshFailure(
 /**
  * 针对单个账号进行网络刷新并落盘持久化
  */
-export async function refreshAccountById(accountId: string): Promise<{
+async function refreshAccount(accountId: string): Promise<{
   ok: boolean
   snapshot?: QuotaSnapshot
   error?: string
@@ -217,7 +232,6 @@ export async function refreshAccountById(accountId: string): Promise<{
     snapshots[account.id] = demoSnap
     saveStoredSnapshots(snapshots)
     recordWidgetRefreshSuccess(account.id)
-    requestWidgetReloadAfterStorage()
     return { ok: true, snapshot: demoSnap }
   }
 
@@ -243,7 +257,6 @@ export async function refreshAccountById(accountId: string): Promise<{
     snapshots[account.id] = result.snapshot
     saveStoredSnapshots(snapshots)
     recordWidgetRefreshSuccess(account.id)
-    requestWidgetReloadAfterStorage()
     return { ok: true, snapshot: result.snapshot }
   } catch (err) {
     const code = err instanceof QuotaQueryError ? err.code : "network"
@@ -256,25 +269,57 @@ export async function refreshAccountById(accountId: string): Promise<{
   }
 }
 
-/**
- * 后台全量刷新所有已启用的账号（供桌面快捷指令自动化与小组件交互刷新调用）
- */
+export async function refreshAccountById(accountId: string) {
+  const result = await refreshAccount(accountId)
+  if (result.ok) requestWidgetReloadAfterStorage()
+  return result
+}
+
+export async function refreshWidgetAutomatically(id: string, selectedAt: number, collectedAt?: string) {
+  let requested = false
+  await coordinateWidgetRefresh(id, "automatic", async () => {
+    // 排队期间其他组件可能已完成查询（包括失败退避），无需重发。
+    const { lastAttemptAt } = getWidgetRefreshMetadata(id)
+    if (lastAttemptAt && Date.parse(lastAttemptAt) >= selectedAt) return
+    requested = true
+    await refreshAccount(id)
+  })
+  if (requested) return
+
+  // 其他进程完成查询后，Storage 的快照可能稍晚才可见。只等落盘，不重发请求。
+  for (const ms of [60, 150, 300]) {
+    const { lastFailureAt } = getWidgetRefreshMetadata(id)
+    if (lastFailureAt && Date.parse(lastFailureAt) >= selectedAt) return
+    if (getStoredSnapshotCollectedAt(id) !== collectedAt) return
+    await new Promise<void>(resolve => setTimeout(resolve, ms))
+  }
+}
+
+// 只查询当前卡片中的账号，合并卡等两个请求结束后统一重绘。
+export async function refreshWidgetCard(accountIds: string[]) {
+  const ids = accountIds.filter(id => !isWidgetRefreshing(id))
+  if (!ids.length) return
+  setWidgetRefreshingState(true, ids)
+  requestWidgetReload()
+  try {
+    await Promise.allSettled(ids.map(id => coordinateWidgetRefresh(id, "manual", () => refreshAccount(id))))
+  } finally {
+    setWidgetRefreshingState(false, ids)
+    requestWidgetReload()
+    scheduleTrailingReload()
+  }
+}
+
+/** 快捷指令和 Mac 菜单栏的全量刷新。 */
 export async function refreshAllAccountsFromBackground(): Promise<{
   total: number
   succeeded: number
   failed: number
 }> {
-  const rawAccounts = loadStoredAccounts().filter((a) => a.isEnabled)
-  if (rawAccounts.length === 0) {
+  const accounts = loadStoredAccounts().filter((a) => a.isEnabled)
+  if (accounts.length === 0) {
     return { total: 0, succeeded: 0, failed: 0 }
   }
-
-  // 优先级重排：小组件指定序号的展示账号优先排在第一批，确保桌面小组件 1~2 秒内极速拿到最新数据
-  const accounts = [...rawAccounts].sort((a, b) => {
-    const oa = a.widgetOrder ?? 999
-    const ob = b.widgetOrder ?? 999
-    return oa - ob
-  })
 
   const settings = loadDashboardSettings()
   if (settings.isDemoMode) {
@@ -334,7 +379,7 @@ export async function refreshAllAccountsFromBackground(): Promise<{
       })
     )
 
-    // 首批（小组件核心展示账号）拉取完成后，立即单次落盘快照并重载小组件，让桌面端无需等待后续背景账号
+    // 先保存首批成功的快照，让桌面小组件无需等待整批账号刷新完成。
     if (cIdx === 0 && succeeded > 0 && chunks.length > 1) {
       saveStoredSnapshots(snapshots)
       requestWidgetReload()

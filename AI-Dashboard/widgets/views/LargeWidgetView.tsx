@@ -6,22 +6,15 @@ import {
   Text,
   VStack,
 } from "scripting"
-import { MediumAccountCard } from "./MediumWidgetView"
+import { MediumAccountCard, widgetCardGrid } from "./MediumWidgetView"
 import type { WidgetViewData } from "../types"
 
-/**
- * 大号小组件视图
- * 统一采用 2 个中号卡片垂直拼接的原生极简布局
- * - 未填参数时：默认垂直拼接前 2 个账号；
- * - 填入参数时：优先将匹配的供应商（支持单供应商多账号自动合并成对）置顶拼接展示。
- */
-export function LargeWidgetView(props: {
+export function LargeWidgetView({ data, preview, rows }: {
   data: WidgetViewData
   preview?: boolean
+  rows: 2 | 3
 }) {
-  const { data, preview } = props
-  const accounts = data.accounts
-
+  const { accounts, lastUpdatedAt } = data
   if (!accounts || accounts.length === 0) {
     return (
       <VStack
@@ -39,36 +32,16 @@ export function LargeWidgetView(props: {
           {localize("AI 额度看板")}</Text>
         <Spacer />
         <Text font="caption2" foregroundStyle="secondaryLabel">
-          {localize("暂未配置监控账号，请在应用内添加供应商")}</Text>
+          {localize(data.hasWidgetParameter ? "未匹配到账号，请检查小组件参数" : "暂未配置监控账号，请在应用内添加供应商")}</Text>
       </VStack>
     )
   }
 
-  // 仅配置 1 个账号时单独占满卡片
-  const adaptTransparent =
-    data.widgetQuotaAdaptTransparent ?? data.widgetConnectionAdaptTransparent
-
-  if (accounts.length === 1) {
-    return (
-      <VStack
-        alignment="leading"
-        spacing={0}
-        frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
-        widgetURL={preview ? undefined : "ai-dashboard://overview"}
-      >
-        <MediumAccountCard
-          account={accounts[0]}
-          lastUpdatedAt={data.lastUpdatedAt}
-          heightMode="normal"
-          showUpdatedAt={true}
-          adaptTransparent={adaptTransparent}
-          preview={preview}
-        />
-      </VStack>
-    )
+  const adaptTransparent = data.widgetQuotaAdaptTransparent
+  if (data.hasWidgetParameter && accounts.length > rows) {
+    return widgetCardGrid({ accounts, lastUpdatedAt, adaptTransparent, preview }, rows)
   }
 
-  // 拼接 2 个中号卡片（统一在首个卡片右上角显示小组件刷新时间）
   return (
     <VStack
       alignment="leading"
@@ -76,22 +49,15 @@ export function LargeWidgetView(props: {
       frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
       widgetURL={preview ? undefined : "ai-dashboard://overview"}
     >
-      <MediumAccountCard
-        account={accounts[0]}
-        lastUpdatedAt={data.lastUpdatedAt}
-        heightMode="normal"
-        showUpdatedAt={true}
-        adaptTransparent={adaptTransparent}
-        preview={preview}
-      />
-      <Divider />
-      <MediumAccountCard
-        account={accounts[1]}
-        heightMode="normal"
-        showUpdatedAt={false}
-        adaptTransparent={adaptTransparent}
-        preview={preview}
-      />
+      {accounts.slice(0, rows).flatMap((account, index) => {
+        const card = (
+          <MediumAccountCard key={account.id} account={account} heightMode="normal"
+            placement={accounts.length > 1 ? "stack" : undefined}
+            lastUpdatedAt={index === 0 ? lastUpdatedAt : undefined} showUpdatedAt={index === 0}
+            adaptTransparent={adaptTransparent} preview={preview} />
+        )
+        return index === 0 ? [card] : [<Divider key={`divider-${account.id}`} />, card]
+      })}
     </VStack>
   )
 }

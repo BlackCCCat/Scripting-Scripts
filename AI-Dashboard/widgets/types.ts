@@ -2,7 +2,6 @@ import type { Color } from "scripting"
 import type {
   ProviderId,
   QuotaPeriod,
-  WalletBalance,
   WidgetProgressStyle,
 } from "../models/types"
 
@@ -47,13 +46,11 @@ export type WidgetAccountData = {
   identity?: string
   region?: string
   isWallet: boolean
-  wallet?: WalletBalance
   quotas: WidgetQuotaItem[]
   progressStyle?: WidgetProgressStyle
   worstUsedPercentage: number
   overallStatus: "normal" | "warning" | "exhausted"
   statusColor?: Color
-  earliestResetCountdown?: string
   codexResetForecast?: {
     scheduledText?: string
     probabilityText?: string
@@ -61,27 +58,22 @@ export type WidgetAccountData = {
   }
   codexResetCardsCount?: number
   codexResetCardExpiry?: string
-  widgetOrder?: number
+  widgetParameter?: string
   updateStatusText?: string
   isUpdateWarning?: boolean
 }
 
 export type WidgetViewData = {
+  hasWidgetParameter?: boolean
   accounts: WidgetAccountData[]
   lastUpdatedAt?: string
   widgetQuotaAdaptTransparent?: boolean
-  widgetConnectionAdaptTransparent?: boolean
 }
 
 export type WidgetRenderData = WidgetViewData & {
   totalAccountsCount: number
-  totalWalletUSD: number
-  totalWalletCNY: number
-  hasCodexForecast: boolean
   lastUpdatedAt: string
-  updateStatusText?: string
-  isUpdateWarning?: boolean
+  isUpdateWarning: boolean
   isDemoMode: boolean
-  widgetPrivacyEnabled?: boolean
-  parameterTokensCount: number
+  widgetPrivacyEnabled: boolean
 }

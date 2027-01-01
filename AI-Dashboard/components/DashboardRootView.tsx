@@ -868,10 +868,12 @@ export function DashboardRootView(props: {
     if (currentSettings.isDemoMode) {
       setDemoAccounts((prev) => prev.map((account) => account.id === updated.id ? updated : account))
     } else {
+      const parameterChanged = latestRealAccounts.get(updated.id)?.widgetParameter !== updated.widgetParameter
       const replacement = newEnvelope ? { ...updated } : updated
       const next = [...latestRealAccounts.values()].map((account) => account.id === updated.id ? replacement : account)
       if (!saveStoredAccounts(next)) throw new Error("账号信息保存失败，原登录凭据已保留")
       setRealAccounts(next)
+      if (parameterChanged) reloadAllWidgets()
     }
     const nextSettings = style ? changeWidgetStyle(currentSettings, updated.provider, style) : currentSettings
     if (nextSettings !== currentSettings && !updateSettings(nextSettings)) {

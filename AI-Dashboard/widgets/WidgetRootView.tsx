@@ -1,6 +1,6 @@
 import { Widget } from "scripting"
 import type { WidgetViewData } from "./types"
-import { ExtraLargeWidgetView } from "./views/ExtraLargeWidgetView"
+import { widgetStackRows } from "./card_layout"
 import { LargeWidgetView } from "./views/LargeWidgetView"
 import { MediumWidgetView } from "./views/MediumWidgetView"
 import { SmallWidgetView } from "./views/SmallWidgetView"
@@ -13,32 +13,16 @@ export function WidgetRootView(props: {
   const { data, preview } = props
   const family = props.family || Widget.family
 
-  switch (family) {
-    case "systemMedium":
-      return (
-        <MediumWidgetView
-          accounts={data.accounts}
-          lastUpdatedAt={data.lastUpdatedAt}
-          adaptTransparent={data.widgetQuotaAdaptTransparent ?? data.widgetConnectionAdaptTransparent}
-          preview={preview}
-        />
-      )
+  const rows = widgetStackRows(family)
+  if (rows) return <LargeWidgetView data={data} rows={rows} preview={preview} />
 
-    case "systemLarge":
-      return <LargeWidgetView data={data} preview={preview} />
-
-    case "systemExtraLarge":
-    case "systemExtraLargePortrait":
-      return <ExtraLargeWidgetView data={data} preview={preview} />
-
-    default:
-      return (
-        <SmallWidgetView
-          account={data.accounts[0]}
-          lastUpdatedAt={data.lastUpdatedAt}
-          adaptTransparent={data.widgetQuotaAdaptTransparent ?? data.widgetConnectionAdaptTransparent}
-          preview={preview}
-        />
-      )
+  const common = {
+    hasWidgetParameter: data.hasWidgetParameter,
+    lastUpdatedAt: data.lastUpdatedAt,
+    adaptTransparent: data.widgetQuotaAdaptTransparent,
+    preview,
   }
+  return family === "systemMedium"
+    ? <MediumWidgetView accounts={data.accounts} {...common} />
+    : <SmallWidgetView account={data.accounts[0]} {...common} />
 }

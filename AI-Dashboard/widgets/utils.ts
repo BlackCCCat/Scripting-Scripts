@@ -12,27 +12,20 @@ export function simplifyDisplayName(raw: string): string {
     .trim() || raw
 }
 
+export function widgetProviderTitle(account: { provider: ProviderId; region?: string }): string {
+  return account.provider === "workBuddy" && account.region === "global"
+    ? "Workbuddy AI"
+    : simplifyDisplayName(getProviderMeta(account.provider).displayName)
+}
+
 export function getAccountDisplayTitle(
   account: { id: string; provider: ProviderId; displayName?: string; region?: string },
   snapshot?: { region?: string } | null
 ): string {
-  const meta = getProviderMeta(account.provider)
-  const isWorkBuddyGlobal =
-    account.provider === "workBuddy" &&
-    (account.region === "global" || snapshot?.region === "global")
-  const defaultProviderName = isWorkBuddyGlobal
-    ? "Workbuddy AI"
-    : meta.displayName
-  const rawDisplayName = account.displayName?.trim() || ""
-
-  // 如果是演示账号或未重命名，优先使用供应商标准名称（如 "Codex" 而非过长的 "OpenAI Codex"）
-  let finalName = defaultProviderName
-  if (!account.id.startsWith("demo-") && rawDisplayName) {
-    finalName = rawDisplayName
-  } else if (rawDisplayName === "WorkBuddy" && isWorkBuddyGlobal) {
-    finalName = "Workbuddy AI"
+  if (!account.id.startsWith("demo-") && account.displayName?.trim()) {
+    return simplifyDisplayName(account.displayName)
   }
-  return simplifyDisplayName(finalName)
+  return widgetProviderTitle({ provider: account.provider, region: account.region ?? snapshot?.region })
 }
 
 /**

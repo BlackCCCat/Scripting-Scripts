@@ -8,7 +8,7 @@ import {
   VStack,
   ZStack,
 } from "scripting"
-import { RefreshAIDashboardAllIntent } from "../../app_intents"
+import { widgetRefreshIntent } from "../../app_intents"
 import { ProviderIconView } from "../../components/ProviderIconView"
 import { CodexForecastPill } from "../components/CodexForecastPill"
 import { WidgetHeader } from "../components/WidgetHeader"
@@ -18,6 +18,8 @@ import type { WidgetAccountData } from "../types"
 
 export function SmallWidgetView(props: {
   account?: WidgetAccountData
+  hasWidgetParameter?: boolean
+  columnWidth?: number
   lastUpdatedAt?: string
   adaptTransparent?: boolean
   preview?: boolean
@@ -41,11 +43,17 @@ export function SmallWidgetView(props: {
           {localize("AI 额度看板")}</Text>
         <Spacer />
         <Text font="caption2" foregroundStyle="secondaryLabel">
-          {localize("请在小组件参数中指定供应商（如 codex）或在应用内添加账号")}</Text>
+          {localize(props.hasWidgetParameter ? "未匹配到账号，请检查小组件参数" : "请在小组件参数中指定供应商（如 codex）或在应用内添加账号")}</Text>
       </VStack>
     )
   }
 
+  const embedded = props.columnWidth !== undefined
+  // 扩大并排小卡按钮的点击区域，外侧抵消内边距以保持原有排版。
+  const hitInset = embedded ? 7 : 0
+  const narrow = props.columnWidth !== undefined && props.columnWidth < 146
+  const inset = narrow ? 7 : 12
+  const watermarkSize = props.columnWidth === undefined ? 110 : Math.max(0, Math.min(110, props.columnWidth - 2 * inset))
   const layout = getWidgetMetricLayout(account)
   const hasData = layout.metrics.some(({ kind }) => kind !== "unavailable")
   const statusText = account.updateStatusText || (hasData && lastUpdatedAt ? `更新于 ${lastUpdatedAt}` : "")
@@ -72,8 +80,8 @@ export function SmallWidgetView(props: {
           </Text>
         ) : null
       ) : (
-        <Button intent={RefreshAIDashboardAllIntent(undefined)} buttonStyle="plain" accessibilityLabel={refreshLabel}>
-          <HStack alignment="center" spacing={3}>
+        <Button intent={widgetRefreshIntent(account)} buttonStyle="plain" padding={-hitInset} accessibilityLabel={refreshLabel}>
+          <HStack alignment="center" spacing={3} padding={hitInset} contentShape="rect">
             {statusLabel ? (
               <Text font={8} foregroundStyle={refreshColor} lineLimit={1} minScaleFactor={0.75}>
                 {statusLabel}
@@ -90,8 +98,8 @@ export function SmallWidgetView(props: {
     <ZStack
       alignment="center"
       frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
-      padding={{ top: 10, leading: 12, bottom: 8, trailing: 12 }}
-      widgetURL={preview ? undefined : `ai-dashboard://account/${account.id}`}
+      padding={{ top: 10, leading: inset, bottom: 8, trailing: inset }}
+      widgetURL={preview || embedded ? undefined : `ai-dashboard://account/${account.id}`}
     >
       {/* 背景半透明纯图标大水印 (清晰显眼，无任何多余色块底盒) */}
       <HStack
@@ -101,7 +109,7 @@ export function SmallWidgetView(props: {
         <Spacer minLength={useDial ? 0 : undefined} />
         <ProviderIconView
           provider={account.provider}
-          size={110}
+          size={watermarkSize}
           rawEmblemOnly={true}
           dimmed={true}
           opacity={0.46}
@@ -118,20 +126,21 @@ export function SmallWidgetView(props: {
         {/* 头部：展示供应商名称、套餐徽标、状态圆点 */}
         <WidgetHeader
           account={account}
-          size="small"
-          showCountdown={false}
+          showIcon={embedded}
+          narrow={narrow}
           adaptTransparent={adaptTransparent}
           trailing={useSummary && !preview ? (
-            <Button intent={RefreshAIDashboardAllIntent(undefined)} buttonStyle="plain"
+            <Button intent={widgetRefreshIntent(account)} buttonStyle="plain" padding={-hitInset}
               accessibilityLabel={statusLabel ? `${refreshLabel}, ${statusLabel}` : refreshLabel}>
-              <Image systemName="arrow.triangle.2.circlepath" font={10} foregroundStyle={refreshColor} />
+              <Image systemName="arrow.triangle.2.circlepath" font={10} foregroundStyle={refreshColor}
+                padding={hitInset} contentShape="rect" />
             </Button>
           ) : undefined}
         />
 
         {showStatusAboveBody ? statusRow : null}
         <VStack alignment="leading" frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "leading" }}>
-          <WidgetMetricBody layout={layout} compact={true} progressStyle={account.progressStyle} />
+          <WidgetMetricBody layout={layout} compact={true} narrow={narrow} progressStyle={account.progressStyle} />
         </VStack>
 
         {!showStatusAboveBody ? statusRow : null}

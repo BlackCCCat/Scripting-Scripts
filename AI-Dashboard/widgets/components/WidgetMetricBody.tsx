@@ -33,13 +33,13 @@ function DetailLine({ label, value, compact }: WidgetMetricDetail & { compact: b
   )
 }
 
-function MetricList({ metrics, compact, style }: { metrics: WidgetMetric[]; compact: boolean; style: WidgetBarStyle }) {
+function MetricList({ metrics, compact, style, narrow }: { metrics: WidgetMetric[]; compact: boolean; style: WidgetBarStyle; narrow: boolean }) {
   const dense = metrics.length >= 4
-  const preferredFont = compact ? (dense ? 8.5 : 10.5) : (dense ? 10 : 13)
+  const preferredFont = narrow ? (dense ? 8 : 9.5) : compact ? (dense ? 8.5 : 10.5) : (dense ? 10 : 13)
   const hasDetails = metrics.some((metric) => metric.countdown || (metric.kind === "quota" && metric.count))
 
   const renderRow = (metric: WidgetMetric, rowHeight?: number) => {
-    const detailsBelow = !dense && (rowHeight === undefined || rowHeight >= 34)
+    const detailsBelow = narrow ? (rowHeight ?? 0) >= 29 : !dense && (rowHeight === undefined || rowHeight >= 34)
     const hasRowDetails = Boolean(metric.countdown || (metric.kind === "quota" && metric.count))
     // Reserve a detail line across the list so its presence cannot move individual bars.
     const reserveDetails = detailsBelow && (rowHeight === undefined ? hasRowDetails : hasDetails)
@@ -48,15 +48,15 @@ function MetricList({ metrics, compact, style }: { metrics: WidgetMetric[]; comp
     )
     return (
       <VStack key={metric.id} alignment="leading" spacing={spacing} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-        <HStack alignment={metric.kind === "quota" ? "center" : "firstTextBaseline"} spacing={4}>
+        <HStack alignment={metric.kind === "quota" ? "center" : "firstTextBaseline"} spacing={narrow ? 2 : 4}>
           <Text font={titleFont} fontWeight="semibold" foregroundStyle="label" lineLimit={1} minScaleFactor={0.72}>
             {metric.title}
           </Text>
-          {!detailsBelow && metric.countdown ? (
+          {!detailsBelow && !narrow && metric.countdown ? (
             <Text font={8} foregroundStyle="secondaryLabel" lineLimit={1} minScaleFactor={0.75}>{metric.countdown}</Text>
           ) : null}
           <Spacer minLength={0} />
-          {!detailsBelow && metric.kind === "quota" && metric.count ? (
+          {!detailsBelow && !narrow && metric.kind === "quota" && metric.count ? (
             <Text font={8} foregroundStyle="secondaryLabel" monospacedDigit={true}
               lineLimit={1} minScaleFactor={0.65}>{metric.count}</Text>
           ) : null}
@@ -107,11 +107,12 @@ function CountdownPill({ text, compact }: { text: string; compact: boolean }) {
   )
 }
 
-function MetricSummary({ metric, supplemental, compact, progressStyle }: {
+function MetricSummary({ metric, supplemental, compact, progressStyle, narrow }: {
   metric: WidgetMetric
   supplemental: WidgetMetric[]
   compact: boolean
   progressStyle: WidgetProgressStyle
+  narrow: boolean
 }) {
   const style = widgetBarStyle(progressStyle)
   const dial = compact && progressStyle === "auto" && metric.kind === "quota"
@@ -125,7 +126,7 @@ function MetricSummary({ metric, supplemental, compact, progressStyle }: {
   const dense = detailRows.length > 1 || Boolean(count && detailRows.length)
   const valueFont = metric.kind === "unavailable" || metric.kind === "unlimited"
     ? (compact ? 20 : 24)
-    : compact ? (dense ? 30 : hasBreakdown ? 36 : 42) : (dense ? 34 : hasBreakdown ? 40 : 46)
+    : narrow ? (dense ? 24 : 31) : compact ? (dense ? 30 : hasBreakdown ? 36 : 42) : (dense ? 34 : hasBreakdown ? 40 : 46)
   const value = metric.kind === "quota" ? (
     <WidgetProgressNumber value={metric.value} style={style} font={valueFont} color={metricColor(metric)} />
   ) : (
@@ -174,17 +175,26 @@ function MetricSummary({ metric, supplemental, compact, progressStyle }: {
       {pairedBalance ? (
         <VStack alignment="leading" spacing={3} frame={{ maxWidth: "infinity", alignment: "leading" }}>
           {!dial ? <Divider /> : null}
-          <HStack spacing={5} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-            <Text font={9.5} foregroundStyle="secondaryLabel" lineLimit={1} minScaleFactor={0.72}>
-              {countdown ?? pairedBalance.label}
-            </Text>
-            <Spacer minLength={0} />
-            <Text font={10} fontWeight="semibold" foregroundStyle="label" monospacedDigit={true}
-              lineLimit={1} minScaleFactor={0.68} layoutPriority={1}
-              accessibilityLabel={`${pairedBalance.label}: ${pairedBalance.value}`}>
-              {pairedBalance.value}
-            </Text>
-          </HStack>
+          {narrow && countdown ? (
+            <VStack alignment="trailing" spacing={1} frame={{ maxWidth: "infinity", alignment: "trailing" }}>
+              <Text font={8} foregroundStyle="secondaryLabel" lineLimit={1} minScaleFactor={0.7}>{countdown}</Text>
+              <Text font={10} fontWeight="semibold" monospacedDigit lineLimit={1} minScaleFactor={0.65}>
+                {pairedBalance.value}
+              </Text>
+            </VStack>
+          ) : (
+            <HStack spacing={5} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+              <Text font={9.5} foregroundStyle="secondaryLabel" lineLimit={1} minScaleFactor={0.72}>
+                {countdown ?? pairedBalance.label}
+              </Text>
+              <Spacer minLength={0} />
+              <Text font={10} fontWeight="semibold" foregroundStyle="label" monospacedDigit={true}
+                lineLimit={1} minScaleFactor={0.68} layoutPriority={1}
+                accessibilityLabel={`${pairedBalance.label}: ${pairedBalance.value}`}>
+                {pairedBalance.value}
+              </Text>
+            </HStack>
+          )}
         </VStack>
       ) : countdown ? <CountdownPill text={countdown} compact={true} /> : null}
       {count ? (
@@ -211,15 +221,16 @@ function MetricSummary({ metric, supplemental, compact, progressStyle }: {
   )
 }
 
-export function WidgetMetricBody({ layout, compact, progressStyle = "auto" }: {
+export function WidgetMetricBody({ layout, compact, progressStyle = "auto", narrow = false }: {
   layout: ReturnType<typeof getWidgetMetricLayout>
   compact: boolean
   progressStyle?: WidgetProgressStyle
+  narrow?: boolean
 }) {
   const { metrics, primary, supplemental, currencyMetrics } = layout
-  if (currencyMetrics) return <WidgetCurrencyMetrics metrics={currencyMetrics} compact={compact} />
-  if (primary) return <MetricSummary metric={primary} supplemental={supplemental} compact={compact} progressStyle={progressStyle} />
-  if (metrics.length) return <MetricList metrics={metrics} compact={compact} style={widgetBarStyle(progressStyle)} />
+  if (currencyMetrics) return <WidgetCurrencyMetrics metrics={currencyMetrics} compact={compact} narrow={narrow} />
+  if (primary) return <MetricSummary narrow={narrow} metric={primary} supplemental={supplemental} compact={compact} progressStyle={progressStyle} />
+  if (metrics.length) return <MetricList narrow={narrow} metrics={metrics} compact={compact} style={widgetBarStyle(progressStyle)} />
   return (
     <Text font={compact ? 14 : 17} fontWeight="semibold" foregroundStyle="secondaryLabel" lineLimit={2}>
       {localize("暂无配额数据")}

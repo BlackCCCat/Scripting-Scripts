@@ -1,3 +1,5 @@
+import { WidgetParameterField } from "./WidgetParameterField"
+import { widgetParameterError } from "../utils/widget_parameter"
 import { getDashboardLanguage, localize } from "../utils/localization"
 import {
   Button,
@@ -179,9 +181,7 @@ export function AccountDetailSheet(props: {
     (isDemoMode && isApiKeyAccount ? getDemoApiKey(account.provider) : "")
 
   const [displayName, setDisplayName] = useState<string>(account.displayName)
-  const [widgetOrder, setWidgetOrder] = useState<string>(
-    account.widgetOrder !== undefined ? String(account.widgetOrder) : ""
-  )
+  const [widgetParameter, setWidgetParameter] = useState(account.widgetParameter ?? "")
   const [isEnabled, setIsEnabled] = useState<boolean>(account.isEnabled)
   const [serverAddress, setServerAddress] = useState<string>(
     account.serverAddress ?? existingEnvelope?.metadata.serverAddress ?? ""
@@ -204,7 +204,7 @@ export function AccountDetailSheet(props: {
   // 当切换查看不同账号时，立即同步表单字段，防止沿用上一个查看过的账号名称（如 Cursor）
   useEffect(() => {
     setDisplayName(account.displayName)
-    setWidgetOrder(account.widgetOrder !== undefined ? String(account.widgetOrder) : "")
+    setWidgetParameter(account.widgetParameter ?? "")
     setIsEnabled(account.isEnabled)
     setServerAddress(
       account.serverAddress ?? existingEnvelope?.metadata.serverAddress ?? ""
@@ -217,7 +217,7 @@ export function AccountDetailSheet(props: {
     setIsDeviceLoginPresented(false)
     setIsPresentingBuiltInBrowser(false)
     setIsReauthenticating(false)
-  }, [account.id, account.displayName, account.widgetOrder, account.isEnabled, account.serverAddress])
+  }, [account.id, account.displayName, account.widgetParameter, account.isEnabled, account.serverAddress])
 
   const handleCopyApiKey = async () => {
     if (!apiKeyToDisplay) return
@@ -306,6 +306,8 @@ export function AccountDetailSheet(props: {
       }
 
       const existingAccounts = loadStoredAccounts()
+      const parameterError = widgetParameterError(widgetParameter, isDemoMode ? [] : existingAccounts, account.id)
+      if (parameterError) throw new Error(parameterError)
       const newDisplayName = displayName.trim() || meta.displayName
       const activeEnvelope = updatedEnvelope || existingEnvelope
 
@@ -333,7 +335,6 @@ export function AccountDetailSheet(props: {
         }
       }
 
-      const parsedOrder = widgetOrder.trim() ? parseInt(widgetOrder.trim(), 10) : undefined
       const updatedAccount: SubscriptionAccount = {
         ...account,
         displayName: newDisplayName,
@@ -344,7 +345,7 @@ export function AccountDetailSheet(props: {
           : account.provider === "openAIAPI" || account.provider === "anthropic"
             ? undefined
             : account.serverAddress,
-        widgetOrder: parsedOrder !== undefined && !isNaN(parsedOrder) && parsedOrder > 0 ? parsedOrder : undefined,
+        widgetParameter: widgetParameter.trim() || undefined,
       }
 
       onUpdateAccount(updatedAccount, updatedEnvelope, widgetStyle.change)
@@ -660,8 +661,8 @@ export function AccountDetailSheet(props: {
         animationsEnabled={props.animationsEnabled}
         displayName={displayName}
         setDisplayName={setDisplayName}
-        widgetOrder={widgetOrder}
-        setWidgetOrder={setWidgetOrder}
+        widgetParameter={widgetParameter}
+        setWidgetParameter={setWidgetParameter}
         isEnabled={isEnabled}
         setIsEnabled={setIsEnabled}
         serverAddress={serverAddress}
@@ -851,13 +852,7 @@ export function AccountDetailSheet(props: {
             onChanged={setDisplayName}
           />
 
-          <TextField
-            title={localize("小组件序号")}
-            value={widgetOrder}
-            prompt={localize("可选排序数字 (用于同供应商合并展示，如 1, 2...)")}
-            keyboardType="numberPad"
-            onChanged={setWidgetOrder}
-          />
+          <WidgetParameterField value={widgetParameter} onChanged={setWidgetParameter} />
 
           <Toggle
             title={localize("参与全局一键刷新")}

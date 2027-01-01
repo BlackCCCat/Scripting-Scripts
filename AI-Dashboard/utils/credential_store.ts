@@ -526,6 +526,11 @@ export function normalizeCodexSnapshot(snapshot: QuotaSnapshot): QuotaSnapshot {
   return { ...snapshot, windows: filteredWindows }
 }
 
+// 跨进程等待只需比较采集时间，跳过整份缓存的窗口兼容处理。
+export function getStoredSnapshotCollectedAt(accountId: string): string | undefined {
+  return Storage.get<Record<string, QuotaSnapshot>>(STORAGE_SNAPSHOTS_KEY)?.[accountId]?.collectedAt
+}
+
 export function loadStoredSnapshots(): Record<string, QuotaSnapshot> {
   const map = Storage.get<Record<string, QuotaSnapshot>>(STORAGE_SNAPSHOTS_KEY)
   if (!map || typeof map !== "object") return {}
@@ -599,7 +604,7 @@ function cloudAccountRecord(account: SubscriptionAccount): SubscriptionAccount {
     preferssynchronizableKeychain: true,
     serverAddress: account.serverAddress,
     region: account.region,
-    widgetOrder: account.widgetOrder,
+    widgetParameter: account.widgetParameter,
   }
 }
 

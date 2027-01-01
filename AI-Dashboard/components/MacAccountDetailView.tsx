@@ -1,3 +1,4 @@
+import { WidgetParameterField } from "./WidgetParameterField"
 import { Button, HStack, NavigationStack, ScrollView, SecureField, Text, TextField, Toggle, useState, VStack } from "scripting"
 import type { ProviderCredentialEnvelope, ProviderMeta, QuotaSnapshot, SubscriptionAccount } from "../models/types"
 import { localize } from "../utils/localization"
@@ -18,8 +19,8 @@ export function MacAccountDetailView(props: {
   animationsEnabled: boolean
   displayName: string
   setDisplayName: (value: string) => void
-  widgetOrder: string
-  setWidgetOrder: (value: string) => void
+  widgetParameter: string
+  setWidgetParameter: (value: string) => void
   isEnabled: boolean
   setIsEnabled: (value: boolean) => void
   serverAddress: string
@@ -57,7 +58,7 @@ export function MacAccountDetailView(props: {
   const [deletePresented, setDeletePresented] = useState(false)
   const {
     account, meta, snapshot, isDemoMode, animationsEnabled, displayName, setDisplayName,
-    widgetOrder, setWidgetOrder, isEnabled, setIsEnabled, serverAddress, setServerAddress,
+    widgetParameter, setWidgetParameter, isEnabled, setIsEnabled, serverAddress, setServerAddress,
     isApiKeyAccount, apiKeyToDisplay, isApiKeyRevealed, setIsApiKeyRevealed,
     newCredentialInput, setNewCredentialInput, errorMessage, isGoogleOAuth, isTraeAuth,
     isCodexAuth, supportsDeviceOrPollFlow, supportsWebViewFlow, isPresentingBuiltInBrowser,
@@ -78,7 +79,13 @@ export function MacAccountDetailView(props: {
       <MacPageContent>
         {card(localize("账号"), <HStack alignment="center" spacing={12}><ProviderIconView provider={account.provider} size={44} /><VStack alignment="leading" spacing={3} frame={{ maxWidth: "infinity", alignment: "leading" }}><Text font="title2" fontWeight="semibold">{localizeAccountName(account.provider, account.displayName || meta.displayName)}</Text><Text font="caption" foregroundStyle="secondaryLabel">{`${localize(routeCategoryTitle(meta.routeCategory))} · ${localize(loginMethodBadgeText(meta.loginMethod))}`}</Text></VStack></HStack>)}
         {snapshot ? <AccountDetailQuotaSection snapshot={snapshot} animationsEnabled={animationsEnabled} /> : null}
-        {card(localize("基本资料"), <VStack alignment="leading" spacing={8}><TextField title={localize("显示名称")} value={displayName} prompt={localize(meta.displayName)} onChanged={setDisplayName} /><TextField title={localize("小组件序号")} value={widgetOrder} onChanged={setWidgetOrder} /><Toggle title={localize("参与全局一键刷新")} value={isEnabled} onChanged={setIsEnabled} /></VStack>)}
+        {card(localize("基本资料"), (
+          <VStack alignment="leading" spacing={8}>
+            <TextField title={localize("显示名称")} value={displayName} prompt={localize(meta.displayName)} onChanged={setDisplayName} />
+            <WidgetParameterField value={widgetParameter} onChanged={setWidgetParameter} />
+            <Toggle title={localize("参与全局一键刷新")} value={isEnabled} onChanged={setIsEnabled} />
+          </VStack>
+        ))}
         <ProviderWidgetStyleSection value={widgetStyle.value} onChanged={widgetStyle.onChanged} previewFamily={widgetStyle.previewFamily} onPreviewFamilyChanged={widgetStyle.setPreviewFamily} />
         <ProviderWidgetPreviewSection account={account} snapshot={snapshot} isDemoMode={isDemoMode} value={widgetStyle.value} family={widgetStyle.previewFamily} />
         {meta.requiresGatewayAddress ? card(localize("网关地址"), <TextField title={localize("服务器地址")} value={serverAddress} onChanged={setServerAddress} keyboardType="URL" />) : null}

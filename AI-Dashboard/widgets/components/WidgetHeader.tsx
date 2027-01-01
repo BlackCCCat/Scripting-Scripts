@@ -1,3 +1,4 @@
+import { ProviderIconView } from "../../components/ProviderIconView"
 import { localizeAccountName } from "../../utils/providers_catalog"
 import { localize } from "../../utils/localization"
 import {
@@ -5,83 +6,78 @@ import {
   HStack,
   Spacer,
   Text,
+  VStack,
 } from "scripting"
 import type { VirtualNode } from "scripting"
 import type { WidgetAccountData } from "../types"
-import { getQuotaStatusColor } from "../utils"
+import { getQuotaStatusColor, widgetProviderTitle } from "../utils"
 import { WidgetQuotaStatusDot } from "./WidgetQuotaStatusDot"
 
 export function WidgetHeader(props: {
   account: WidgetAccountData
-  size?: "small" | "medium" | "large"
   showIcon?: boolean
-  showCountdown?: boolean
+  narrow?: boolean
   adaptTransparent?: boolean
   trailing?: VirtualNode
 }) {
-  const { account, size = "small", showCountdown = false, adaptTransparent = false, trailing } = props
+  const { account, adaptTransparent = false, trailing } = props
   const statusColor = account.statusColor ?? getQuotaStatusColor(account.worstUsedPercentage)
-  const isCompact = size === "small"
+
+  const name = localizeAccountName(account.provider, widgetProviderTitle(account))
+  const plan = account.planName ? (
+    <Text font={8} fontWeight="bold" foregroundStyle="secondaryLabel"
+      padding={{ horizontal: 5, vertical: 1 }} background={<Capsule fill="quaternarySystemFill" />}
+      lineLimit={1} minScaleFactor={props.showIcon ? 0.7 : undefined}>
+      {localize(account.planName)}
+    </Text>
+  ) : null
+  const tickets = account.codexResetCardsCount !== undefined ? (
+    <Text font={7.5} fontWeight="bold" foregroundStyle="systemIndigo"
+      padding={{ horizontal: 4, vertical: 1 }} background={<Capsule fill="quaternarySystemFill" />}
+      lineLimit={1}>
+      {`🎟️ x${account.codexResetCardsCount}`}
+    </Text>
+  ) : null
+  const icon = props.showIcon ? <ProviderIconView provider={account.provider} size={12} rawEmblemOnly /> : null
+  const dot = (
+    <WidgetQuotaStatusDot usedPercentage={account.worstUsedPercentage} overallStatus={account.overallStatus}
+      statusColor={statusColor} adaptTransparent={adaptTransparent} isCompact={true} baseSize={5.5} />
+  )
+
+  if (props.narrow) {
+    return (
+      <VStack alignment="leading" spacing={3}>
+        <HStack spacing={4}>
+          {icon}
+          <Text font={11} fontWeight="bold" foregroundStyle="label" lineLimit={1} minScaleFactor={0.65}>{name}</Text>
+        </HStack>
+        <HStack spacing={3} frame={{ maxWidth: "infinity" }}>
+          {plan}
+          {tickets}
+          <Spacer minLength={0} />
+          {dot}
+          {trailing}
+        </HStack>
+      </VStack>
+    )
+  }
 
   return (
-    <HStack alignment="center" spacing={6} frame={{ maxWidth: "infinity" }}>
-      {/* 标题与套餐：已在背景使用大水印展示，顶栏不再重复展示小图标，保证无省略号挤压 */}
-      <HStack alignment="center" spacing={5}>
-        <Text
-          font={isCompact ? 13 : 14}
-          fontWeight="bold"
-          foregroundStyle="label"
-          lineLimit={1}
-          minScaleFactor={trailing ? 0.75 : undefined}
-        >
-          {localizeAccountName(account.provider, account.displayName)}
+    <HStack alignment="center" spacing={props.showIcon ? 3 : 6} frame={{ maxWidth: "infinity" }}>
+      <HStack alignment="center" spacing={props.showIcon ? 3 : 5}>
+        {icon}
+        <Text font={13} fontWeight="bold" foregroundStyle="label" lineLimit={1}
+          minScaleFactor={props.showIcon ? 0.65 : trailing ? 0.75 : undefined}>
+          {name}
         </Text>
-
-        {account.planName ? (
-          <Text
-            font={8}
-            fontWeight="bold"
-            foregroundStyle="secondaryLabel"
-            padding={{ horizontal: 5, vertical: 1 }}
-            background={<Capsule fill="quaternarySystemFill" />}
-            lineLimit={1}
-          >
-            {localize(account.planName)}
-          </Text>
-        ) : null}
-
-        {/* 如果有 Codex 重置卡，在头部醒目显示 */}
-        {account.codexResetCardsCount !== undefined ? (
-          <Text
-            font={7.5}
-            fontWeight="bold"
-            foregroundStyle="systemIndigo"
-            padding={{ horizontal: 4, vertical: 1 }}
-            background={<Capsule fill="quaternarySystemFill" />}
-            lineLimit={1}
-          >
-            {`🎟️ x${account.codexResetCardsCount}`}
-          </Text>
-        ) : null}
+        {plan}
+        {tickets}
       </HStack>
 
       <Spacer minLength={trailing ? 0 : undefined} />
 
-      {/* 右侧：健康状态圆点与可选倒计时 */}
       <HStack alignment="center" spacing={4}>
-        {showCountdown && account.earliestResetCountdown ? (
-          <Text font={8} foregroundStyle="secondaryLabel" lineLimit={1}>
-            {localize(account.earliestResetCountdown)}
-          </Text>
-        ) : null}
-        <WidgetQuotaStatusDot
-          usedPercentage={account.worstUsedPercentage}
-          overallStatus={account.overallStatus}
-          statusColor={statusColor}
-          adaptTransparent={adaptTransparent}
-          isCompact={isCompact}
-          baseSize={isCompact ? 5.5 : 6}
-        />
+        {dot}
         {trailing}
       </HStack>
     </HStack>

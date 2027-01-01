@@ -1,3 +1,4 @@
+import { WidgetParameterField } from "./WidgetParameterField"
 import {
   Button,
   Divider,
@@ -31,6 +32,8 @@ export function MacAddAccountView(props: {
   defaultDisplayName: string
   displayName: string
   setDisplayName: (value: string) => void
+  widgetParameter: string
+  setWidgetParameter: (value: string) => void
   serverAddress: string
   setServerAddress: (value: string) => void
   selectedRegion: string
@@ -139,6 +142,7 @@ export function MacAddAccountView(props: {
           </HStack>
           <Divider />
           <TextField title={localize("备注名称")} value={displayName} prompt={localize(`默认：${defaultDisplayName}`)} onChanged={setDisplayName} frame={{ maxWidth: "infinity", minHeight: 36 }} />
+          <WidgetParameterField value={props.widgetParameter} onChanged={props.setWidgetParameter} />
         </VStack>)}
 
         {meta.requiresGatewayAddress ? section(localize("网关地址"), <TextField title={localize("服务器地址")} value={serverAddress} prompt={`https://api.example.com:${meta.gatewayDefaultPort ?? "3000"}`} keyboardType="URL" textInputAutocapitalization="never" autocorrectionDisabled={true} onChanged={setServerAddress} frame={{ maxWidth: "infinity", alignment: "leading" }} />, localize("远程网关要求 HTTPS 协议。")) : null}
