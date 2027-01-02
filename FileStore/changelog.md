@@ -1,6 +1,9 @@
 ## 说明
 该脚本为二次修改，原版为：[Keywos](https://github.com/Keywos) 的 [FileStore](https://github.com/Keywos/rule/tree/main/Scripting/FileStore)
 
+## v3.1.2
+- 修复子目录导航问题及文本类文件无法打开问题
+
 ## v3.1.1
 - SFTP 远程目录导航方式调整为和本机目录导航方式一致
 - 左滑按钮颜色调整

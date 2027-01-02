@@ -19,7 +19,6 @@ import {
   useRef,
   useCallback,
   Path,
-  useObservable,
   Group,
   ControlGroup,
   Spacer,
@@ -76,7 +75,7 @@ import { MountDirectoriesPage } from "./MountDirectoriesPage";
 import { Bookmark, getAllBookmarks, addDirectoryBookmark, resolveBookmarkPath, onBookmarksChanged } from "../manager/BookmarkManager";
 import { ensureDir, importSinglePhotoResult } from "../manager/importHelpers";
 import { DROP_ACCEPTED_TYPES, handleDropToDirectory, handleItemProvidersToDirectory, receiveSftpPaneDrop } from "../manager/dropHandler";
-import { restoreLocalRoutes, type LocalPaneLocation } from "../manager/DualBrowserLocation";
+import { checkedLocalRoutes, isLocalLocationValid, lastLocalDirectory, useLocalStack, type LocalPaneLocation } from "../manager/DualBrowserLocation";
 import { makeDragConfig } from "./FileListItem";
 import { showToast, showRemountWarning } from "../manager/ToastManager";
 import { startLocalHttpServer, getActiveServers, stopServer, subscribe } from "../manager/LocalHttpServer";
@@ -106,7 +105,7 @@ function ManagedBookmarksSheet({
     onBookmarksChanged();
   };
 
-  return <MountDirectoriesPage bookmarks={sheetBookmarks} showFolderItemCounts={showFolderItemCounts ?? true} onRefresh={handleRefresh} onSettingsChange={onSettingsChange} settings={settings} />;
+  return <MountDirectoriesPage rememberLocation={false} bookmarks={sheetBookmarks} showFolderItemCounts={showFolderItemCounts ?? true} onRefresh={handleRefresh} onSettingsChange={onSettingsChange} settings={settings} />;
 }
 
 async function getDirectoryPollToken(dirPath: string): Promise<string | null> {
@@ -208,10 +207,12 @@ function FileRowLink({
     await shareFilePath(file.path, file.name);
   };
 
+  const pushPage = (prefix: string, suffix = "") => {
+    if (!navPath) return;
+    navPath.setValue([...navPath.value, prefix + file.path + suffix]);
+  };
   const openEditor = async (scrollToLine?: number) => {
-    if (navPath) {
-      navPath.setValue([...navPath.value, "editor:" + file.path + (scrollToLine ? "::L" + scrollToLine : "")]);
-    }
+    pushPage("editor:", scrollToLine ? "::L" + scrollToLine : "");
   };
 
   // ─ 7z 加密压缩（AES-256）：先弹居中的密码输入框，再二次确认 ─
@@ -366,7 +367,7 @@ function FileRowLink({
       onTapGesture={async () => {
         if (navPath) {
           if (isDir) {
-            navPath.setValue([...navPath.value, "browser:" + file.path]);
+            pushPage("browser:");
           } else {
             const prefix = await resolveOpenerForFile(file.path, cat);
             if (prefix) {
@@ -402,7 +403,7 @@ function FileRowLink({
               } else if (prefix === "editor:") {
                 await openEditor();
               } else {
-                navPath.setValue([...navPath.value, prefix + file.path]);
+                pushPage(prefix);
               }
             }
           }
@@ -528,6 +529,7 @@ function GeneralBrowser({
   oppositeDirName,
   onCopyToOppositeDir,
   onDirChange,
+  onSwitchRoot,
   initialLocation,
   initialLoadDelay,
   clipboardSyncTrigger,
@@ -569,6 +571,7 @@ function GeneralBrowser({
   oppositeDirName?: string;
   onCopyToOppositeDir?: (path: string) => void;
   onDirChange?: (location: LocalPaneLocation) => void;
+  onSwitchRoot?: (path: string, bookmarkName: string | null) => void;
   initialLocation?: LocalPaneLocation;
   initialLoadDelay?: number;
   clipboardSyncTrigger?: number;
@@ -624,6 +627,8 @@ function GeneralBrowser({
   const loadSeqRef = useRef(0);
   useEffect(() => {
     return () => {
+      // 更换根目录或布局卸载旧页时，不再接受旧目录读取结果。
+      loadSeqRef.current += 1;
       if (routeHighlightTimerRef.current) clearTimeout(routeHighlightTimerRef.current);
     };
   }, []);
@@ -735,24 +740,12 @@ function GeneralBrowser({
     const bookmarkName = settings?.homeDirectoryBookmarkName;
     return (bookmarkName ? resolveBookmarkPath(bookmarkName) : null) || settings?.homeCurrentPath || defaultDir;
   };
-  const [homeCurrentDir, setHomeCurrentDir] = useState(() => isHomePage ? resolveHomeDirectory() : dirPath || "");
-  const [navGen, setNavGen] = useState(0);
-  const prevNavLenRef = useRef(0);
-  const homeNavPath = useObservable<string[]>(() => {
-    if (!isHomePage || outerNavPath || !initialLocation || initialLocation.root !== homeCurrentDir) return [];
-    const routes = restoreLocalRoutes(homeCurrentDir, initialLocation.directory);
-    try {
-      return routes.length > 0 && FileManager.isDirectorySync(initialLocation.directory) ? routes : [];
-    } catch {
-      return [];
-    }
-  });
-  const activeHomeNavPath = isHomePage && outerNavPath ? outerNavPath : homeNavPath;
-  const homeNavLength = isHomePage ? activeHomeNavPath.value.length : 0;
-
-  // 首页模式使用内部状态管理目录路径和导航，非首页直接使用 prop
-  // const 声明避免函数参数可变性带来的不可预测行为
-  const activeDirPath = isHomePage ? homeCurrentDir || defaultDir : dirPath || "";
+  // 分栏只在更换根目录/书签时换身份；同一根内的目录页使用稳定标识。
+  const activeDirPath = useMemo(() => isHomePage ? resolveHomeDirectory() : dirPath || "",
+    [isHomePage, dirPath, settings?.homeCurrentPath, settings?.homeDirectoryBookmarkName]);
+  const [dropGen, setDropGen] = useState(0);
+  const homeStack = useLocalStack(() => checkedLocalRoutes(activeDirPath, initialLocation));
+  const activeHomeNavPath = outerNavPath ?? homeStack.path;
   const activeNavPath = isHomePage ? activeHomeNavPath : outerNavPath;
 
   // Refs for stale-closure-safe access in effects（避免陈旧闭包）
@@ -765,36 +758,25 @@ function GeneralBrowser({
   const showFolderItemCountsRef = useRef(showFolderItemCounts);
   showFolderItemCountsRef.current = showFolderItemCounts;
 
+  // 文件预览不改变所在目录。首次还原前不得把空栈当作用户返回根目录。
+  const effectiveDropDir = (isHomePage && lastLocalDirectory(activeHomeNavPath.value)) || activeDirPath;
   useEffect(() => {
-    if (!isHomePage) return;
-    if (homeNavLength > prevNavLenRef.current) {
-      setNavGen((g) => g + 1);
-    }
-    prevNavLenRef.current = homeNavLength;
-  }, [isHomePage, homeNavLength]);
+    if (!isHomePage || !onDirChange || (!outerNavPath && !homeStack.ready)) return;
+    if (!isLocalLocationValid(activeDirPath, effectiveDropDir)) return;
+    onDirChange({ root: activeDirPath, directory: effectiveDropDir, bookmarkName: settings?.homeDirectoryBookmarkName ?? null });
+  }, [homeStack.ready, effectiveDropDir, activeDirPath, settings?.homeDirectoryBookmarkName, onDirChange]);
 
-  useEffect(() => {
-    if (isHomePage) setHomeCurrentDir(resolveHomeDirectory());
-  }, [settings?.homeCurrentPath, settings?.homeDirectoryBookmarkName]);
-
-  // 取当前导航栈最上方的目录，返回上级时同步更新双栏操作的目标。
-  let effectiveDropDir = activeDirPath || "";
-  for (let i = homeNavLength - 1; i >= 0; i--) {
-    const page = activeHomeNavPath.value[i];
-    if (page.startsWith("browser:")) {
-      const route = page.slice(8);
-      const separator = route.indexOf("::");
-      effectiveDropDir = separator < 0 ? route : route.slice(0, separator);
-      break;
+  // 子页选挂载时交给所属栈的根页处理，而不是把另一挂载追加到旧根下面。
+  const switchRoot = (path: string, bookmarkName: string | null) => {
+    if (isHomePage && settings && onSettingsChange) {
+      if (activeNavPath.value.length) activeNavPath.setValue([]);
+      onSettingsChange({ ...settings, homeCurrentPath: path, homeDirectoryBookmarkName: bookmarkName });
+    } else if (onSwitchRoot) {
+      onSwitchRoot(path, bookmarkName);
+    } else if (activeNavPath) {
+      activeNavPath.setValue([...activeNavPath.value, "browser:" + path]);
     }
-  }
-
-  // 向父级报告当前目录路径（双栏浏览需知道对方目录）
-  useEffect(() => {
-    if (activeDirPath && effectiveDropDir) {
-      onDirChange?.({ root: activeDirPath, directory: effectiveDropDir, bookmarkName: settings?.homeDirectoryBookmarkName ?? null });
-    }
-  }, [effectiveDropDir, activeDirPath, settings?.homeDirectoryBookmarkName]);
+  };
 
   useEffect(() => {
     if (!items) {
@@ -849,7 +831,7 @@ function GeneralBrowser({
     if (items || !activeDirPath) return;
     const loadSeq = ++loadSeqRef.current;
     const loadingDir = activeDirPath;
-    const isLatestLoad = () => loadSeq === loadSeqRef.current && loadingDir === activeDirPath;
+    const isLatestLoad = () => loadSeq === loadSeqRef.current && loadingDir === activeDirPathRef.current;
     try {
       const itemsList = await listDirectory(loadingDir);
       if (!isLatestLoad()) return;
@@ -882,6 +864,7 @@ function GeneralBrowser({
         });
       }
     } catch (e) {
+      if (!isLatestLoad()) return;
       console.log("加载目录失败:", e);
       // iCloud 未下载的目录：readDirectory 可能抛错。触发一次目录级下载后自动重试，
       // 避免点进 iCloud 目录“点不进去”且列表永远为空。
@@ -912,15 +895,11 @@ function GeneralBrowser({
           // 加载的就是首页根目录、且它不是默认目录本身时才回退（进入此 catch 说明目录已不可读/不存在）
           const isRoot = norm(loadingDir) === norm(homeRoot);
           if (isRoot && norm(loadingDir) !== norm(defaultDir)) {
+            if (!isLatestLoad()) return;
             console.log("首页目录不存在或不可访问，回退到默认目录:", defaultDir);
             // 软件更新后首页书签失效（无权限/路径变化）：用 ToastOverlay 提醒重新挂载
             showRemountWarning(settings?.homeDirectoryBookmarkName ? "首页目录" : undefined);
-            setHomeCurrentDir(defaultDir);
-            if (settings && onSettingsChange) {
-              const restored = { ...settings, homeCurrentPath: defaultDir, homeDirectoryBookmarkName: null };
-              saveSettings(restored);
-              onSettingsChange(restored);
-            }
+            switchRoot(defaultDir, null);
             // 确保默认目录存在
             if (!(await FileManager.exists(defaultDir))) {
               try {
@@ -1758,14 +1737,18 @@ function GeneralBrowser({
   );
 
   if (isHomePage) {
+    // 只在持有栈的首页读取栈顶，避免子页卸载后共享路径无法再次更新。
+    const currentPage = activeHomeNavPath.value.at(-1);
     homeNavigationDest = (
       <NavigationDestination>
         {(page) => {
           if (page.startsWith("browser:")) {
             return (
               <BrowserRouteView
-                key={page + "@navGen" + navGen}
+                key={page + "@drop" + dropGen}
                 page={page}
+                isFocused={isFocused && currentPage === page}
+                onSwitchRoot={switchRoot}
                 navigationPath={activeNavPath}
                 oppositeDirName={oppositeDirName}
                 onCopyToOppositeDir={onCopyToOppositeDir}
@@ -1888,13 +1871,8 @@ function GeneralBrowser({
           return;
         }
       }
-      if (isHomePage && settings && onSettingsChange) {
-        const newSettings = { ...settings, homeCurrentPath: trimmed, homeDirectoryBookmarkName: null };
-        saveSettings(newSettings);
-        onSettingsChange(newSettings);
-      } else if (activeNavPath) {
-        activeNavPath.setValue([...activeNavPath.value, "browser:" + trimmed]);
-      }
+      if (isHomePage) switchRoot(trimmed, null);
+      else if (activeNavPath) activeNavPath.setValue([...activeNavPath.value, "browser:" + trimmed]);
     }
   };
 
@@ -1935,17 +1913,7 @@ function GeneralBrowser({
       showRemountWarning(bookmark.name);
       return;
     }
-    if (isHomePage && settings && onSettingsChange) {
-      const newSettings = {
-        ...settings,
-        homeCurrentPath: path,
-        homeDirectoryBookmarkName: bookmark.bookmarkId || bookmark.name,
-      };
-      saveSettings(newSettings);
-      onSettingsChange(newSettings);
-    } else if (activeNavPath) {
-      activeNavPath.setValue([...activeNavPath.value, "browser:" + path]);
-    }
+    switchRoot(path, bookmark.bookmarkId || null);
   };
 
 
@@ -2039,13 +2007,7 @@ function GeneralBrowser({
         await Dialog.alert({ title: "提示", message: "目录不存在：" + entry.path, buttonLabel: "确定" });
         return;
       }
-      if (isHomePage && settings && onSettingsChange) {
-        const newSettings = { ...settings, homeCurrentPath: entry.path, homeDirectoryBookmarkName: null };
-        saveSettings(newSettings);
-        onSettingsChange(newSettings);
-      } else if (activeNavPath) {
-        activeNavPath.setValue([...activeNavPath.value, "browser:" + entry.path]);
-      }
+      switchRoot(entry.path, null);
     },
   };
   const titleMenu = useMemo(
@@ -2334,7 +2296,7 @@ function GeneralBrowser({
   const sharedContainerProps = {
     navigationTitle: titleDisplayPath,
     navigationBarTitleDisplayMode: "inline" as const,
-    navigationDestination: isHomePage ? homeNavigationDest : navigationDestination,
+    navigationDestination: isHomePage ? undefined : navigationDestination,
     contentShape: sftpDropTarget ? "rect" as const : undefined,
     onDrop: currentDirectoryDrop,
     refreshable: async () => {
@@ -2573,7 +2535,7 @@ function GeneralBrowser({
                 }
                 // 如果导航到了子目录，强制 remount 子视图刷新
                 if (pathArray.length > 1) {
-                  setNavGen((g) => g + 1);
+                  setDropGen((g) => g + 1);
                 }
                 refreshDirectory();
                 try {
@@ -2591,7 +2553,10 @@ function GeneralBrowser({
           },
         }}
       >
-        {mainContent}
+        <VStack spacing={0} frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
+          navigationDestination={homeNavigationDest} onAppear={homeStack.onAppear}>
+          {mainContent}
+        </VStack>
       </NavigationStack>
     </ZStack>
   ) : (
@@ -2608,6 +2573,7 @@ function BrowserRouteView({
 }: {
   page: string;
   navigationPath: any;
+  isFocused: boolean;
   [key: string]: any;
 }) {
   let dirPath = page.slice(8);
@@ -2617,11 +2583,6 @@ function BrowserRouteView({
     highlightFile = decodeURIComponent(dirPath.slice(separatorIndex + 2));
     dirPath = dirPath.slice(0, separatorIndex);
   }
-
-  // 判断当前实例是否是导航栈中最后一项（即当前显示的）
-  // 只有最后一项应该轮询，其他项应该停止轮询以节省 CPU
-  const navArray = navigationPath?.value && Array.isArray(navigationPath.value) ? navigationPath.value : [];
-  const isFocused = navArray.length > 0 && navArray[navArray.length - 1] === page;
 
   return (
     <GeneralBrowser
@@ -2633,7 +2594,6 @@ function BrowserRouteView({
       navPath={navigationPath}
       highlightFile={highlightFile}
       isHomePage={false}
-      isFocused={isFocused}
     />
   );
 }

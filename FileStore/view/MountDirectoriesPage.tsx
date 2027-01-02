@@ -40,6 +40,7 @@ import {
 import { copyAndToast, copiedMessage, renameWithPrompt, buildSystemDirDefs, invalidateDirectoryCache } from "../manager/utils";
 import { FileListItem } from "./FileListItem";
 import { GeneralBrowser } from "./GeneralBrowser";
+import { checkedLocalRoutes, isLocalLocationValid, lastLocalDirectory, localDirectoryFromPage, localPath, useLocalStack, type LocalPaneLocation } from "../manager/DualBrowserLocation";
 import { SettingsPage } from "./SettingsPage";
 import { saveSettings, readSettings, AppSettings } from "../manager/Settings";
 import { FileNavigationDest } from "./MediaViewer";
@@ -51,12 +52,15 @@ import { getSftpMounts, removeSftpMount, type SftpMount } from "../manager/SftpM
 import { SftpMountPage } from "./SftpMountPage";
 import { SftpFolderPage, sftpDirectoryRoutePrefix, useSftpSession } from "./SftpDirectoryView";
 
+const MOUNT_LOCATION_KEY = "FileStore_BrowserLocation_mount";
+
 interface MountDirectoriesPageProps {
   bookmarks: Bookmark[];
   showFolderItemCounts: boolean;
   onRefresh: () => void;
   onSettingsChange?: (settings: AppSettings) => void;
   isFocused?: boolean;
+  rememberLocation?: boolean;
   settings?: AppSettings;
 }
 
@@ -244,7 +248,7 @@ function DirectoryGridCard({
   );
 }
 
-export function MountDirectoriesPage({ bookmarks, showFolderItemCounts, onRefresh, onSettingsChange, isFocused = true, settings }: MountDirectoriesPageProps) {
+export function MountDirectoriesPage({ bookmarks, showFolderItemCounts, onRefresh, onSettingsChange, isFocused = true, rememberLocation = true, settings }: MountDirectoriesPageProps) {
   const [layoutMode, setLayoutMode] = useState<"list" | "grid">(
     () => settings?.browserLayout || readSettings().browserLayout || "list"
   );
@@ -310,9 +314,6 @@ export function MountDirectoriesPage({ bookmarks, showFolderItemCounts, onRefres
       setFolderCounts((prev) => (sameNumberMap(prev, counts) ? prev : counts));
     })();
   }, [bookmarks, showFolderItemCounts]);
-
-  // 导航路径（用于文件夹侧滑进入）
-  const navPath = useObservable<string[]>([]);
 
   // 搜索栏是否活跃
   const [showSearch, setShowSearch] = useState(false);
@@ -522,6 +523,42 @@ export function MountDirectoriesPage({ bookmarks, showFolderItemCounts, onRefres
     }
   };
 
+  // 只还原仍然挂载的本机根；管理收藏弹窗不读写标签页历史。
+  const mountStack = useLocalStack(() => {
+    if (!rememberLocation) return [];
+    const saved = Storage.get<LocalPaneLocation>(MOUNT_LOCATION_KEY);
+    if (!saved?.root || typeof saved.root !== "string") return [];
+    const bookmark = bookmarks.find(b => saved.bookmarkName
+      ? b.bookmarkId === saved.bookmarkName
+      : !b.bookmarkId && localPath(b.path) === localPath(saved.root));
+    const root = bookmark ? getBookmarkPath(bookmark) : !saved.bookmarkName
+      ? systemDirs.find(d => localPath(d.path) === localPath(saved.root))?.path : undefined;
+    if (!root) return [];
+    try {
+      if (!FileManager.isDirectorySync(root)) return [];
+    } catch { return []; }
+    return ["browser:" + root, ...checkedLocalRoutes(root, saved)];
+  });
+  const navPath = mountStack.path;
+  const mountRoot = localDirectoryFromPage(navPath.value[0] ?? "");
+  const mountDirectory = lastLocalDirectory(navPath.value);
+  const atList = navPath.value.length === 0;
+  const visitedLocal = useRef(false);
+  useEffect(() => {
+    if (!rememberLocation || !mountStack.ready || !isFocused) return;
+    if (atList && visitedLocal.current) {
+      Storage.remove(MOUNT_LOCATION_KEY);
+      visitedLocal.current = false;
+      return;
+    }
+    if (!mountRoot || !mountDirectory || !isLocalLocationValid(mountRoot, mountDirectory)) return;
+    const bookmark = bookmarks.find(b => localPath(b.path) === localPath(mountRoot))
+      ?? bookmarks.find(b => getBookmarkPath(b) === mountRoot);
+    if (!bookmark && !systemDirs.some(d => localPath(d.path) === localPath(mountRoot))) return;
+    visitedLocal.current = true;
+    Storage.set(MOUNT_LOCATION_KEY, { root: mountRoot, directory: mountDirectory, bookmarkName: bookmark?.bookmarkId || null });
+  }, [rememberLocation, mountStack.ready, isFocused, atList, mountRoot, mountDirectory, bookmarks, systemDirs]);
+
   const handleMountedDirectoryDrop = (info: DropInfo) => {
     const pages = Array.isArray(navPath.value) ? navPath.value : [];
     let targetDirectory = "";
@@ -669,7 +706,10 @@ export function MountDirectoriesPage({ bookmarks, showFolderItemCounts, onRefres
         },
       },
     },
-    navigationDestination: (
+    toolbar: pageToolbar,
+  };
+
+  const mountDestination = (
       <NavigationDestination>
         {(page) => {
           if (page.startsWith("sftp:") || page.startsWith(sftpDirectoryRoutePrefix)) {
@@ -696,6 +736,8 @@ export function MountDirectoriesPage({ bookmarks, showFolderItemCounts, onRefres
 
             return (
               <GeneralBrowser
+                key={page}
+                onSwitchRoot={path => navPath.setValue(["browser:" + path])}
                 dirPath={dirPath}
                 dirName={Path.basename(dirPath)}
                 rootPath={dirPath}
@@ -713,13 +755,12 @@ export function MountDirectoriesPage({ bookmarks, showFolderItemCounts, onRefres
           return <FileNavigationDest page={page} />;
         }}
       </NavigationDestination>
-    ),
-    toolbar: pageToolbar,
-  };
+  );
 
   return (
     <NavigationStack path={navPath} onDrop={mountedDirectoryDrop}>
-      <VStack frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
+      <VStack frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
+        navigationDestination={mountDestination} onAppear={mountStack.onAppear}>
         {layoutMode === "grid" ? (
           <ScrollView axes="vertical" {...sharedContainerProps}>
             <VStack spacing={20} padding={{ top: 14, bottom: 28, leading: 16, trailing: 16 }} frame={{ maxWidth: "infinity" }}>

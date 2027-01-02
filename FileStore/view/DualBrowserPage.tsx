@@ -40,9 +40,15 @@ export function DualBrowserPage({
   const leftFolderCountUpdateRef = useRef<(folderPath: string, count: number) => void>(() => { })
   const rightFolderCountUpdateRef = useRef<(folderPath: string, count: number) => void>(() => { })
 
-  // ── 左右各自独立的 settings（从专属持久键初始化，避免交叉覆盖） ──
+  // 每个分栏只在本次会话开始时读取；布局重建优先使用当前会话的位置。
+  const [initialPanes] = useState(() => ({
+    left: initialLeftPath ? undefined : readPaneLocation("left"),
+    right: readPaneLocation("right"),
+  }))
+  const leftLocal = useRef<LocalPaneLocation | undefined>(initialPanes.left?.local)
+  const rightLocal = useRef<LocalPaneLocation | undefined>(initialPanes.right.local)
   const [leftSettings, setLeftSettings] = useState<AppSettings>(() => {
-    const local = initialLeftPath ? undefined : readPaneLocation("left").local
+    const local = leftLocal.current
     return {
       ...settings,
       homeCurrentPath: local?.root ?? settings.dualLeftPath ?? settings.homeCurrentPath,
@@ -51,7 +57,7 @@ export function DualBrowserPage({
   })
 
   const [rightSettings, setRightSettings] = useState<AppSettings>(() => {
-    const local = readPaneLocation("right").local
+    const local = rightLocal.current
     return {
       ...settings,
       homeCurrentPath: local?.root ?? settings.dualRightPath ?? settings.homeCurrentPath,
@@ -80,13 +86,12 @@ export function DualBrowserPage({
   // 各自独立的 settings 变更处理器
   const handleLeftSettingsChange = useCallback((newSettings: AppSettings) => {
     // 检测导航变更 → 保存到专属键，同时保留对方的最新状态
-    if (newSettings.homeCurrentPath !== leftSettings.homeCurrentPath) {
+    if (newSettings.homeCurrentPath !== leftSettings.homeCurrentPath || newSettings.homeDirectoryBookmarkName !== leftSettings.homeDirectoryBookmarkName) {
+      leftLocal.current = undefined
       saveSettings({
-        ...settings,
+        ...readSettings(),
         dualLeftPath: newSettings.homeCurrentPath,
         dualLeftBookmarkName: newSettings.homeDirectoryBookmarkName,
-        dualRightPath: rightSettings.homeCurrentPath,
-        dualRightBookmarkName: rightSettings.homeDirectoryBookmarkName,
       })
     }
     // 浏览视图（browserLayout）是全局设置：本栏切换后向上同步父级 settings，
@@ -95,16 +100,15 @@ export function DualBrowserPage({
       onSettingsChange?.(newSettings)
     }
     setLeftSettings(newSettings)
-  }, [leftSettings, rightSettings, settings, onSettingsChange])
+  }, [leftSettings, settings, onSettingsChange])
 
   const handleRightSettingsChange = useCallback((newSettings: AppSettings) => {
-    if (newSettings.homeCurrentPath !== rightSettings.homeCurrentPath) {
+    if (newSettings.homeCurrentPath !== rightSettings.homeCurrentPath || newSettings.homeDirectoryBookmarkName !== rightSettings.homeDirectoryBookmarkName) {
+      rightLocal.current = undefined
       saveSettings({
-        ...settings,
+        ...readSettings(),
         dualRightPath: newSettings.homeCurrentPath,
         dualRightBookmarkName: newSettings.homeDirectoryBookmarkName,
-        dualLeftPath: leftSettings.homeCurrentPath,
-        dualLeftBookmarkName: leftSettings.homeDirectoryBookmarkName,
       })
     }
     // 浏览视图（browserLayout）是全局设置：向上同步父级 settings，另一栏随之更新
@@ -112,7 +116,7 @@ export function DualBrowserPage({
       onSettingsChange?.(newSettings)
     }
     setRightSettings(newSettings)
-  }, [leftSettings, rightSettings, settings, onSettingsChange])
+  }, [rightSettings, settings, onSettingsChange])
 
   // 左右各自独立的 refreshKey，互不影响
   const [leftKey, setLeftKey] = useState(0)
@@ -188,8 +192,8 @@ export function DualBrowserPage({
   const [rightDir, setRightDir] = useState<string>("")
   const [mounts, setMounts] = useState(getSftpMounts)
   useEffect(() => onSftpMountsChanged(() => setMounts(getSftpMounts())), [])
-  const [leftRemote, setLeftRemote] = useState<RemotePaneLocation | null>(() => initialLeftPath ? null : readPaneLocation("left").remote ?? null)
-  const [rightRemote, setRightRemote] = useState<RemotePaneLocation | null>(() => readPaneLocation("right").remote ?? null)
+  const [leftRemote, setLeftRemote] = useState<RemotePaneLocation | null>(() => initialPanes.left?.remote ?? null)
+  const [rightRemote, setRightRemote] = useState<RemotePaneLocation | null>(() => initialPanes.right.remote ?? null)
   const leftMount = mounts.find(mount => mount.id === leftRemote?.id)
   const rightMount = mounts.find(mount => mount.id === rightRemote?.id)
   const leftDropTarget = useRef({})
@@ -207,11 +211,13 @@ export function DualBrowserPage({
   }
 
   const handleLeftDirChange = useCallback((location: LocalPaneLocation) => {
+    leftLocal.current = location
     setLeftDir(location.directory)
     savePaneLocation("left", { local: location })
   }, [])
 
   const handleRightDirChange = useCallback((location: LocalPaneLocation) => {
+    rightLocal.current = location
     setRightDir(location.directory)
     savePaneLocation("right", { local: location })
   }, [])
@@ -379,7 +385,7 @@ export function DualBrowserPage({
         action={() => {
           setIsDualMode((prev) => {
             const dualModeEnabled = !prev
-            const newSettings = { ...settings, dualModeEnabled }
+            const newSettings = { ...readSettings(), dualModeEnabled }
             saveSettings(newSettings)
             onSettingsChange?.(newSettings)
             return dualModeEnabled
@@ -387,7 +393,7 @@ export function DualBrowserPage({
         }}
       />
     </ToolbarItem>
-  ), [isDualMode, settings, onSettingsChange])
+  ), [isDualMode, onSettingsChange])
 
   // 拖拽松手后的比例保存
   const handleRatioChangeEnd = (newRatio: number) => {
@@ -460,7 +466,7 @@ export function DualBrowserPage({
 
   const leftLocalBrowser = useMemo(() => (
     <GeneralBrowser
-      key={isDualMode ? "dual-left" : "single-left"}
+      key={JSON.stringify(["left", leftSettings.homeCurrentPath, leftSettings.homeDirectoryBookmarkName])}
       isHomePage={true}
       settings={leftSettings}
       onSettingsChange={handleLeftSettingsChange}
@@ -470,7 +476,7 @@ export function DualBrowserPage({
       externalCopiedPath={sharedCopiedPath}
       onExternalCopy={handleExternalCopy}
       onDirChange={handleLeftDirChange}
-      initialLocation={initialLeftPath && !leftDir ? undefined : readPaneLocation("left").local}
+      initialLocation={leftLocal.current}
       toolbarLeadingItems={dualModeToolbarItem}
       oppositeDirName={isDualMode && !rightMount && rightDir ? "复制到" + rightDestination : undefined}
       onCopyToOppositeDir={isDualMode && !rightMount && rightDir ? handleCopyLeftToRight : undefined}
@@ -496,7 +502,7 @@ export function DualBrowserPage({
 
   const rightLocalBrowser = useMemo(() => (
     <GeneralBrowser
-      key={isDualMode ? "dual-right" : "single-right"}
+      key={JSON.stringify(["right", rightSettings.homeCurrentPath, rightSettings.homeDirectoryBookmarkName])}
       isHomePage={true}
       settings={rightSettings}
       onSettingsChange={handleRightSettingsChange}
@@ -506,7 +512,7 @@ export function DualBrowserPage({
       externalCopiedPath={sharedCopiedPath}
       onExternalCopy={handleExternalCopy}
       onDirChange={handleRightDirChange}
-      initialLocation={readPaneLocation("right").local}
+      initialLocation={rightLocal.current}
       toolbarLeadingItems={secondaryToolbarLeadingItems}
       oppositeDirName={isDualMode && !leftMount && leftDir ? "复制到" + leftDestination : undefined}
       onCopyToOppositeDir={isDualMode && !leftMount && leftDir ? handleCopyRightToLeft : undefined}
