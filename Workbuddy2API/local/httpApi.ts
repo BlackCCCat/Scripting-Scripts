@@ -1,8 +1,9 @@
+import { isAuthMessage } from "./auth"
 import type { HttpRuntime } from "./httpRuntime"
 import type { HttpReply, HttpInput } from "./rawHttp"
 import { ChatUpstreamError, completeChat, streamChat, type ChatRequest } from "./chat"
 
-const errorBody = (status: number, message: string) => ({ error: { message, type: status === 401 ? "authentication_error" : status >= 500 ? "api_error" : "invalid_request_error" } })
+const errorBody = (status: number, message: string) => ({ error: { message, type: status >= 500 ? "api_error" : "invalid_request_error" } })
 
 export async function handleApi(host: HttpRuntime, request: HttpInput, reply: HttpReply): Promise<void> {
   const trace = reply.trace
@@ -47,7 +48,7 @@ export async function handleApi(host: HttpRuntime, request: HttpInput, reply: Ht
       await reply.event(errorBody(502, message))
       await reply.endEvents("error")
     } else {
-      const status = message.includes("没有可用账号") ? 503 : error instanceof ChatUpstreamError ? 502 : 400
+      const status = error instanceof ChatUpstreamError ? 502 : message.includes("没有可用账号") || isAuthMessage(message) ? 503 : 400
       await reply.json(status, errorBody(status, message))
     }
   }

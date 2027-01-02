@@ -1,3 +1,4 @@
+import { authProblem, type AuthState } from "./auth"
 import { beijingDate } from "./creditDetails"
 import { modelPrice, priceLabel, type Offer } from "./modelPricing"
 export type Site = "cn" | "intl" | "workbuddy"
@@ -12,6 +13,7 @@ export type Credential = {
   accessToken: string
   refreshToken: string
   expiresAt: number
+  savedAt?: number
 }
 
 export type DailyCheckin = {
@@ -22,6 +24,7 @@ export type DailyCheckin = {
 }
 
 export type Account = Pick<Credential, "uid" | "nickname" | "site" | "enterpriseId"> & {
+  auth?: AuthState
   enabled?: boolean
   credits?: number
   total?: number
@@ -146,6 +149,12 @@ const accountKeyCandidates = (synchronizable: boolean) => [...new Set([
 ])]
 const secretKeys = (uid: string, synchronizable: boolean) => accountKeyCandidates(synchronizable).filter(key => isAccountKey(key, uid))
 
+// 轮换后的令牌即使有效期较短，也优先于旧副本。老格式才用到期时间判新旧。
+function newer(a: Credential, b: Credential): boolean {
+  return (a.savedAt ?? 0) === (b.savedAt ?? 0)
+    ? (a.expiresAt ?? 0) > (b.expiresAt ?? 0) : (a.savedAt ?? 0) > (b.savedAt ?? 0)
+}
+
 function parsedCredential(raw: string | null): Credential | null {
   if (!raw) return null
   try {
@@ -208,16 +217,18 @@ export function reconcileSyncedCredentials(onlyUid?: string): { removed: number;
     const candidates = [...synced, ...local].map(item => ({ ...item, value: parsedCredential(item.raw) }))
       .filter(item => item.value?.uid === uid)
     const best = candidates.reduce<(typeof candidates)[number] | null>((chosen, item) =>
-      !chosen || (item.value?.expiresAt ?? 0) > (chosen.value?.expiresAt ?? 0) ? item : chosen, null)
+      !chosen || newer(item.value!, chosen.value!) ? item : chosen, null)
     if (!best) { failed++; continue }
     const canonicalRaw = Keychain.get(canonical, cloudOptions)
     const canonicalValue = parsedCredential(canonicalRaw)
-    if (canonicalValue?.uid !== uid || (canonicalValue.expiresAt ?? 0) < (best.value?.expiresAt ?? 0)) {
+    if (canonicalValue?.uid !== uid || newer(best.value!, canonicalValue)) {
       if (!Keychain.set(canonical, best.raw!, keychainWriteOptions(true)) || Keychain.get(canonical, cloudOptions) !== best.raw) {
         failed++
         continue
       }
     }
+    if (!onlyUid && account.auth && (best.value?.savedAt ?? 0) > account.auth.stamp)
+      updateAccount(uid, { auth: undefined })
     ready.push({ uid, key: canonical, obsolete: candidates
       .filter(item => !item.sync || item.key !== canonical)
       .map(item => ({ key: item.key, sync: item.sync })) })
@@ -254,7 +265,7 @@ function credentialEntry(uid: string): { key: string; raw: string; value: Creden
   for (const synchronizable of [active, !active]) {
     for (const key of [synchronizable ? cloudSecretKey(uid, nickname) : secretKey(uid, nickname), SECRET + uid, ...secretKeys(uid, synchronizable)]) {
       const found = read(key, synchronizable)
-      if (found && (!best || found.value.expiresAt > best.value.expiresAt)) best = found
+      if (found && (!best || newer(found.value, best.value))) best = found
     }
   }
   return best
@@ -262,13 +273,17 @@ function credentialEntry(uid: string): { key: string; raw: string; value: Creden
 
 export function credential(uid: string): Credential | null { return credentialEntry(uid)?.value ?? null }
 
-export function saveCredential(value: Credential) {
+export function saveCredential(value: Credential, source: "login" | "refresh" | "migration" = "login"): Credential {
   if (!/^[\w-]{1,64}$/.test(value.uid)) throw new Error("账号 UID 无效")
   const synchronizable = credentialSyncEnabled()
   const key = synchronizable ? cloudSecretKey(value.uid, value.nickname) : secretKey(value.uid, value.nickname)
   const options = keychainOptions(synchronizable)
   const previous = Keychain.get(key, options)
   const oldKeys = secretKeys(value.uid, synchronizable)
+  if (source !== "migration") {
+    const last = source === "refresh" ? value.savedAt : credential(value.uid)?.savedAt
+    value = { ...value, savedAt: Math.max(Date.now(), (last ?? 0) + 1) }
+  }
   const raw = JSON.stringify(value)
   if (!Keychain.set(key, raw, keychainWriteOptions(synchronizable))) throw new Error("凭据保存失败")
   if (Keychain.get(key, options) !== raw) {
@@ -278,8 +293,9 @@ export function saveCredential(value: Credential) {
   }
   const oldAccounts = accounts()
   const existing = oldAccounts.find(item => item.uid === value.uid)
-  const next = oldAccounts.filter(item => item.uid !== value.uid)
-  next.push({ ...existing, uid: value.uid, nickname: value.nickname, site: value.site, enterpriseId: value.enterpriseId, error: undefined })
+  const updated = { ...existing, uid: value.uid, nickname: value.nickname, site: value.site, enterpriseId: value.enterpriseId,
+    error: undefined, auth: source === "refresh" ? existing?.auth : undefined }
+  const next = existing ? oldAccounts.map(item => item.uid === value.uid ? updated : item) : [...oldAccounts, updated]
   if (!Storage.set(ACCOUNTS, next)) {
     if (previous === null) Keychain.remove(key, options)
     else Keychain.set(key, previous, keychainWriteOptions(synchronizable))
@@ -301,6 +317,7 @@ export function saveCredential(value: Credential) {
     catch { console.warn("旧本机凭据暂未清理") }
   }
   if (!synchronizable) for (const oldKey of oldKeys) if (oldKey !== key) Keychain.remove(oldKey, options)
+  return value
 }
 
 export async function setCredentialSyncEnabled(
@@ -402,9 +419,9 @@ export function migrateCredentialKeys(): { migrated: number; failed: number } {
   for (const [uid, items] of entries) {
     const account = accounts().find(item => item.uid === uid)
     const desired = secretKey(uid, account?.nickname || items[0].value.nickname || uid)
-    const source = items.reduce((best, item) => item.value.expiresAt > best.value.expiresAt ? item : best)
+    const source = items.reduce((best, item) => newer(item.value, best.value) ? item : best)
     if (!account) {
-      try { saveCredential(source.value) } catch { failed++; continue }
+      try { saveCredential(source.value, "migration") } catch { failed++; continue }
     } else if (source.key !== desired &&
       (!Keychain.set(desired, source.raw, keychainWriteOptions(false)) || Keychain.get(desired, options) !== source.raw)) { failed++; continue }
     for (const item of items) {
@@ -550,7 +567,7 @@ export function modelRows(entries: ModelEntry[], now = Date.now()) {
   // 目录刷新失败时可以保留模型名，但不沿用过期或其他账号的报价。
   const current = catalogIsCurrent()
   const onlyUid = accountRotationEnabled() ? undefined : fixedAccountUid()
-  const active = new Set(accounts().filter(item => item.enabled !== false && (onlyUid === undefined || item.uid === onlyUid))
+  const active = new Set(accounts().filter(item => item.enabled !== false && !authProblem(item, now) && (onlyUid === undefined || item.uid === onlyUid))
     .map(item => `${item.uid}:${item.site === "cn" ? "cn" : "global"}`))
   return entries.map(entry => {
     const id = `${entry.realm}:${entry.id}`

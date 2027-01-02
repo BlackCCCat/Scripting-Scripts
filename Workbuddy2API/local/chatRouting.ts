@@ -73,6 +73,11 @@ export function bindAccount(key: string, uid: string): void {
   bindings.set(key, { uid, touchedAt: Date.now() })
 }
 
+export function clearAccountBindings(uid: string): void {
+  for (const [key, entry] of bindings) if (entry.uid === uid) bindings.delete(key)
+  for (const key of conversationIds.keys()) if (key.startsWith(uid + "\0")) conversationIds.delete(key)
+}
+
 export function unbindAccount(key: string, uid: string): void {
   if (bindings.get(key)?.uid === uid) bindings.delete(key)
 }

@@ -50,7 +50,7 @@ export const diagnosticStageNames: Record<string, string> = {
   "chat.validated": "聊天请求已识别", "chat.invalid_json": "请求 JSON 无效", "chat.attempt_failed": "账号请求失败",
   "models.lookup": "查询模型", "models.ready": "模型列表已生成", "models.error": "模型查询失败", "models.refresh": "模型目录刷新失败",
   "route.candidates": "筛选账号", "route.selected": "选用账号", "route.failure": "换号决策",
-  "credential.check": "检查账号凭据", "credential.ready": "凭据就绪",
+  "credential.check": "检查账号凭据", "credential.ready": "凭据就绪", "credential.verify": "上游授权复核",
   "upstream.send": "发送上游请求", "upstream.connect": "连接上游失败", "upstream.headers": "收到上游响应头",
   "upstream.error_body": "读取上游错误失败", "upstream.body": "已读取上游响应", "upstream.first_event": "收到首个生成事件",
   "upstream.thinking_started": "开始生成思考", "upstream.answer_started": "开始生成回答", "upstream.waiting": "等待上游后续数据",
@@ -76,6 +76,7 @@ const fieldNames: Record<string, string> = {
   elapsedMs: "已耗时毫秒", idleMs: "未收到数据毫秒", thinkingDurationMs: "思考持续毫秒", phase: "当前阶段",
   totalTokens: "总 Token", promptTokens: "输入 Token", completionTokens: "输出 Token", cacheHitTokens: "缓存命中 Token",
   code: "错误码", upstreamCode: "上游业务码", name: "错误类型", message: "错误说明", outcome: "结果",
+  strikes: "连续刷新被拒次数", retrySeconds: "剩余等待秒数",
   retryable: "上游允许换号", willRetry: "本次实际换号", emitted: "已向客户端发出内容", aborted: "客户端已断开",
   method: "方法", path: "路径", model: "模型", port: "端口", lan: "局域网监听", enabled: "日志开启", summary: "结论",
 }
@@ -114,7 +115,7 @@ export function diagnosticFailure(request: DiagnosticRequest, language: Language
   const t = translatorFor(language)
   const interrupted = request.events.findLast(item => item.stage === "upstream.interrupted")?.fields
   const progress = interrupted ? t`（中断前：思考 ${interrupted.reasoningChars ?? 0} 字符，回答 ${interrupted.answerChars ?? 0} 字符，接收 ${interrupted.bytesRead ?? 0} 字节）` : ""
-  const errors = request.events.filter(event => event.fields?.name || event.fields?.upstreamCode)
+  const errors = request.events.filter(event => event.stage === "credential.verify" || event.fields?.name || event.fields?.upstreamCode)
   const event = errors.findLast(item => item.stage !== "gateway.error" && item.stage !== "chat.attempt_failed") ?? errors.at(-1)
   if (event) {
     const fields = event.fields ?? {}

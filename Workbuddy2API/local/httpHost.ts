@@ -1,7 +1,8 @@
+import { authProblem, classifyAuth, type AuthFailure } from "./auth"
 import { modelLimit } from "./modelLimit"
 import { newDiagnosticTrace, type DiagnosticFields, type DiagnosticTrace } from "./diagnostics"
-import { accountRotationEnabled, accounts, apiModels, fixedAccountUid, modelCatalog, modelCatalogNeedsRefresh, modelLocks, recordRequest, setModelLock } from "./store"
-import { freshCredential, refreshModelCatalog, accountBase, chatHeaders } from "./upstream"
+import { accountRotationEnabled, accounts, apiModels, fixedAccountUid, modelCatalog, modelCatalogNeedsRefresh, modelLocks, recordRequest, setModelLock, updateAccount, type RequestRecord } from "./store"
+import { freshCredential, refreshModelCatalog, chatBase, chatHeaders, verifyAuthFailure } from "./upstream"
 
 let catalogRefresh: Promise<unknown> | null = null
 function ensureModelCatalog(): Promise<unknown> {
@@ -49,6 +50,8 @@ function candidates(model: string, preferredUid = ""): string[] {
     const account = accounts().find(item => item.uid === fixed)
     if (!account) throw new Error("固定账号不存在，请在更多页面重新选择")
     if (account.enabled === false) throw new Error("固定账号已停用，请在账号页面启用")
+    const issue = authProblem(account, now)
+    if (issue) throw new Error(issue)
     if (!pool.some(item => item.uid === fixed)) throw new Error("固定账号不支持该模型或账号区域")
     const exhausted = exhaustedUntil.get(fixed)
     if (exhausted && (exhausted.until <= now || (account.updatedAt ?? 0) > exhausted.at && (account.credits ?? 0) > 0)) exhaustedUntil.delete(fixed)
@@ -61,9 +64,10 @@ function candidates(model: string, preferredUid = ""): string[] {
   const available = [...pool.slice(start), ...pool.slice(0, start)].filter(item => {
     const exhausted = exhaustedUntil.get(item.uid)
     if (exhausted && (exhausted.until <= now || (item.updatedAt ?? 0) > exhausted.at && (item.credits ?? 0) > 0)) exhaustedUntil.delete(item.uid)
-    return item.credits !== 0 && !exhaustedUntil.has(item.uid)
+    return !authProblem(item, now) && item.credits !== 0 && !exhaustedUntil.has(item.uid)
       && (coolUntil.get(item.uid) ?? 0) < now && !locked.has(item.uid)
   }).map(item => item.uid)
+  if (!available.length && pool.length && pool.every(item => authProblem(item, now))) throw new Error(authProblem(pool[0], now))
   if (preferredUid && available.includes(preferredUid)) return [preferredUid, ...available.filter(uid => uid !== preferredUid)]
   return available
 }
@@ -125,7 +129,18 @@ export function createHttpHost() {
       return { rotation, uids, labels: uids.map(uid => diagnosticAccount(uid, pool)) }
     },
     retry: retryAfterError,
-    record: recordRequest,
+    async verifyAuthFailure(uid: string, stamp: number, kind: AuthFailure) {
+      const message = await verifyAuthFailure(uid, stamp, kind)
+      const state = accounts().find(item => item.uid === uid)?.auth
+      const retrySeconds = state?.until ? Math.max(0, Math.ceil((state.until - Date.now()) / 1000)) : 0
+      return { message, ...(retrySeconds ? { retrySeconds } : {}), ...(state?.strikes ? { strikes: state.strikes } : {}) }
+    },
+    record(entry: RequestRecord, stamp?: number) {
+      recordRequest(entry)
+      if (!entry.ok) return
+      const state = accounts().find(item => item.uid === entry.uid)?.auth
+      if (state?.until && state.until <= entry.at && state.stamp === stamp) updateAccount(entry.uid, { auth: undefined })
+    },
     async open(id: number, attempt: ChatAttempt, traceId: string, body: Uint8Array) {
       const { uid, retryModel } = attempt
       if (retryModel && accountRotationEnabled()) lastPicked.set(retryModel, uid)
@@ -133,25 +148,31 @@ export function createHttpHost() {
       const exchange: Exchange = { abort: new AbortController() }
       exchanges.set(id, exchange)
       const signal = exchange.abort.signal
-      if (!accounts().some(account => account.uid === uid && account.enabled !== false) ||
+      const selected = accounts().find(item => item.uid === uid)
+      if (!selected || selected.enabled === false ||
           !accountRotationEnabled() && fixedAccountUid() !== uid) throw new Error("账号配置已变更，请重新请求")
+      const issue = authProblem(selected)
+      if (issue) throw new Error(issue)
       trace?.mark("credential.check")
       const account = await freshCredential(uid)
       if (signal.aborted) throw new Error("客户端连接已关闭")
       trace?.mark("credential.ready")
       trace?.mark("upstream.send", { requestBytes: body.length, thinking: attempt.thinking === true })
-      const response = await fetch(`${accountBase(uid)}/v2/chat/completions`, {
+      const response = await fetch(`${chatBase(account)}/v2/chat/completions`, {
         method: "POST", timeout: 600, signal, headers: chatHeaders(account, attempt.conversationId), body,
       })
       if (signal.aborted) throw new Error("客户端连接已关闭")
+      const stamp = account.savedAt ?? 0
       if (!response.ok) {
         let detail = ""
         try { detail = (await response.text()).slice(0, 32_768) }
         catch (error) { trace?.fail("upstream.error_body", error); throw error }
-        return { status: response.status, detail }
+        const failure = classifyAuth(response.status, detail)
+        if (failure) return { status: response.status, detail: "", stamp, failure }
+        return { status: response.status, detail, stamp }
       }
       exchange.reader = response.dataStream.getReader()
-      return { status: response.status }
+      return { status: response.status, stamp }
     },
     async read(id: number) {
       const reader = exchanges.get(id)?.reader

@@ -1,15 +1,28 @@
+import { authMessages, classifyAuth, type AuthSignal } from "./auth"
 import type { DiagnosticTrace } from "./diagnostics"
 import { openStream, readAllSseText, type HttpRuntime, type UpstreamReader } from "./httpRuntime"
 import { modelLimit } from "./modelLimit"
 import { prepareReasoning } from "./reasoning"
-import { bindAccount, boundAccount, chatSession, generatedCacheKey, generatedConversationId, unbindAccount, type ChatSession } from "./chatRouting"
+import { bindAccount, boundAccount, clearAccountBindings, chatSession, generatedCacheKey, generatedConversationId, unbindAccount, type ChatSession } from "./chatRouting"
 import { timeOrderedId } from "./requestId"
 
 export type ChatRequest = { model: string; messages: unknown[]; stream?: boolean; [key: string]: unknown }
 type ToolCall = { id: string; type: "function"; function: { name: string; arguments: string } }
 type Usage = { total_tokens?: number; prompt_tokens?: number; completion_tokens?: number; credit?: number; prompt_cache_hit_tokens?: number; prompt_cache_miss_tokens?: number; cache_read_input_tokens?: number; cached_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } }
 export class ChatUpstreamError extends Error {
-  constructor(message: string, readonly detail = message, readonly status = 200) { super(message) }
+  constructor(message: string, readonly detail = message, readonly status = 200, readonly failure?: AuthSignal) { super(message) }
+}
+
+// 少数网关以 HTTP 200 发送 JSON 错误。仅解析独立错误体，不匹配回答内的文字。
+function checkJsonError(body: string) {
+  if (!body.trimStart().startsWith("{")) return
+  const failure = classifyAuth(200, body)
+  if (failure) throw new ChatUpstreamError("上游授权复核", "", 200, failure)
+}
+
+function eventError(event: Record<string, any>) {
+  const message = String(event.error?.message || event.error || event.msg || "上游生成失败")
+  return new ChatUpstreamError(message, JSON.stringify(event), 200, classifyAuth(200, event))
 }
 
 function aggregateSSE(frames: string, requestedModel: string): Record<string, unknown> {
@@ -22,7 +35,7 @@ function aggregateSSE(frames: string, requestedModel: string): Record<string, un
     if (payload === "[DONE]") { sawDone = true; break }
     let event: any
     try { event = JSON.parse(payload) } catch { throw new ChatUpstreamError("上游事件流格式错误") }
-    if (event.error || event.code && event.code !== 0) throw new ChatUpstreamError(String(event.error?.message || event.error || event.msg || "上游生成失败"), JSON.stringify(event))
+    if (event.error || event.code && event.code !== 0) throw eventError(event)
     if (typeof event.id === "string" && !id) id = event.id
     if (typeof event.model === "string") model = event.model
     if (Number.isFinite(event.created)) created = event.created
@@ -82,18 +95,31 @@ async function requestChat(host: HttpRuntime, uid: string, retry: boolean, reque
     body.prompt_cache_key = await generatedCacheKey(uid, session.cacheSource)
   const outgoing = prepareReasoning(body)
   const requestBody = new TextEncoder().encode(JSON.stringify(outgoing))
-  const { result, reader } = await openStream(host, {
+  return openStream(host, {
     uid, retryModel: retry ? request.model : "", conversationId,
     thinking: (outgoing.thinking as { type?: string } | undefined)?.type === "enabled",
   }, requestBody, signal, trace)
-  const { status, detail } = result
-  if (detail !== undefined) {
-    throw new ChatUpstreamError(`上游 HTTP ${status}：${detail.slice(0, 220)}`, detail, status)
-  }
-  return reader
 }
 
-function recordSuccess(host: HttpRuntime, uid: string, bareModel: string, startedAt: number, result: Record<string, unknown>, trace?: DiagnosticTrace | null) {
+function checkResponse(result: { status: number; detail?: string; failure?: AuthSignal }) {
+  const { status, detail, failure } = result
+  if (detail !== undefined) throw new ChatUpstreamError(`上游 HTTP ${status}：${detail.slice(0, 220)}`, detail, status, failure)
+}
+
+// 非流式和 SSE 使用同一判定。登录复核只影响后续请求，绝不重放当前对话。
+async function checkFailure(host: HttpRuntime, error: unknown, uid: string, stamp: number, model: string, trace?: DiagnosticTrace | null) {
+  if (error instanceof ChatUpstreamError && error.failure) {
+    const { kind, upstreamCode } = error.failure
+    const result = await host.call("verifyAuthFailure", uid, stamp, kind)
+    if (kind !== "denied" && result.message !== authMessages.changed) clearAccountBindings(uid)
+    trace?.mark("credential.verify", { status: error.status, ...result, ...(upstreamCode ? { upstreamCode } : {}) })
+    return { failure: new ChatUpstreamError(result.message, "", error.status), retryable: false }
+  }
+  const retryable = error instanceof ChatUpstreamError && await host.call("retry", uid, model, error.status, error.detail.slice(0, 32768))
+  return { failure: error instanceof Error ? error : new Error(String(error)), retryable }
+}
+
+function recordSuccess(host: HttpRuntime, uid: string, bareModel: string, startedAt: number, stamp: number, result: Record<string, unknown>, trace?: DiagnosticTrace | null) {
   const usage = result.usage as Usage | undefined
   const hitValues = [usage?.prompt_tokens_details?.cached_tokens, usage?.prompt_cache_hit_tokens, usage?.cache_read_input_tokens, usage?.cached_tokens]
   const hit = hitValues.find(value => typeof value === "number" && value > 0) ?? hitValues.find(value => Number.isFinite(value))
@@ -108,7 +134,7 @@ function recordSuccess(host: HttpRuntime, uid: string, bareModel: string, starte
     tokens: Number.isFinite(usage?.total_tokens) ? usage!.total_tokens! : 0, durationMs: Date.now() - startedAt,
     ...(Number.isFinite(usage?.credit) ? { creditsSpent: usage!.credit! } : {}),
     ...(Number.isFinite(hit) && Number.isFinite(miss) ? { cacheHitTokens: hit!, cacheMissTokens: miss! } : {}),
-  })
+  }, stamp)
 }
 
 export async function completeChat(host: HttpRuntime, request: ChatRequest, trace?: DiagnosticTrace | null, signal?: AbortSignal): Promise<Record<string, unknown>> {
@@ -124,22 +150,26 @@ export async function completeChat(host: HttpRuntime, request: ChatRequest, trac
     if (signal?.aborted) throw new Error("客户端连接已关闭")
     trace?.mark("route.selected", { ...labels[index], attempt: index + 1 })
     const startedAt = Date.now()
+    let stamp = 0
     try {
-      const response = await requestChat(host, uid, index > 0, request, bareModel, session, signal, trace)
+      const { reader: response, result: headers } = await requestChat(host, uid, index > 0, request, bareModel, session, signal, trace)
+      stamp = headers.stamp
+      checkResponse(headers)
       const text = await readAllSseText(response, signal, trace)
+      checkJsonError(text)
       if (modelLimit(text) && !text.includes("data:")) throw new ChatUpstreamError("上游模型限流", text)
       const result = aggregateSSE(text, bareModel)
       const message = (result.choices as Array<{ message?: { content?: string; reasoning_content?: string } }>)[0]?.message
       trace?.mark("upstream.completed", { reasoningChars: message?.reasoning_content?.length ?? 0, answerChars: message?.content?.length ?? 0 })
-      recordSuccess(host, uid, bareModel, startedAt, result, trace)
+      recordSuccess(host, uid, bareModel, startedAt, stamp, result, trace)
       if (routeKey && rotation) bindAccount(routeKey, uid)
       return result
     } catch (error) {
-      trace?.fail("chat.attempt_failed", error)
-      const retryable = error instanceof ChatUpstreamError && await host.call("retry", uid, bareModel, error.status, error.detail.slice(0, 32768))
+      const { failure, retryable } = await checkFailure(host, error, uid, stamp, bareModel, trace)
+      trace?.fail("chat.attempt_failed", failure)
       if (retryable && routeKey) unbindAccount(routeKey, uid)
       trace?.mark("route.failure", { retryable, willRetry: retryable && rotation && index < uids.length - 1 })
-      lastError = error instanceof ChatUpstreamError ? error : new ChatUpstreamError(error instanceof Error ? error.message : String(error))
+      lastError = failure instanceof ChatUpstreamError ? failure : new ChatUpstreamError(failure.message)
       host.post("record", { at: Date.now(), uid, model: bareModel, ok: false, tokens: 0, durationMs: Date.now() - startedAt })
       // shortcut: 已发出的请求不换号重试，除明确的限流或服务端错误；需要跨号重试时先确认上游幂等语义。
       if (!retryable || !rotation) break
@@ -180,7 +210,7 @@ async function forwardEvents(reader: UpstreamReader, includeUsage: boolean, onEv
     try { event = JSON.parse(payload) } catch { failureStage = "upstream.parse"; throw new ChatUpstreamError("上游事件流格式错误") }
     if (event.error || event.code && event.code !== 0) {
       failureStage = "upstream.event_error"
-      throw new ChatUpstreamError(String(event.error?.message || event.error || event.msg || "上游生成失败"), JSON.stringify(event))
+      throw eventError(event)
     }
     eventCount++
     const delta = event.choices?.[0]?.delta ?? event.choices?.[0]?.message
@@ -221,6 +251,10 @@ async function forwardEvents(reader: UpstreamReader, includeUsage: boolean, onEv
   }
   const consume = async (text: string) => {
     pending += text
+    if (!eventCount && !eventData.length && pending.trimStart().startsWith("{")) {
+      if (pending.length > 32768) throw new ChatUpstreamError("上游响应不完整")
+      return
+    }
     while (true) {
       const end = pending.indexOf("\n")
       if (end < 0) break
@@ -244,7 +278,10 @@ async function forwardEvents(reader: UpstreamReader, includeUsage: boolean, onEv
       if (bytesRead > 12 * 1024 * 1024) throw new ChatUpstreamError("上游响应超过 12 MB")
       await consume(decoder.decode(bytes, { stream: true }))
     }
-    if (!done) await consume(decoder.decode() + "\n\n")
+    if (!done) {
+      await consume(decoder.decode() + "\n\n")
+      checkJsonError(pending)
+    }
     trace?.mark(done ? "upstream.done" : "upstream.missing_done", { events: eventCount, bytesRead, reasoningChars, answerChars,
       ...(firstReasoningAt ? { thinkingDurationMs: (firstAnswerAt || Date.now()) - firstReasoningAt } : {}) })
     failureStage = "upstream.aggregate"
@@ -275,19 +312,22 @@ export async function streamChat(host: HttpRuntime, request: ChatRequest, onEven
     if (signal.aborted) throw new Error("客户端连接已关闭")
     trace?.mark("route.selected", { ...labels[index], attempt: index + 1 })
     const startedAt = Date.now()
+    let stamp = 0
     let emitted = false
     try {
-      const response = await requestChat(host, uid, index > 0, request, bareModel, session, signal, trace)
+      const { reader: response, result: headers } = await requestChat(host, uid, index > 0, request, bareModel, session, signal, trace)
+      stamp = headers.stamp
+      checkResponse(headers)
       const result = await forwardEvents(response, includeUsage, async events => { await onEvents(events); emitted = true }, signal, trace)
-      recordSuccess(host, uid, bareModel, startedAt, result, trace)
+      recordSuccess(host, uid, bareModel, startedAt, stamp, result, trace)
       if (routeKey && rotation) bindAccount(routeKey, uid)
       return
     } catch (error) {
-      trace?.fail("chat.attempt_failed", error)
-      const retryable = error instanceof ChatUpstreamError && await host.call("retry", uid, bareModel, error.status, error.detail.slice(0, 32768))
+      const { failure, retryable } = await checkFailure(host, error, uid, stamp, bareModel, trace)
+      trace?.fail("chat.attempt_failed", failure)
       if (retryable && routeKey) unbindAccount(routeKey, uid)
       trace?.mark("route.failure", { retryable, emitted, aborted: signal.aborted, willRetry: !emitted && !signal.aborted && retryable && rotation && index < uids.length - 1 })
-      lastError = error instanceof Error ? error : new Error(String(error))
+      lastError = failure
       host.post("record", { at: Date.now(), uid, model: bareModel, ok: false, tokens: 0, durationMs: Date.now() - startedAt })
       if (emitted || signal.aborted || !retryable || !rotation) break
     }

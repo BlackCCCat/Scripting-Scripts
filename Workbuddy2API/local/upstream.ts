@@ -1,3 +1,4 @@
+import { authMessages, authProblem, isAuthMessage, type AuthFailure, type AuthState } from "./auth"
 import { timeOrderedId } from "./requestId"
 import { catalogOffer, catalogPromotions, type Offer } from "./modelPricing"
 import { accounts, credential, saveCredential, saveModelCatalog, updateAccount, type Account, type Credential, type ModelEntry, type Site } from "./store"
@@ -23,7 +24,7 @@ const CHAT_UA: Record<Site, string> = {
 
 export type LoginSession = { site: Site; state: string; url: string; startedAt: number }
 export class UpstreamError extends Error {
-  constructor(message: string, readonly status: number, readonly code?: number) { super(message) }
+  constructor(message: string, readonly status: number, readonly code?: number, readonly invalidGrant = false) { super(message) }
 }
 
 function loginPending(error: unknown): boolean {
@@ -39,10 +40,12 @@ async function envelope(url: string, options: { method?: string; headers?: Recor
     ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
   })
   const raw = await response.text()
+  const invalidGrant = response.status === 401 && /\berror\s*=\s*"?invalid_grant\b/i.test(response.headers.get("WWW-Authenticate") ?? "")
   let payload: any
-  try { payload = JSON.parse(raw) } catch { throw new UpstreamError(`上游返回了无法解析的内容（HTTP ${response.status}）`, response.status) }
+  try { payload = JSON.parse(raw) } catch { throw new UpstreamError(`上游返回了无法解析的内容（HTTP ${response.status}）`, response.status, undefined, invalidGrant) }
   if (!response.ok || (options.require200 && response.status !== 200) || payload?.code !== 0) {
-    throw new UpstreamError(String(payload?.msg ?? payload?.message ?? `上游 HTTP ${response.status}`).slice(0, 180), response.status, Number(payload?.code))
+    throw new UpstreamError(String(payload?.msg ?? payload?.message ?? `上游 HTTP ${response.status}`).slice(0, 180), response.status,
+      Number(payload?.code), invalidGrant || payload?.error === "invalid_grant" || payload?.code === "invalid_grant")
   }
   return payload.data
 }
@@ -83,13 +86,13 @@ export async function pollLogin(session: LoginSession, expectedUid?: string): Pr
     uid: info.uid, nickname: String(info.nickname || info.uid), site: session.site,
     domain: String(token.domain || ""), enterpriseId: String(info.enterpriseId || ""),
     accessToken: token.accessToken, refreshToken: String(token.refreshToken || ""),
-    expiresAt: Date.now() + Number(token.expiresIn || 0) * 1000,
+    expiresAt: expiration(token, 0),
   }
-  saveCredential(value)
-  return value
+  return saveCredential(value)
 }
 
-const refreshing = new Map<string, Promise<Credential>>()
+type Renewal = { snapshot: Credential; verify: boolean }
+const refreshing = new Map<string, { renewal: Renewal; promise: Promise<Credential> }>()
 
 function randomHex(bytes = 16): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), byte => byte.toString(16).padStart(2, "0")).join("")
@@ -113,16 +116,49 @@ function jwtClaim(token: string, name: string): string {
   return typeof value === "string" ? value : ""
 }
 
-export async function freshCredential(uid: string): Promise<Credential> {
-  const saved = credential(uid)
-  if (!saved) throw new Error("账号凭据不存在，请重新登录")
-  if (saved.expiresAt > Date.now() + 5 * 60_000) return saved
-  if (!saved.refreshToken) throw new Error("导入的 Access Token 已过期或即将过期，请重新授权或导入含刷新令牌的凭据")
-  const inFlight = refreshing.get(uid)
-  if (inFlight) return inFlight
-  const promise = (async () => {
+function expiration(token: { accessToken: string; expiresIn?: unknown }, fallback: number): number {
+  const ttl = Number(token.expiresIn)
+  const limit = 10 * 365 * 86400
+  const expires = ttl > 0 && ttl < limit ? Date.now() + ttl * 1000 : 0
+  const jwt = Number(jwtPayload(token.accessToken).exp) * 1000
+  return jwt > 0 && Number.isFinite(jwt) ? Math.min(jwt, expires || Infinity) : expires || fallback
+}
+
+function sameLogin(a: Credential, b: Credential): boolean {
+  return a.savedAt === b.savedAt && a.accessToken === b.accessToken && a.refreshToken === b.refreshToken
+}
+
+function noteFailure(saved: Credential, reason: AuthState["reason"]): string {
+  const old = accounts().find(item => item.uid === saved.uid)?.auth
+  // 同一批失败只计一次。明确会话作废或账号受限时不再试用旧凭据。
+  const terminal = reason === "expired" || reason === "restricted" || reason === "missing"
+  if (old && authProblem({ auth: old }) && (!terminal || !old.until)) return authMessages[old.reason]
+  const strikes = reason === "rejected" ? (old?.strikes ?? 0) + 1 : 0
+  if (strikes >= 3) reason = "expired"
+  const backoff = Math.min((old?.backoff ?? 0) + 1, 5)
+  const delay = reason === "rejected" ? 5_000 : Math.min(600_000, 60_000 * 2 ** (backoff - 1))
+  const until = terminal || reason === "expired" ? undefined : Date.now() + delay
+  updateAccount(saved.uid, { auth: { reason, stamp: saved.savedAt ?? 0, strikes, backoff, until } })
+  return authMessages[reason]
+}
+
+function refreshFailure(error: unknown): AuthState["reason"] {
+  if (error instanceof UpstreamError) {
+    if (error.status >= 500 || error.status === 429) return "unknown"
+    if (error.code === 11140) return "restricted"
+    if (error.code === 12153 || /offline user session not found/i.test(error.message)) return "expired"
+    if (error.invalidGrant || /\binvalid_grant\b/i.test(error.message)) return "rejected"
+  }
+  return "unknown"
+}
+
+async function renew(renewal: Renewal): Promise<Credential> {
+  const saved = renewal.snapshot
+  const uid = saved.uid
+  let data
+  try {
     const base = chatBase(saved)
-    const data = await envelope(`${base}/v2/plugin/auth/token/refresh`, {
+    data = await envelope(`${base}/v2/plugin/auth/token/refresh`, {
       method: "POST", body: {}, headers: {
         Accept: "application/json, text/plain, */*", Authorization: `Bearer ${saved.accessToken}`,
         "X-Requested-With": "XMLHttpRequest", "X-Request-ID": randomHex(),
@@ -131,14 +167,68 @@ export async function freshCredential(uid: string): Promise<Credential> {
         "X-Auth-Refresh-Source": "plugin", ...(saved.enterpriseId ? { "X-Enterprise-Id": saved.enterpriseId } : {}),
       },
     })
-    if (!data?.accessToken) throw new Error("刷新登录态失败，请重新授权")
-    const next = { ...saved, accessToken: data.accessToken, refreshToken: data.refreshToken || saved.refreshToken,
-      domain: data.domain || saved.domain, expiresAt: Number(data.expiresIn) > 0 ? Date.now() + Number(data.expiresIn) * 1000 : saved.expiresAt }
-    saveCredential(next)
-    return next
-  })()
-  refreshing.set(uid, promise)
-  try { return await promise } finally { refreshing.delete(uid) }
+    if (typeof data?.accessToken !== "string" || !data.accessToken.trim()) throw new Error(authMessages.unknown)
+  } catch (error) {
+    const current = credential(uid)
+    if (!current || !sameLogin(saved, current)) throw new Error(authMessages.changed)
+    throw new Error(noteFailure(saved, refreshFailure(error)))
+  }
+  // 网络往返期间可能重新登录、收到 iCloud 新凭据或删除账号。
+  const current = credential(uid)
+  if (!current || !sameLogin(saved, current)) throw new Error(authMessages.changed)
+  const item = accounts().find(item => item.uid === uid)
+  if (!item) throw new Error(authMessages.changed)
+  const state = item.auth
+  if (state && !state.until) throw new Error(authMessages[state.reason])
+  const expiresAt = expiration(data, saved.expiresAt)
+  const next = saveCredential({ ...saved, accessToken: data.accessToken,
+    refreshToken: data.refreshToken || saved.refreshToken, domain: data.domain || saved.domain, expiresAt }, "refresh")
+  if (renewal.verify) noteFailure(next, "renewed")
+  else if (state) updateAccount(uid, { auth: undefined })
+  return next
+}
+
+async function refreshCredential(saved: Credential, verify: boolean): Promise<Credential> {
+  const uid = saved.uid
+  if (!saved.refreshToken) throw new Error(noteFailure(saved, "missing"))
+  const pending = refreshing.get(uid)
+  if (pending && sameLogin(pending.renewal.snapshot, saved)) {
+    pending.renewal.verify ||= verify
+    return pending.promise
+  }
+  const renewal = { snapshot: saved, verify }
+  const promise = renew(renewal)
+  refreshing.set(uid, { renewal, promise })
+  try { return await promise }
+  finally { if (refreshing.get(uid)?.promise === promise) refreshing.delete(uid) }
+}
+
+export async function freshCredential(uid: string): Promise<Credential> {
+  const saved = credential(uid)
+  if (!saved) throw new Error("账号凭据不存在，请重新登录")
+  const item = accounts().find(item => item.uid === uid)
+  if (item?.auth && item.auth.stamp !== (saved.savedAt ?? 0)) updateAccount(uid, { auth: undefined })
+  else if (item?.auth && authProblem(item) && item.auth.reason !== "renewed") throw new Error(authMessages[item.auth.reason])
+  const remaining = saved.expiresAt - Date.now()
+  const age = Date.now() - (saved.savedAt ?? 0)
+  if (remaining > 5 * 60_000 || remaining > 0 && age >= 0 && age < 60_000) return saved
+  return refreshCredential(saved, false)
+}
+
+export async function verifyAuthFailure(uid: string, stamp: number, kind: AuthFailure): Promise<string> {
+  if (kind === "denied") return authMessages.denied
+  const saved = credential(uid)
+  if (!saved || (saved.savedAt ?? 0) !== stamp) return authMessages.changed
+  if (kind !== "unauthorized") return noteFailure(saved, kind)
+  const state = accounts().find(item => item.uid === uid)?.auth
+  if (state && authProblem({ auth: state })) return authMessages[state.reason]
+  try {
+    await refreshCredential(saved, true)
+    return authMessages.renewed
+  } catch (error) {
+    if (error instanceof Error && isAuthMessage(error.message)) return error.message
+    throw error
+  }
 }
 
 function parseImportedCredential(raw: string, site: Site): Credential {
@@ -204,7 +294,7 @@ export function parseKeychainWorkBuddy(raw: string, fallbackSite: Site): Credent
   return parseImportedCredential(raw, inferred)
 }
 
-function chatBase(account: Credential): string {
+export function chatBase(account: Credential): string {
   if (account.site === "cn") return CHAT_CN
   if (account.domain.endsWith(".codebuddy.ai") || account.domain === "codebuddy.ai") return SITES.intl.api
   if (account.domain.endsWith(".workbuddy.ai") || account.domain === "workbuddy.ai") return SITES.workbuddy.api
@@ -222,8 +312,7 @@ function billingHeaders(account: Credential): Record<string, string> {
   }
 }
 
-async function billingJSON(uid: string, path: string, method = "GET", body?: unknown): Promise<any> {
-  const account = await freshCredential(uid)
+function billingJSON(account: Credential, path: string, method: "GET" | "POST", body?: unknown): Promise<any> {
   return envelope(`${billingBase(account)}${path}`, { method, body, headers: billingHeaders(account) })
 }
 
@@ -237,19 +326,41 @@ function capacity(precise: unknown, plain?: unknown): number | undefined {
   return parse(precise) ?? parse(plain)
 }
 
+// 只读余额请求可在登录态更新后重查一次。领取、签到和聊天不经过该路径。
+function balanceReader(initial: Credential): BillingRead {
+  let account = initial, checked = false
+  return async (path, body) => {
+    const read = () => billingJSON(account, path, "POST", body)
+    try { return await read() }
+    catch (error) {
+      if (!(error instanceof UpstreamError) || checked || error.status !== 401 && error.code !== 12153) throw error
+      checked = true
+      const latest = credential(account.uid)
+      if (!latest || !sameLogin(account, latest)) throw new Error(authMessages.changed)
+      if (refreshFailure(error) === "expired") throw new Error(noteFailure(account, "expired"))
+      if (error.code === 11140 || !account.refreshToken) throw error
+      const item = accounts().find(item => item.uid === account.uid)
+      if (item && authProblem(item)) throw error
+      account = await refreshCredential(account, false)
+      return read()
+    }
+  }
+}
+
 export async function refreshBalance(uid: string): Promise<Account> {
   const account = await freshCredential(uid)
+  const read = balanceReader(account)
   try {
     let remain = 0, total = 0, totalKnown = true
     if (account.enterpriseId) {
-      const data = await billingJSON(uid, "/v2/billing/meter/get-enterprise-user-usage", "POST", {})
+      const data = await read("/v2/billing/meter/get-enterprise-user-usage", {})
       const limit = Number(data?.limitNum ?? data?.limit_num)
       const used = Number(data?.credit ?? data?.used_num)
       if (!Number.isFinite(limit) || !Number.isFinite(used)) throw new Error("企业额度格式异常")
       total = limit < 0 ? -1 : Math.max(0, Math.round(limit))
       remain = limit < 0 ? -1 : Math.max(0, total - Math.round(used))
     } else if (account.site !== "cn") {
-      const data = await billingJSON(uid, "/billing/meter/get-user-resource-summary", "POST", {})
+      const data = await read("/billing/meter/get-user-resource-summary", {})
       const rows = data?.Packages ?? data?.packages
       if (!Array.isArray(rows)) throw new Error("国际版额度格式异常")
       for (const item of creditPackages(rows)) {
@@ -265,7 +376,7 @@ export async function refreshBalance(uid: string): Promise<Account> {
         PackageEndTimeRangeBegin: now.toISOString().slice(0, 19).replace("T", " "),
         PackageEndTimeRangeEnd: new Date(now.getTime() + 100 * 365 * 86400000).toISOString().slice(0, 19).replace("T", " "),
       }
-      const data = await billingJSON(uid, "/v2/billing/meter/get-user-resource", "POST", body)
+      const data = await read("/v2/billing/meter/get-user-resource", body)
       if (!Array.isArray(data?.Response?.Data?.Accounts)) throw new Error("国内版额度格式异常")
       for (const item of data.Response.Data.Accounts) {
         const cycleSize = capacity(item.CycleCapacitySizePrecise, item.CycleCapacitySize) ?? 0
@@ -287,7 +398,11 @@ export async function refreshBalance(uid: string): Promise<Account> {
       }
     }
     updateAccount(uid, { credits: remain, total: totalKnown ? total : undefined, updatedAt: Date.now(), error: undefined })
-  } catch (error) { updateAccount(uid, { error: error instanceof Error ? error.message : String(error) }); throw error }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    if (!isAuthMessage(message)) updateAccount(uid, { error: message })
+    throw error
+  }
   return accounts().find(item => item.uid === uid)!
 }
 
@@ -344,9 +459,7 @@ export async function readCreditDetails(uid: string): Promise<CreditSnapshot> {
   const snapshot: CreditSnapshot = { updatedAt: now }
   try {
     const account = await freshCredential(uid)
-    const read: BillingRead = (path, body) => envelope(billingBase(account) + path, {
-      method: "POST", body, headers: billingHeaders(account),
-    })
+    const read = balanceReader(account)
     if (account.enterpriseId) {
       const data = await read("/v2/billing/meter/get-enterprise-user-usage", {})
       const limit = Number(data?.limitNum ?? data?.limit_num)
@@ -409,7 +522,7 @@ export type GiftStatus = { active: boolean; claimed: boolean; creditNum: number;
 export type Voucher = { code: string; prizeName: string; validTo: string; grantedAt: string }
 
 export async function giftStatus(uid: string): Promise<GiftStatus> {
-  const data = await billingJSON(uid, "/billing/meter/check-gift-claimed", "POST", {})
+  const data = await billingJSON(await freshCredential(uid), "/billing/meter/check-gift-claimed", "POST", {})
   if (!data || typeof data !== "object") throw new Error("上游礼包状态格式异常")
   return { active: data.active === true, claimed: data.claimed === true, creditNum: amount(data.credit_num), endTime: String(data.end_time || "") }
 }
@@ -417,7 +530,7 @@ export async function giftStatus(uid: string): Promise<GiftStatus> {
 export async function claimGift(uid: string): Promise<number> {
   const status = await giftStatus(uid)
   if (!status.active || status.claimed || status.creditNum <= 0) throw new Error("当前没有可领取的礼包")
-  const result = await billingJSON(uid, "/billing/meter/claim-gift", "POST", {})
+  const result = await billingJSON(await freshCredential(uid), "/billing/meter/claim-gift", "POST", {})
   const received = amount(result?.credit)
   if (!received) throw new Error("上游未返回领取积分，请刷新礼包状态确认结果")
   return received
@@ -426,7 +539,7 @@ export async function claimGift(uid: string): Promise<number> {
 export async function vouchers(uid: string): Promise<Voucher[]> {
   const account = await freshCredential(uid)
   if (account.site !== "cn" || account.enterpriseId) return []
-  const data = await billingJSON(uid, "/portal/activity/school/vouchers", "GET")
+  const data = await billingJSON(account, "/portal/activity/school/vouchers", "GET")
   if (!Array.isArray(data?.items)) throw new Error("上游券码列表格式异常")
   return data.items.filter((item: any) => typeof item?.code === "string" && item.code).map((item: any) => ({
     code: item.code, prizeName: String(item.prize_name || "券码"), validTo: String(item.valid_to || ""), grantedAt: String(item.granted_at || ""),
@@ -508,12 +621,6 @@ export async function refreshModelCatalog(): Promise<ModelEntry[]> {
   const list = [...merged.values()]
   saveModelCatalog(list)
   return list
-}
-
-export function accountBase(uid: string): string {
-  const saved = credential(uid)
-  if (!saved) throw new Error("账号不存在")
-  return chatBase(saved)
 }
 
 function identityHeaders(account: Credential): Record<string, string> {

@@ -1,3 +1,4 @@
+import { isAuthMessage } from "./auth"
 import type { DiagnosticFields } from "./diagnostics"
 
 export function safeError(error: unknown): DiagnosticFields {
@@ -10,7 +11,8 @@ export function safeError(error: unknown): DiagnosticFields {
   const detail = typeof value.detail === "string" ? value.detail : ""
   const upstreamCode = detail.match(/"code"\s*:\s*"?(\d{1,6})"?/)?.[1] ?? ""
   const message = error instanceof Error ? error.message : ""
-  const safeMessage = /网络连接已中断|网络连接已丢失|network connection was lost|connection reset|socket hang up/i.test(message) ? "网络连接中断"
+  const safeMessage = isAuthMessage(message) ? message
+    : /网络连接已中断|网络连接已丢失|network connection was lost|connection reset|socket hang up/i.test(message) ? "网络连接中断"
     : /timeout|timed out|超时/i.test(message) ? "请求超时"
     : /客户端连接已关闭|aborted|cancelled|canceled/i.test(message) ? "客户端主动断开或取消"
     : message.includes("没有可用账号") ? "没有符合模型、区域、启用及额度条件的账号"

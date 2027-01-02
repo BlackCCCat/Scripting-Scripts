@@ -1,3 +1,4 @@
+import { authProblem } from "../local/auth"
 import { Button, HStack, Image, Label, List, Menu, Navigation, NavigationLink, Picker, ProgressView, ScrollView, Section, Spacer, Text, VStack, useEffect, useRef, useState } from "scripting"
 import { currentLanguage, localizedAlert, localizedConfirm, localizeMessage, t } from "../local/localization"
 import { useLanguage } from "./useLanguage"
@@ -28,6 +29,16 @@ function CreditBalance({ account }: { account: Account }) {
   </VStack>
 }
 
+function available(item: Account) {
+  return item.enabled !== false && !item.error && !authProblem(item)
+}
+
+function accountStatus(item: Account) {
+  if (item.enabled === false) return t("已停用")
+  if (authProblem(item)) return item.auth?.until ? t("暂缓服务") : item.auth?.reason === "restricted" ? t("账号受限") : t("需重新授权")
+  return item.error ? t("需检查") : t("可用")
+}
+
 export function AccountsPage({ revision, onChanged }: { revision: number; onChanged: () => void }) {
   useLanguage()
   const [items, setItems] = useState<Account[]>(accounts)
@@ -37,10 +48,10 @@ export function AccountsPage({ revision, onChanged }: { revision: number; onChan
   const [busy, setBusy] = useState(false)
   useEffect(() => { setItems(accounts()) }, [revision])
   const refresh = () => { setItems(accounts()); onChanged() }
-  const visible = items.filter(item => (!availableOnly || item.enabled !== false && !item.error) && `${item.nickname} ${item.uid}`.toLowerCase().includes(search.trim().toLowerCase()))
+  const visible = items.filter(item => (!availableOnly || available(item)) && `${item.nickname} ${item.uid}`.toLowerCase().includes(search.trim().toLowerCase()))
   if (sort === "credits") visible.sort((a, b) => (b.credits ?? -1) - (a.credits ?? -1) || a.nickname.localeCompare(b.nickname, "zh-CN"))
   if (sort === "nickname") visible.sort((a, b) => a.nickname.localeCompare(b.nickname, "zh-CN"))
-  const availableCount = items.filter(item => item.enabled !== false && !item.error).length
+  const availableCount = items.filter(available).length
   const lastUpdated = Math.max(0, ...items.map(item => item.updatedAt ?? 0))
   async function refreshAll() {
     if (busy) return
@@ -55,7 +66,7 @@ export function AccountsPage({ revision, onChanged }: { revision: number; onChan
     try { updateAccount(item.uid, { enabled: item.enabled === false }); refresh() }
     catch (error) { void alertError(error) }
   }
-  return <List navigationTitle={t("账号")} navigationBarTitleDisplayMode="large" background={<PageBackdrop />}
+  return <List onAppear={() => setItems(accounts())} navigationTitle={t("账号")} navigationBarTitleDisplayMode="large" background={<PageBackdrop />}
     listStyle="insetGroup" scrollContentBackground="hidden" contentMargins={pageMargins}
     searchable={{ value: search, onChanged: setSearch, prompt: t("搜索昵称或 UID"), placement: "navigationBarDrawerAlwaysDisplay" }}
     safeAreaInset={{ bottom: { spacing: 0, content: <HStack padding={{ horizontal: 18, top: 4, bottom: 12 }}>
@@ -94,8 +105,8 @@ export function AccountsPage({ revision, onChanged }: { revision: number; onChan
             <VStack alignment="leading" spacing={3}>
               <Text font="headline" lineLimit={2}>{item.nickname || item.uid.slice(0, 8)}</Text>
               <HStack spacing={5}>
-                <StatusDot color={item.enabled === false ? "systemGray" : item.error ? "systemOrange" : "systemGreen"} />
-                <Hint>{`${item.site === "cn" ? t("国内版") : t("国际版")} · ${item.enabled === false ? t("已停用") : item.error ? t("需检查") : t("可用")}`}</Hint>
+                <StatusDot color={item.enabled === false ? "systemGray" : available(item) ? "systemGreen" : "systemOrange"} />
+                <Hint>{`${item.site === "cn" ? t("国内版") : t("国际版")} · ${accountStatus(item)}`}</Hint>
               </HStack>
             </VStack>
           </HStack>
@@ -152,8 +163,9 @@ function AccountPage({ account, onChanged }: { account: Account; onChanged: () =
     try { removeAccount(current.uid); onChanged(); dismiss() }
     catch (error) { await alertError(error) }
   }
-  return <List navigationTitle={current.nickname || current.uid}>
-    <Section title={t("账号")}><Text>{`UID：${current.uid}`}</Text><Text>{t`区域：${current.site === "cn" ? t("国内版") : t("国际版")}`}</Text><Text>{t`HTTP 服务：${current.enabled === false ? t("已停用") : t("已启用")}`}</Text>{!!current.enterpriseId && <Hint>{t("企业账号")}</Hint>}{!!current.error && <Failure error={current.error} />}</Section>
+  const issue = authProblem(current) || current.error
+  return <List navigationTitle={current.nickname || current.uid} onAppear={() => setCurrent(accounts().find(item => item.uid === account.uid) ?? account)}>
+    <Section title={t("账号")}><Text>{`UID：${current.uid}`}</Text><Text>{t`区域：${current.site === "cn" ? t("国内版") : t("国际版")}`}</Text><Text>{t`HTTP 服务：${current.enabled === false || authProblem(current) ? accountStatus(current) : t("已启用")}`}</Text>{!!current.enterpriseId && <Hint>{t("企业账号")}</Hint>}{!!issue && <Failure error={issue} />}</Section>
     <Section title={t("积分")}><Text>{t`剩余：${credits(current.credits)}`}</Text><Text>{t`总额：${credits(current.total)}`}</Text><Hint>{current.updatedAt ? t`上次更新：${new Date(current.updatedAt).toLocaleString(currentLanguage())}` : t("尚未查询余额")}</Hint></Section>
     <Section title={t("操作")}><Button title={busy === "balance" ? t("正在查询…") : t("刷新余额")} systemImage="arrow.clockwise" disabled={!!busy} action={() => void run("balance")} />
       {!current.enterpriseId && <Button title={checking || busy === "status" ? t("查询签到状态…") : busy === "checkin" ? t("正在签到…") : signed ? t("今日已签到") : canClaim ? t("签到") : t("重新查询签到状态")}

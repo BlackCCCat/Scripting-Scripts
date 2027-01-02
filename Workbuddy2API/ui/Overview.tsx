@@ -1,3 +1,4 @@
+import { authProblem } from "../local/auth"
 import { BarChart, Button, Chart, Divider, Gauge, HStack, ScrollView, Spacer, Text, Toggle, VStack, useEffect, useState, Script } from "scripting"
 import { currentLanguage, localizedAlert, localizeMessage, t } from "../local/localization"
 import { useLanguage } from "./useLanguage"
@@ -38,12 +39,12 @@ export function OverviewPage({ revision, onChanged }: { revision: number; onChan
     return () => { active = false }
   }, [revision])
   useEffect(() => { setLocks(modelLocks()) }, [revision])
-  useEffect(() => foregroundInterval(() => setLocks(modelLocks()), 15_000), [])
+  useEffect(() => foregroundInterval(() => { setLocks(modelLocks()); setItems(accounts()) }, 15_000), [])
   const recent = records()
   const today = new Date().toDateString()
   const todayTokens = recent.filter(item => new Date(item.at).toDateString() === today).reduce((sum, item) => sum + item.tokens, 0)
   const servingItems = items.filter(item => item.enabled !== false)
-  const available = servingItems.filter(item => !item.error).length
+  const available = servingItems.filter(item => !item.error && !authProblem(item)).length
   const disabled = items.length - servingItems.length
   const credits = items.reduce((sum, item) => sum + Math.max(0, item.credits ?? 0), 0)
   const successes = recent.filter(item => item.ok).length
