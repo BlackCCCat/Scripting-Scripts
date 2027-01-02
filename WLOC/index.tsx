@@ -311,7 +311,9 @@ export function App({ shared }: AppProps = {}) {
   }
 
   useEffect(() => {
-    void Script.requestAccess(["location"]).catch((error) => {
+    void Script.requestAccess({
+      location: "在地图上显示当前位置，作为移动起点，并在停止模拟后刷新真实位置。",
+    }).catch((error) => {
       debugLog("perm", "申请定位授权失败", describeError(error));
     });
   }, []);

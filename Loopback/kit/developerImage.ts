@@ -6,6 +6,7 @@
 // FileManager 只使用异步 API；state 返回的是最近一次 refresh/下载/删除后的快照，
 // 页面打开或服务查询时再调用 refresh() 读盘。下载是后台队列，页面关掉也会继续。
 
+import { Script } from "scripting";
 import { tx } from "../core/i18n";
 import {
   DDI_FILES,
@@ -57,10 +58,11 @@ function emptyFileState(): DdiFileState {
 
 /** 文件系统是敏感能力；按脚本授权开启时，下载/删除前先问一次。 */
 export async function requestFileAccess(): Promise<boolean> {
-  const api: any = (globalThis as any).Script;
-  if (api?.requestAccess === undefined) return true;
+  if (Script?.requestAccess === undefined) return true;
   try {
-    const granted = await api.requestAccess(["fileSystem"]);
+    const granted = await Script.requestAccess({
+      fileSystem: tx("下载、读取和删除本地开发者镜像文件。", "Download, read, and delete local developer image files."),
+    });
     return Array.isArray(granted) && granted.includes("fileSystem");
   } catch {
     return false;

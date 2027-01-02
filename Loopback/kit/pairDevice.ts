@@ -1,4 +1,4 @@
-import { Script } from "scripting"
+import { Script, type ScriptingApi } from "scripting"
 import { tx } from "../core/i18n"
 import { createHostIdentity, createPIN, pairThisDevice } from "../core/pair_setup"
 import { logPairingFiles } from "../core/pairingDiagnostics"
@@ -27,11 +27,16 @@ export async function pairDevice(signal: AbortSignal,
   signal.throwIfAborted()
   if (deviceHub.connected) throw new Error(tx("请先断开隧道再配对", "Disconnect the tunnel before pairing."))
   const settings = loadConnectionSettings()
-  const permissions: ("fileSystem" | "localDevVPN" | "pythonExecution")[] = ["fileSystem", "pythonExecution"]
-  if (settings.source === "builtIn") permissions.push("localDevVPN")
+  const reasons: Partial<Record<ScriptingApi, string>> = {
+    fileSystem: tx("读取本机配对所需的 Python 脚本和依赖文件。", "Read the Python script and dependencies for on-device pairing."),
+    pythonExecution: tx("运行 Python 配对服务，完成本机配对。", "Run the Python pairing service to pair this device."),
+  }
+  if (settings.source === "builtIn") {
+    reasons.localDevVPN = tx("通过内置回环连接本机配对服务。", "Connect to the on-device pairing service through the built-in loopback.")
+  }
   report(tx("正在检查配对权限…", "Checking pairing permissions…"))
-  const granted = await Script.requestAccess(permissions)
-  const missing = permissions.filter(key => !granted.includes(key))
+  const granted: string[] = await Script.requestAccess(reasons)
+  const missing = Object.keys(reasons).filter(key => !granted.includes(key))
   if (missing.length) throw new Error(tx("请在脚本权限中允许 ", "Allow in script permissions · ") + missing.join(", "))
   signal.throwIfAborted()
   await prepareVPN(settings, report)

@@ -1,6 +1,7 @@
 // Scripting grants one request per script. Pairing can share the tunnel's
 // resource, then return to its temporary mode if the tunnel disconnects first.
 import { Script } from "scripting";
+import { tx } from "../core/i18n";
 import { debugLog, describeError } from "../core/debug";
 
 type Owner = "pairing" | "tunnel";
@@ -35,7 +36,10 @@ async function apply(mode: KeepAliveMode | undefined, retry = false): Promise<bo
       // Older hosts only implement audio. Never start a regular location
       // stream: the keeper alone requests coarse (~3 km) accuracy.
       const state = await BackgroundKeeper.getState();
-      if (!state.modeStates?.location || !(await Script.requestAccess(["location"])).includes("location")) {
+      const allowed = state.modeStates?.location && (await Script.requestAccess({
+        location: tx("使用低精度定位，在后台保持配对或隧道连接。", "Use approximate location to keep pairing or the tunnel active in the background."),
+      })).includes("location");
+      if (!allowed) {
         await stop();
         return false;
       }

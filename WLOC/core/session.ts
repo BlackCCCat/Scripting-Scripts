@@ -51,7 +51,9 @@ async function openLoopbackLocation(log: StatusReporter) {
   if (status.status === "not_paired") throw new Error("请先在 Loopback 中完成设备配对。");
   if (!status.ready) throw new Error(status.message || "Loopback 隧道未就绪，请检查 Loopback 的连接状态。");
   if (status.backend !== "python") {
-    const granted = await Script.requestAccess(["localDevVPN"]);
+    const granted = await Script.requestAccess({
+      localDevVPN: "复用 Loopback 的原生隧道，设置、更新和恢复设备位置。",
+    });
     if (!granted.includes("localDevVPN")) throw new Error("请允许 WLOC 使用本机开发 VPN，以复用 Loopback 的原生连接。");
   }
   log(`通过 ${connectionName(status)} 打开定位服务…`);

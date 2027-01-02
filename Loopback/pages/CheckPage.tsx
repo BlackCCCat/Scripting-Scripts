@@ -2,7 +2,7 @@
 //
 // 不连接设备。Python 模式额外检查 OpenSSL 和所需依赖。
 
-import { Button, HStack, Image, Script, Spacer, Text, VStack, useEffect, useState, type Color } from "scripting";
+import { Button, HStack, Image, Script, Spacer, Text, VStack, useEffect, useState, type Color, type ScriptingApi } from "scripting";
 import { Panel, Page } from "./Glass";
 import { debugLog, describeError } from "../core/debug";
 import { holderText, readHolder, selfName } from "../core/shared";
@@ -77,13 +77,18 @@ export function CheckPage() {
         而弹窗必须由用户的动作引出来，不能等到后面再补。
         按当前连接方式和回环来源请求权限。
       */
-      const permissions: ("fileSystem" | "localDevVPN" | "pythonExecution")[] = ["fileSystem"];
-      if (python && !missing.length) permissions.push("pythonExecution");
-      if ((backend === "native" && vpnSupport().supported) || loadConnectionSettings().source === "builtIn")
-        permissions.push("localDevVPN");
+      const reasons: Partial<Record<ScriptingApi, string>> = {
+        fileSystem: tx("检查配对脚本和开发者镜像所需的文件访问权限。", "Check file access for pairing scripts and developer images."),
+      };
+      if (python && !missing.length) {
+        reasons.pythonExecution = tx("检查 Python 隧道所需的 OpenSSL 和依赖包。", "Check OpenSSL and the packages needed for the Python tunnel.");
+      }
+      if ((backend === "native" && vpnSupport().supported) || loadConnectionSettings().source === "builtIn") {
+        reasons.localDevVPN = tx("检查原生隧道或内置回环所需的本机开发 VPN 权限。", "Check local developer VPN access for the native tunnel or built-in loopback.");
+      }
       let granted: string[] = [];
       try {
-        granted = await Script.requestAccess(permissions);
+        granted = await Script.requestAccess(reasons);
       } catch (error) {
         debugLog("check", "requestAccess 失败", describeError(error));
       }
@@ -114,7 +119,7 @@ export function CheckPage() {
 
       setChecks([
         checkSystem(Device.systemVersion, Device.systemName),
-        checkAccess(granted, permissions),
+        checkAccess(granted, Object.keys(reasons)),
         checkBonjour(typeof Bonjour !== "undefined"),
         checkSharedDomain(),
         checkLink(link),
