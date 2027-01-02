@@ -59,7 +59,9 @@ async function acquire(): Promise<Tunnel> {
   if (state.backend !== undefined && state.backend !== "native") {
     throw new Error(tr("不支持此 Loopback 连接方式，请检查脚本版本。"));
   }
-  const granted = await Script.requestAccess(["localDevVPN"]);
+  const granted = await Script.requestAccess({
+    localDevVPN: tr("复用 Loopback 的原生隧道，读取设备信息并使用设备管理工具。"),
+  });
   if (!granted.includes("localDevVPN")) throw new Error(tr("设备工具箱未获得本地设备访问权限。"));
   const handle = await attachNativeLoopbackTunnel();
   if (!handle) throw new Error(tr("无法接入 Loopback 的原生 RSD 隧道，请确认连接仍然有效。"));

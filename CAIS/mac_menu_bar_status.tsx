@@ -16,7 +16,10 @@ function ClipboardStatus() {
   const [copyCount, setCopyCount] = useState(-1)
   async function requestTargetAccess() {
     try {
-      canReadTarget.current = (await Script.requestAccess(["objcRuntime"])).includes("objcRuntime")
+      const grants = await Script.requestAccess({
+        objcRuntime: "识别打开菜单栏前正在使用的应用，粘贴时切回该应用。",
+      })
+      canReadTarget.current = grants.includes("objcRuntime")
     } catch (error) {
       console.warn("[CAIS] 无法查询 Objective-C 授权", error)
     }

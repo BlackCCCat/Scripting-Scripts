@@ -73,7 +73,9 @@ export async function restoreMenuTarget(target: PasteTargetResult): Promise<bool
 
 export async function prepareMenuPaste(target: PasteTargetResult, count: number, isVisible: () => boolean) {
   if (typeof target === "string") return `已复制，${target}`
-  const grants = await Script.requestAccess(["cRuntime"])
+  const grants = await Script.requestAccess({
+    cRuntime: "通过系统键盘事件发送 ⌘V，将选中的剪贴板内容粘贴到目标应用。",
+  })
   if (!grants.includes("cRuntime")) return "已复制，直接粘贴需要 CAIS 的 C 运行时权限。"
   const cg = events ??= bindPasteEvents()
   let access = cg.checkAccess(postEvent)

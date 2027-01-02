@@ -1,5 +1,8 @@
 // Source phrases are keys. Numbered placeholders preserve values and allow reordering.
 export const english = {
+  "复用 Loopback 的原生隧道，读取设备信息并使用设备管理工具。": "Reuse Loopback’s native tunnel to read device information and use device management tools.",
+  "读取本机开发 VPN 的当前状态，生成连接诊断报告。": "Read the current local developer VPN status for the connection report.",
+  "使用低精度定位，让电池监测在后台继续运行。": "Use approximate location to keep battery monitoring active in the background.",
   "应用内存": "App Memory",
   "进程内存": "Process Memory",
   "仅显示应用主进程，不合并扩展或共享服务。": "Main app processes only. Extensions and shared services are excluded.",

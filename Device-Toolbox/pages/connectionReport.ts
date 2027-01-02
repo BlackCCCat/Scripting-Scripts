@@ -12,7 +12,9 @@ export async function connectionReport(): Promise<string> {
   rows.push(`Scripting VPN · ${status?.status ?? unavailable}`)
   if (vpn?.localDevVPN?.getState) {
     try {
-      const access = await Script.requestAccess(["localDevVPN"])
+      const access = await Script.requestAccess({
+        localDevVPN: tr("读取本机开发 VPN 的当前状态，生成连接诊断报告。"),
+      })
       if (!access.includes("localDevVPN")) throw new Error()
       const local = await vpn.localDevVPN.getState()
       const addresses = local.effectiveAddresses.length ? local.effectiveAddresses : local.resolvedAddresses

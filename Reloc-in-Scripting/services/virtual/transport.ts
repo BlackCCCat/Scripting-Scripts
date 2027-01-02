@@ -65,7 +65,10 @@ export class VirtualTransport implements ByteStream {
     try {
       this.check();
       this.progress(labels.preflight);
-      const access = await Script.requestAccess(["objcRuntime", "pythonExecution"]);
+      const access = await Script.requestAccess({
+        objcRuntime: labels.objcReason,
+        pythonExecution: labels.pythonReason,
+      });
       this.check();
       if (!access.includes("objcRuntime") || !access.includes("pythonExecution")) throw new Error(labels.permission);
       const tools = await import("./python");

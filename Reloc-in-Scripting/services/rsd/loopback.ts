@@ -57,7 +57,9 @@ export async function acquireTunnel(cancelled = () => false) {
     }
     const backend = state.backend ?? "native";
     if (backend === "native") {
-      const granted = await Script.requestAccess(["localDevVPN"]);
+      const granted = await Script.requestAccess({
+        localDevVPN: strings().vpnReason,
+      });
       checkCancelled();
       if (!granted.includes("localDevVPN")) throw new LoopbackSetupError(strings().denied);
     }

@@ -27,7 +27,9 @@ export function needsPackage() {
 }
 
 export async function installPackage(check: () => void) {
-  const permissions = await Script.requestAccess(["shellExecution"])
+  const permissions = await Script.requestAccess({
+    shellExecution: getStrings(loadActiveLanguage()).virtual.shellReason,
+  })
   check()
   if (!permissions.includes("shellExecution")) throw new Error(message("首次安装 rubicon-objc 需要 Shell 权限", "Allow Shell to install rubicon-objc on first use"))
   const args = " --disable-pip-version-check --no-input --no-cache-dir --only-binary=:all: --no-deps"

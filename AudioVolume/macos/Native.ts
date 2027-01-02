@@ -19,7 +19,10 @@ export function openPrivacy(pane: PrivacyPane) {
 
 export async function checkAccess(force = false) {
   if (access.ready && !force) return
-  const grants: string[] = await Script.requestAccess(["objcRuntime", "cRuntime"]).catch(() => [])
+  const grants: string[] = await Script.requestAccess({
+    objcRuntime: "识别正在运行的应用和浏览器，控制对应的音频播放。",
+    cRuntime: "调用 Core Audio 读取音频设备和进程信息，调节系统及应用音量。",
+  }).catch(() => [])
   access.ready = grants.includes("objcRuntime") && grants.includes("cRuntime")
 }
 

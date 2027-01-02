@@ -1,4 +1,5 @@
 import { Script } from "scripting";
+import { tr } from "../core/i18n";
 import { debugMessage, describeError } from "../core/debug";
 
 type AudioTask = "apps-icons" | "apps-sizes" | "home-icons" | "sysmon" | "events";
@@ -50,7 +51,10 @@ export async function acquireBatteryBackground(signal: AbortSignal): Promise<Bat
   try {
     if (!(await BackgroundKeeper.getState()).modeStates?.location) return "unsupported";
     if (signal.aborted) return "unavailable";
-    if (!(await Script.requestAccess(["location"])).includes("location")) return "denied";
+    const granted = await Script.requestAccess({
+      location: tr("使用低精度定位，让电池监测在后台继续运行。"),
+    });
+    if (!granted.includes("location")) return "denied";
     return await serial(async () => {
       if (signal.aborted) return "unavailable";
       let started = false;
